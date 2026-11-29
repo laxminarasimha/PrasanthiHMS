@@ -8,6 +8,7 @@ import { daysUntil, downloadCsv, expiryLabel, placeLabel, rupees, today } from '
 import type { StockBatch } from '../../types'
 import { AddStockPopup, DetailsPopup, QuantityPopup } from './StockEdits'
 import { MedicineLink } from '../../components/MedicineLink'
+import { useListCards } from '../../listCards'
 
 type SortBy = 'medicine' | 'batch' | 'expiry' | 'units'
 const text = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
@@ -33,6 +34,8 @@ const SHOWN: Record<Tab, (b: StockBatch) => boolean> = {
  * changes made from here: a batch's quantity, its details, and stock that came without an invoice.
  */
 export function PharmacyInventory() {
+  // Narrower than a laptop's list, each batch is a card; wider, the column headings stay in sight down a long list.
+  const [listBox, cards] = useListCards()
   const { user } = useAuth()
   const canEdit = Boolean(user?.can_run_pharmacy)
   const [query, setQuery] = useState('')
@@ -159,7 +162,7 @@ export function PharmacyInventory() {
           </div>
           {cut && <p className="form-error">Only the first 3,000 batches are shown, so this total and the export are not the whole stock. Type a medicine name to narrow the list.</p>}
           {notice && <p className="notice">{notice}</p>}
-          <div className="table-wrap">
+          <div ref={listBox} className={`table-wrap ${cards ? 'as-cards' : 'sticky-head'}`}>
             {/* Names and what they contain wrap, and the type is a size smaller, so the whole row fits the screen. */}
             <table className="inventory-table">
               <thead>
@@ -179,7 +182,7 @@ export function PharmacyInventory() {
                   const days = daysUntil(b.expiry)
                   return (
                     <tr key={b.id} className={`static ${b.units_in_stock === 0 ? 'faded' : ''} ${editing?.batch.id === b.id ? 'selected' : ''}`}>
-                      <td>
+                      <td className="name">
                         <strong>
                           <MedicineLink id={b.medicine?.id ?? b.medicine_id}>{b.medicine?.name}</MedicineLink>
                         </strong>
@@ -190,15 +193,15 @@ export function PharmacyInventory() {
                         {/* On a phone the last column is a long way to the right, so the two changes also sit under the name. */}
                         {canEdit && <span className="stock-actions under-name">{changes(b)}</span>}
                       </td>
-                      <td className="batch">
+                      <td className="batch" data-label="Batch and invoice">
                         {b.batch_no}
                         <small className="muted block">{b.invoice?.invoice_no ?? 'Opening stock'}</small>
                       </td>
-                      <td className="expiry">
+                      <td className="expiry" data-label="Expiry">
                         {expiryLabel(b.expiry)}{' '}
                         {days < 0 ? <span className="pill off">Expired</span> : days <= 90 ? <span className="pill status-arrived">{days} days</span> : null}
                       </td>
-                      <td className="num">
+                      <td className="num units" data-label="In stock">
                         <strong>{b.units_in_stock}</strong>
                         <small className="muted"> / {b.units_received}</small>
                         {/* The medicine as a whole, when it has other batches or is running low. */}
@@ -213,15 +216,15 @@ export function PharmacyInventory() {
                           </small>
                         )}
                       </td>
-                      <td className="num col-price">
+                      <td className="num col-price" data-label="Pack price">
                         {rupees(b.pack_price)}
                         {b.units_per_pack > 1 && <small className="muted block">pack of {b.units_per_pack}</small>}
                       </td>
-                      <td className="num">
+                      <td className="num mrp" data-label="MRP">
                         {rupees(b.pack_mrp)}
                         {b.units_per_pack > 1 && <small className="muted block">{rupees(b.unit_mrp)} a unit</small>}
                       </td>
-                      <td className="num col-gst">{b.gst_percent}</td>
+                      <td className="num col-gst" data-label="GST %">{b.gst_percent}</td>
                       {canEdit && <td className="stock-actions">{changes(b)}</td>}
                     </tr>
                   )
