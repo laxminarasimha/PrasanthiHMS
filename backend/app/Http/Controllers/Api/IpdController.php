@@ -353,40 +353,46 @@ class IpdController extends Controller
         ], ['aadhaar_no.regex' => 'An Aadhaar number has 12 digits.']);
         $data = self::bedAsNumber(AdmissionPapers::stayFields($data));
         $labels = self::CASE_LABELS + AdmissionPapers::STAY_LABELS;
-        $facts = fn () => $admission->only(array_keys(self::CASE_LABELS)) + AdmissionPapers::stayFacts($admission);
-        $before = $facts();
+        $facts = fn (Admission $case) => $case->only(array_keys(self::CASE_LABELS)) + AdmissionPapers::stayFacts($case);
 
-        if (isset($data['discount'])) {
-            $this->refuseIfBillApproved($admission);
-        }
-        if (isset($data['discount']) && $data['discount'] > $admission->total) {
-            throw ValidationException::withMessages(['discount' => 'The discount cannot be more than the total charges.']);
-        }
+        [$case, $before] = DB::transaction(function () use ($data, $admission, $request, $facts) {
+            // The case is held and read again before anything else is read (see Admission::hold), so a discount is weighed
+            // against the charges as they stand, and a discharge saved in the meantime is seen.
+            $case = Admission::hold($admission->id);
+            $before = $facts($case);
+            if (isset($data['discount'])) {
+                $this->refuseIfBillApproved($case);
+                if ($data['discount'] > $case->total) {
+                    throw ValidationException::withMessages(['discount' => 'The discount cannot be more than the total charges.']);
+                }
+            }
 
-        DB::transaction(function () use ($data, $admission, $request) {
+            // A move to a bed other than the one the patient was in when the request came.
             $moving = array_key_exists('bed_id', $data) && $data['bed_id'] !== $admission->bed_id && $admission->status === 'admitted';
             if ($moving) {
-                // The case is held and read again, then the new bed claimed, before anything else is read: what is read
-                // after (who is in the bed, the bed history, the totals) is then as of now (see claimBed), and a discharge
-                // saved in the meantime is seen. Then what is owed for the old bed so far is settled.
-                if (Admission::whereKey($admission->id)->lockForUpdate()->value('status') !== 'admitted') {
+                // The new bed is claimed next, before anything else is read: who is in the bed, the bed history and the
+                // totals are then read as of now (see claimBed). Then what is owed for the old bed so far is settled.
+                if ($case->status !== 'admitted') {
                     throw ValidationException::withMessages(['bed_id' => 'This case has just been closed. Reopen it to change the bed.']);
                 }
                 $this->claimBed($data['bed_id']);
-                BedCharges::bringUpToDate($admission);
+                BedCharges::bringUpToDate($case);
             }
-            if ((array_key_exists('auto_bed_charge', $data) && (bool) $data['auto_bed_charge'] !== $admission->auto_bed_charge)
-                || (array_key_exists('is_day_care', $data) && (bool) $data['is_day_care'] !== $admission->is_day_care)) {
+            if ((array_key_exists('auto_bed_charge', $data) && (bool) $data['auto_bed_charge'] !== $case->auto_bed_charge)
+                || (array_key_exists('is_day_care', $data) && (bool) $data['is_day_care'] !== $case->is_day_care)) {
                 // Days up to now are dealt with under the old choice; the new one applies from the next day of stay.
-                BedCharges::bringUpToDate($admission);
+                BedCharges::bringUpToDate($case);
             }
-            $admission->update($data);
+            $case->update($data);
             if ($moving) {
-                BedCharges::moveTo($admission, $admission->bed_id, now(), $request->user()->id);
+                BedCharges::moveTo($case, $case->bed_id, now(), $request->user()->id);
             }
+
+            return [$case, $before];
         });
+        $admission = $case;
         // Only what changed is named; a save that changed nothing is left to the usual line.
-        if ($summary = AuditLog::changed($labels, $before, $facts())) {
+        if ($summary = AuditLog::changed($labels, $before, $facts($admission))) {
             AuditLog::record('ipd.updated', $admission->patient_id, $admission, "IPD {$admission->ipd_no}: {$summary}");
         }
 
@@ -405,27 +411,34 @@ class IpdController extends Controller
             'discount' => ['nullable', 'numeric', 'min:0'],
             'remarks' => ['nullable', 'string', 'max:255'],
         ], ['description.required_without' => 'Choose a service or describe the charge.']);
-        $this->refuseIfBillApproved($admission);
-        $discount = round((float) ($data['discount'] ?? 0), 2);
-        if ($discount > $data['quantity'] * $data['unit_price']) {
-            throw ValidationException::withMessages(['discount' => 'The discount cannot be more than the charge.']);
-        }
 
-        $service = IpdService::find($data['ipd_service_id'] ?? null);
+        $admission = DB::transaction(function () use ($data, $admission, $request) {
+            // The case as it is now, held until the charge is saved (see Admission::hold).
+            $admission = Admission::hold($admission->id);
+            $this->refuseIfBillApproved($admission);
+            $discount = round((float) ($data['discount'] ?? 0), 2);
+            if ($discount > $data['quantity'] * $data['unit_price']) {
+                throw ValidationException::withMessages(['discount' => 'The discount cannot be more than the charge.']);
+            }
 
-        $admission->charges()->create([
-            'ipd_service_id' => $service?->id,
-            'description' => ($data['description'] ?? null) ?: $service->name,
-            'category' => ($data['category'] ?? null) ?: $service?->category,
-            'charged_on' => $data['charged_on'],
-            'quantity' => $data['quantity'],
-            'unit_price' => $data['unit_price'],
-            'discount' => $discount,
-            'amount' => round($data['quantity'] * $data['unit_price'] - $discount, 2),
-            'remarks' => $data['remarks'] ?? null,
-            'created_by' => $request->user()->id,
-        ]);
-        $admission->recalculate();
+            $service = IpdService::find($data['ipd_service_id'] ?? null);
+
+            $admission->charges()->create([
+                'ipd_service_id' => $service?->id,
+                'description' => ($data['description'] ?? null) ?: $service->name,
+                'category' => ($data['category'] ?? null) ?: $service?->category,
+                'charged_on' => $data['charged_on'],
+                'quantity' => $data['quantity'],
+                'unit_price' => $data['unit_price'],
+                'discount' => $discount,
+                'amount' => round($data['quantity'] * $data['unit_price'] - $discount, 2),
+                'remarks' => $data['remarks'] ?? null,
+                'created_by' => $request->user()->id,
+            ]);
+            $admission->recalculate();
+
+            return $admission;
+        });
 
         return response()->json($this->present($admission), 201);
     }
@@ -434,31 +447,39 @@ class IpdController extends Controller
     public function updateCharge(Request $request, Admission $admission, AdmissionCharge $charge): JsonResponse
     {
         abort_unless($charge->admission_id === $admission->id, 404);
-        $this->refuseIfBillApproved($admission);
-        $this->refuseIfBilled($charge);
-        // A bed charge the app added can be corrected like any other line; a line that stands for another bill cannot.
-        if ($charge->source_type && $charge->source_type !== 'bed') {
-            throw ValidationException::withMessages(['charge' => 'This line stands for another bill. Remove it here and change that bill instead.']);
-        }
 
-        $data = $request->validate([
-            'charged_on' => ['required', 'date', 'before_or_equal:today'],
-            'quantity' => ['required', 'numeric', 'gt:0', 'max:9999'],
-            'unit_price' => ['required', 'numeric', 'min:0'],
-            'discount' => ['nullable', 'numeric', 'min:0'],
-            'remarks' => ['nullable', 'string', 'max:255'],
-        ]);
-        $discount = round((float) ($data['discount'] ?? 0), 2);
-        $amount = round($data['quantity'] * $data['unit_price'] - $discount, 2);
-        if ($amount < 0) {
-            throw ValidationException::withMessages(['discount' => 'The discount cannot be more than the charge.']);
-        }
-        if ($admission->total - $charge->amount + $amount < $admission->discount) {
-            throw ValidationException::withMessages(['charge' => 'Reduce the bill discount first; it would be more than the charges.']);
-        }
+        $admission = DB::transaction(function () use ($request, $admission, $charge) {
+            // The case as it is now, held until this is saved (see Admission::hold), and the line as it is now.
+            $admission = Admission::hold($admission->id);
+            $charge = AdmissionCharge::whereKey($charge->id)->firstOrFail();
+            $this->refuseIfBillApproved($admission);
+            $this->refuseIfBilled($charge);
+            // A bed charge the app added can be corrected like any other line; a line that stands for another bill cannot.
+            if ($charge->source_type && $charge->source_type !== 'bed') {
+                throw ValidationException::withMessages(['charge' => 'This line stands for another bill. Remove it here and change that bill instead.']);
+            }
 
-        $charge->update(['charged_on' => $data['charged_on'], 'quantity' => $data['quantity'], 'unit_price' => $data['unit_price'], 'discount' => $discount, 'amount' => $amount, 'remarks' => $data['remarks'] ?? null]);
-        $admission->recalculate();
+            $data = $request->validate([
+                'charged_on' => ['required', 'date', 'before_or_equal:today'],
+                'quantity' => ['required', 'numeric', 'gt:0', 'max:9999'],
+                'unit_price' => ['required', 'numeric', 'min:0'],
+                'discount' => ['nullable', 'numeric', 'min:0'],
+                'remarks' => ['nullable', 'string', 'max:255'],
+            ]);
+            $discount = round((float) ($data['discount'] ?? 0), 2);
+            $amount = round($data['quantity'] * $data['unit_price'] - $discount, 2);
+            if ($amount < 0) {
+                throw ValidationException::withMessages(['discount' => 'The discount cannot be more than the charge.']);
+            }
+            if ($admission->total - $charge->amount + $amount < $admission->discount) {
+                throw ValidationException::withMessages(['charge' => 'Reduce the bill discount first; it would be more than the charges.']);
+            }
+
+            $charge->update(['charged_on' => $data['charged_on'], 'quantity' => $data['quantity'], 'unit_price' => $data['unit_price'], 'discount' => $discount, 'amount' => $amount, 'remarks' => $data['remarks'] ?? null]);
+            $admission->recalculate();
+
+            return $admission;
+        });
 
         return response()->json($this->present($admission));
     }
@@ -466,24 +487,29 @@ class IpdController extends Controller
     public function removeCharge(Request $request, Admission $admission, AdmissionCharge $charge): JsonResponse
     {
         abort_unless($charge->admission_id === $admission->id, 404);
-        $this->refuseIfBillApproved($admission);
-        $this->refuseIfBilled($charge);
-        if ($charge->source_type === 'pharmacy_return') {
-            throw ValidationException::withMessages(['charge' => 'This line is for medicines taken back at the pharmacy. It goes when the pharmacy bill itself is removed from this IPD bill.']);
-        }
 
-        // Medicines taken back since the pharmacy bill was moved here came off as lines of their own; they leave with it.
-        $credits = $charge->source_type === 'pharmacy'
-            ? AdmissionCharge::where('admission_id', $admission->id)->where('source_type', 'pharmacy_return')->where('source_id', $charge->source_id)->get()
-            : collect();
-        $credits->each(fn (AdmissionCharge $credit) => $this->refuseIfBilled($credit));
-        $net = round($charge->amount + $credits->sum('amount'), 2);
+        $admission = DB::transaction(function () use ($request, $admission, $charge) {
+            // The case as it is now, held until this is saved (see Admission::hold), and the line as it is now: one removed a
+            // moment ago on another screen is not removed again.
+            $admission = Admission::hold($admission->id);
+            $charge = AdmissionCharge::whereKey($charge->id)->firstOrFail();
+            $this->refuseIfBillApproved($admission);
+            $this->refuseIfBilled($charge);
+            if ($charge->source_type === 'pharmacy_return') {
+                throw ValidationException::withMessages(['charge' => 'This line is for medicines taken back at the pharmacy. It goes when the pharmacy bill itself is removed from this IPD bill.']);
+            }
 
-        if ($admission->total - $net < $admission->discount) {
-            throw ValidationException::withMessages(['charge' => 'Reduce the discount first; it would be more than the remaining charges.']);
-        }
+            // Medicines taken back since the pharmacy bill was moved here came off as lines of their own; they leave with it.
+            $credits = $charge->source_type === 'pharmacy'
+                ? AdmissionCharge::where('admission_id', $admission->id)->where('source_type', 'pharmacy_return')->where('source_id', $charge->source_id)->get()
+                : collect();
+            $credits->each(fn (AdmissionCharge $credit) => $this->refuseIfBilled($credit));
+            $net = round($charge->amount + $credits->sum('amount'), 2);
 
-        DB::transaction(function () use ($charge, $credits, $net, $admission, $request) {
+            if ($admission->total - $net < $admission->discount) {
+                throw ValidationException::withMessages(['charge' => 'Reduce the discount first; it would be more than the remaining charges.']);
+            }
+
             // A charge that stood for another bill hands the amount back to that bill.
             if ($charge->source_type === 'bill' && ($bill = Bill::find($charge->source_id))) {
                 $bill->payments()->where('mode', 'ipd')->where('reference', "IPD charge {$charge->id}")->delete();
@@ -501,6 +527,8 @@ class IpdController extends Controller
             $charge->update(['deleted_by' => $request->user()->id]);
             $charge->delete();
             $admission->recalculate();
+
+            return $admission;
         });
 
         return response()->json($this->present($admission));
@@ -523,19 +551,20 @@ class IpdController extends Controller
             'id' => ['required', 'integer'],
         ]);
 
-        // Held until this is saved, so the same bill sent twice (a double click) is moved once: the second finds nothing left to move.
-        $admission = Admission::whereKey($admission->id)->lockForUpdate()->firstOrFail();
-        $this->refuseIfBillApproved($admission);
-        $entry = collect($this->outstandingFor($admission))->first(fn ($e) => $e['type'] === $data['type'] && $e['id'] === (int) $data['id']);
-        if (! $entry) {
-            throw ValidationException::withMessages(['id' => 'That bill has nothing left to pay, or does not belong to this stay.']);
-        }
+        $admission = DB::transaction(function () use ($data, $admission, $request) {
+            // Held until this is saved (see Admission::hold), so the same bill sent twice (a double click) is moved once:
+            // the second finds nothing left to move.
+            $admission = Admission::hold($admission->id);
+            $this->refuseIfBillApproved($admission);
+            $entry = collect($this->outstandingFor($admission))->first(fn ($e) => $e['type'] === $data['type'] && $e['id'] === (int) $data['id']);
+            if (! $entry) {
+                throw ValidationException::withMessages(['id' => 'That bill has nothing left to pay, or does not belong to this stay.']);
+            }
 
-        DB::transaction(function () use ($entry, $admission, $request) {
             if ($entry['type'] === 'bill') {
                 BillOnIpd::put($admission, Bill::findOrFail($entry['id']), $request->user()->id, today()->toDateString());
 
-                return;
+                return $admission;
             }
             $charge = $admission->charges()->create([
                 'description' => $entry['label'],
@@ -552,6 +581,8 @@ class IpdController extends Controller
             PharmacySale::whereKey($entry['id'])->increment('ipd_transfer', $entry['due']);
 
             $admission->recalculate();
+
+            return $admission;
         });
 
         return response()->json($this->present($admission), 201);
@@ -609,25 +640,29 @@ class IpdController extends Controller
             'paid_on' => ['nullable', 'date', 'before_or_equal:today', 'after_or_equal:'.$admission->admitted_at->toDateString()],
         ], ['paid_on.after_or_equal' => 'The payment date cannot be before the admission.']);
 
-        // Held until this is saved, so two entries arriving together are taken one after the other.
-        $admission = Admission::whereKey($admission->id)->lockForUpdate()->firstOrFail();
-        if ($data['type'] === 'refund' && $data['amount'] > $admission->paid) {
-            throw ValidationException::withMessages(['amount' => "Only ₹{$admission->paid} has been received on this case."]);
-        }
-        // An advance has no upper limit to catch a repeat, so the very same entry by the same person seconds later is taken as a double click.
-        $last = AdmissionPayment::where('admission_id', $admission->id)->latest('id')->first();
-        if ($last && $last->type === $data['type'] && (float) $last->amount === (float) $data['amount'] && $last->mode === $data['mode']
-            && $last->received_by === $request->user()->id && $last->updated_at?->gt(now()->subSeconds(5))) {
-            throw ValidationException::withMessages(['amount' => 'This entry was recorded a moment ago. Look at the list below before entering it again.']);
-        }
+        $admission = DB::transaction(function () use ($data, $admission, $request) {
+            // Held until this is saved (see Admission::hold), so two entries arriving together are taken one after the other.
+            $admission = Admission::hold($admission->id);
+            if ($data['type'] === 'refund' && $data['amount'] > $admission->paid) {
+                throw ValidationException::withMessages(['amount' => "Only ₹{$admission->paid} has been received on this case."]);
+            }
+            // An advance has no upper limit to catch a repeat, so the very same entry by the same person seconds later is taken as a double click.
+            $last = AdmissionPayment::where('admission_id', $admission->id)->latest('id')->first();
+            if ($last && $last->type === $data['type'] && (float) $last->amount === (float) $data['amount'] && $last->mode === $data['mode']
+                && $last->received_by === $request->user()->id && $last->updated_at?->gt(now()->subSeconds(5))) {
+                throw ValidationException::withMessages(['amount' => 'This entry was recorded a moment ago. Look at the list below before entering it again.']);
+            }
 
-        // Reports count money on the day it was received, so a back-dated entry carries that day, from someone allowed
-        // to enter one. The date is set before saving, so a day whose accounts are closed refuses it like any other entry.
-        $at = EarlierDay::at($data['paid_on'] ?? null);
-        unset($data['paid_on']);
-        EarlierDay::date($admission->payments()->make($data + ['received_by' => $request->user()->id]), $at)->save();
-        $admission->recalculate();
-        EarlierDay::log($at, $admission->patient_id, $admission, "{$admission->ipd_no}: ₹".(float) $data['amount'].' '.($data['type'] === 'refund' ? 'refunded' : 'received'));
+            // Reports count money on the day it was received, so a back-dated entry carries that day, from someone allowed
+            // to enter one. The date is set before saving, so a day whose accounts are closed refuses it like any other entry.
+            $at = EarlierDay::at($data['paid_on'] ?? null);
+            unset($data['paid_on']);
+            EarlierDay::date($admission->payments()->make($data + ['received_by' => $request->user()->id]), $at)->save();
+            $admission->recalculate();
+            EarlierDay::log($at, $admission->patient_id, $admission, "{$admission->ipd_no}: ₹".(float) $data['amount'].' '.($data['type'] === 'refund' ? 'refunded' : 'received'));
+
+            return $admission;
+        });
 
         return response()->json($this->present($admission), 201);
     }
@@ -670,12 +705,20 @@ class IpdController extends Controller
         abort_unless($payment->admission_id === $admission->id, 404);
         abort_unless($request->user()->allows('canApproveIpd'), 403, 'You are not allowed to delete IPD payments.');
 
-        $after = $admission->paid - ($payment->type === 'refund' ? -1 : 1) * $payment->amount;
-        if ($after < 0) {
-            throw ValidationException::withMessages(['payment' => 'Delete the refund first; more would have been refunded than was received.']);
-        }
-        $payment->delete();
-        $admission->recalculate();
+        $admission = DB::transaction(function () use ($admission, $payment) {
+            // The case as it is now, held until this is saved (see Admission::hold), and the entry as it is now: one deleted
+            // a moment ago on another screen is not taken off twice.
+            $admission = Admission::hold($admission->id);
+            $payment = AdmissionPayment::whereKey($payment->id)->firstOrFail();
+            $after = $admission->paid - ($payment->type === 'refund' ? -1 : 1) * $payment->amount;
+            if ($after < 0) {
+                throw ValidationException::withMessages(['payment' => 'Delete the refund first; more would have been refunded than was received.']);
+            }
+            $payment->delete();
+            $admission->recalculate();
+
+            return $admission;
+        });
 
         return response()->json($this->present($admission));
     }
@@ -722,11 +765,19 @@ class IpdController extends Controller
             'discharge_summary' => ['nullable', 'string', 'max:20000'],
         ], ['discharged_at.after_or_equal' => 'The discharge time cannot be before the admission time.']);
 
-        DB::transaction(function () use ($admission, $data) {
+        $admission = DB::transaction(function () use ($admission, $data) {
+            // The case as it is now, held until this is saved (see Admission::hold): one closed a moment ago on another
+            // screen is not closed again.
+            $admission = Admission::hold($admission->id);
+            if ($admission->status !== 'admitted') {
+                throw ValidationException::withMessages(['status' => 'This case is already closed.']);
+            }
             $admission->update($data);
             // The last days of the stay go on the bill, and the bed is given up at the time of leaving.
             BedCharges::bringUpToDate($admission);
             BedCharges::leave($admission, $admission->discharged_at);
+
+            return $admission;
         });
 
         return response()->json($this->present($admission));
@@ -749,14 +800,23 @@ class IpdController extends Controller
             'discharged_at.after_or_equal' => 'The discharge time cannot be before the admission time ('.$admission->admitted_at->format('j M Y, g:i A').').',
             'discharged_at.before_or_equal' => 'The discharge time cannot be in the future.', 'reason.required' => 'Say why the time is being corrected.',
         ]);
-        $was = $admission->discharged_at->copy();
         $now = Carbon::parse($data['discharged_at'])->seconds(0);
-        if ($now->equalTo($was)) {
-            throw ValidationException::withMessages(['discharged_at' => 'That is the time already recorded.']);
-        }
-        DB::transaction(function () use ($admission, $was, $now, $request) {
+        [$admission, $was] = DB::transaction(function () use ($admission, $now, $request) {
+            // The case as it is now, held until this is saved (see Admission::hold): the time it is corrected from, the
+            // bed charges and the totals are then those of now, with any correction or approval saved a moment ago.
+            $admission = Admission::hold($admission->id);
+            if ($admission->status === 'admitted') {
+                throw ValidationException::withMessages(['discharged_at' => 'This patient is still admitted. Use Discharge to close the case.']);
+            }
+            $this->refuseIfBillApproved($admission);
+            $was = $admission->discharged_at->copy();
+            if ($now->equalTo($was)) {
+                throw ValidationException::withMessages(['discharged_at' => 'That is the time already recorded.']);
+            }
             $admission->update(['discharged_at' => $now]);
-            BedCharges::endMoved($admission->fresh(), $was, $now, $request->user()->id);
+            BedCharges::endMoved($admission, $was, $now, $request->user()->id);
+
+            return [$admission, $was];
         });
         AuditLog::record('ipd.discharge_time', $admission->patient_id, $admission,
             'IPD '.$admission->ipd_no.': discharge time changed from '.$was->format('j M Y, g:i A').' to '.$now->format('j M Y, g:i A').'. Reason: '.$data['reason']);
@@ -780,13 +840,21 @@ class IpdController extends Controller
             throw ValidationException::withMessages(['reason' => 'This patient has another case open. Close that one first.']);
         }
 
-        $was = $admission->status;
-        DB::transaction(function () use ($admission) {
+        [$admission, $was] = DB::transaction(function () use ($admission) {
+            // The case is held first and then the bed, the order a bed move takes them in, so the two never wait on each
+            // other (see Admission::hold and claimBed). One reopened a moment ago on another screen is not reopened again.
+            $admission = Admission::hold($admission->id);
+            if ($admission->status === 'admitted') {
+                throw ValidationException::withMessages(['reason' => 'This case is already open.']);
+            }
+            $was = $admission->status;
             // The bed may have been given to someone else since; the case then opens without a bed, to be given one.
             $bed = $admission->bed_id ? Bed::whereKey($admission->bed_id)->lockForUpdate()->first() : null;
             $taken = $bed && Admission::where('bed_id', $bed->id)->where('status', 'admitted')->exists();
             $admission->update(['status' => 'admitted', 'discharged_at' => null] + ($taken ? ['bed_id' => null] : []));
             BedCharges::moveTo($admission, $admission->bed_id, now(), request()->user()->id);
+
+            return [$admission, $was];
         });
         AuditLog::record('ipd.reopened', $admission->patient_id, $admission, 'IPD '.$admission->ipd_no.': reopened (was closed as '.$was.'). Reason: '.$data['reason']);
 
@@ -920,6 +988,9 @@ class IpdController extends Controller
         ]);
 
         DB::transaction(function () use ($data, $admission, $request) {
+            // The case first, as every change to its bill (see Admission::hold): the bill then takes every charge saved
+            // before it, and a line being added at the same moment waits for the bill instead of deadlocking with it.
+            Admission::hold($admission->id);
             $charges = AdmissionCharge::where('admission_id', $admission->id)->whereNull('admission_bill_id')
                 ->when($data['up_to'] ?? null, fn ($q, $day) => $q->whereDate('charged_on', '<=', $day))
                 ->lockForUpdate()->pluck('id');
@@ -938,9 +1009,12 @@ class IpdController extends Controller
     public function cancelBill(Request $request, Admission $admission, AdmissionBill $bill): JsonResponse
     {
         abort_unless($bill->admission_id === $admission->id, 404);
-        $this->refuseIfBillApproved($admission);
 
-        DB::transaction(function () use ($bill, $request) {
+        DB::transaction(function () use ($admission, $bill, $request) {
+            // The case first, as every change to its bill (see Admission::hold), and the bill as it is now: one cancelled a
+            // moment ago on another screen is not cancelled again.
+            $this->refuseIfBillApproved(Admission::hold($admission->id));
+            $bill = AdmissionBill::whereKey($bill->id)->firstOrFail();
             AdmissionCharge::withTrashed()->where('admission_bill_id', $bill->id)->update(['admission_bill_id' => null]);
             $bill->update(['deleted_by' => $request->user()->id]);
             $bill->delete();
@@ -965,13 +1039,16 @@ class IpdController extends Controller
     public function applyTemplate(Request $request, Admission $admission, IpdBillTemplate $template): JsonResponse
     {
         $day = $request->validate(['charged_on' => ['nullable', 'date', 'before_or_equal:today']])['charged_on'] ?? today()->toDateString();
-        $this->refuseIfBillApproved($admission);
-        $services = IpdService::whereIn('id', array_column($template->items, 'ipd_service_id'))->where('is_active', true)->get()->keyBy('id');
-        if ($services->isEmpty()) {
-            throw ValidationException::withMessages(['template' => 'None of the services in this template are on the price list any more.']);
-        }
 
-        DB::transaction(function () use ($template, $services, $admission, $request, $day) {
+        $admission = DB::transaction(function () use ($template, $admission, $request, $day) {
+            // The case as it is now, held until the charges are saved (see Admission::hold).
+            $admission = Admission::hold($admission->id);
+            $this->refuseIfBillApproved($admission);
+            $services = IpdService::whereIn('id', array_column($template->items, 'ipd_service_id'))->where('is_active', true)->get()->keyBy('id');
+            if ($services->isEmpty()) {
+                throw ValidationException::withMessages(['template' => 'None of the services in this template are on the price list any more.']);
+            }
+
             foreach ($template->items as $item) {
                 if ($service = $services->get($item['ipd_service_id'])) {
                     $quantity = (float) ($item['quantity'] ?? 1);
@@ -982,6 +1059,8 @@ class IpdController extends Controller
                 }
             }
             $admission->recalculate();
+
+            return $admission;
         });
 
         return response()->json($this->present($admission), 201);

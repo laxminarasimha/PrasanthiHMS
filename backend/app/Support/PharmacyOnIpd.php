@@ -17,7 +17,7 @@ class PharmacyOnIpd
 {
     /**
      * Puts what is still owed on a pharmacy bill onto the IPD bill, as the counter saves it.
-     * The same thing the IPD desk does by hand with "Add to IPD bill".
+     * The same thing the IPD desk does by hand with "Add to IPD bill". The case must be held first (Admission::hold).
      */
     public static function put(Admission $admission, PharmacySale $sale, int $userId): ?AdmissionCharge
     {

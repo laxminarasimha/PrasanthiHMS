@@ -61,7 +61,8 @@ class BedCharges
      * The time a closed stay ended was entered wrongly and is put right. The last bed is given up at the new time; if
      * the stay is now shorter, the automatic bed charges for days that no longer began are taken off (kept on record as
      * removed lines), and if it is longer, the days now begun are charged. Refused when a bed move happened after the
-     * new time, or when a charge to come off is already on a numbered bill.
+     * new time, or when a charge to come off is already on a numbered bill. The case is given as held at the start of the
+     * caller's step (see Admission::hold), with the new time already saved on it.
      */
     public static function endMoved(Admission $admission, Carbon $was, Carbon $now, int $by): void
     {
@@ -170,11 +171,13 @@ class BedCharges
         }
 
         return DB::transaction(function () use ($admission) {
-            $settings = self::settings();
-            $locked = Admission::whereKey($admission->id)->lockForUpdate()->first();
-            if (! $locked || $locked->bill_approved_at) {
+            // The case first, before anything else is read in this step (see Admission::hold): the bed history read below
+            // and the totals worked out after the new lines are then as of now, with every line saved before.
+            $locked = Admission::hold($admission->id);
+            if ($locked->bill_approved_at) {
                 return 0;
             }
+            $settings = self::settings();
             $until = $locked->discharged_at ?? now();
             $stays = AdmissionBed::where('admission_id', $locked->id)->orderBy('from_at')->orderBy('id')->get();
             $beds = Bed::whereIn('id', $stays->pluck('bed_id')->filter())->get()->keyBy('id');
