@@ -17,8 +17,8 @@ const doctor = { id: 4, name: 'Dr Sample Rao' }
 const page = (over: Partial<PatientOverview> = {}): PatientOverview => ({
   patient: {
     id: 1, uhid: 'PH000001', name: 'Sample Patient', gender: 'female', date_of_birth: '1970-05-01', dob_estimated: false, age: 56, age_label: '56y', mobile: '9000000001', mobile_alt: null,
-    email: null, blood_group: null, preferred_language: null, address: null, city: null, pincode: null, care_of: null, occupation: null, referred_by: null, channel: null, tag: null,
-    existing_id: null, created_at: '2026-01-05T10:00:00Z', allergies: null,
+    email: null, blood_group: null, preferred_language: null, address: null, city: null, pincode: null, care_of: null, care_of_relation: null, mother_name: null, marital_status: null,
+    occupation: null, religion: null, nationality: null, referred_by: null, channel: null, tag: null, existing_id: null, created_at: '2026-01-05T10:00:00Z', allergies: null,
   },
   outstanding: 0,
   deposit_balance: 0,
@@ -124,6 +124,35 @@ describe('the patient page', () => {
     // The IPD number is plain text for someone who does not work in IPD.
     expect(within(medicines).getByText('On discharge · IP00009').querySelector('a')).toBeNull()
     expect(screen.queryByRole('heading', { name: /^Discharge summaries/ })).toBeNull()
+  })
+
+  it('names the care-of person by the relation and leaves out what was not written', async () => {
+    user = { can_front_desk: true }
+    const base = page()
+    show({ ...base, patient: { ...base.patient, care_of: 'Sample Husband', care_of_relation: 'W/o', mother_name: 'Sample Mother', marital_status: 'Married' } })
+
+    await waitFor(() => expect(screen.getByText('Sample Husband')).toBeTruthy())
+    const facts = document.querySelector('.case-facts') as HTMLElement
+    expect(within(facts).getByText('Husband')).toBeTruthy()
+    expect(within(facts).getByText('Sample Mother')).toBeTruthy()
+    expect(within(facts).getByText('Married')).toBeTruthy()
+    expect(within(facts).queryByText('Religion')).toBeNull()
+    expect(within(facts).queryByText('Nationality')).toBeNull()
+    expect(within(facts).queryByText('Care of')).toBeNull()
+  })
+
+  it('reads a name kept before relations were asked as plain care of, and shows the room of the bed', async () => {
+    user = { can_front_desk: true }
+    const base = page({
+      admissions: [{ id: 9, ipd_no: 'IP00009', status: 'admitted', admitted_at: '2026-11-24 09:00', discharged_at: null, due: 0, doctor, bed: { ward: 'General Ward', room: '12', bed_no: '3' } }],
+    })
+    show({ ...base, patient: { ...base.patient, care_of: 'Sample Guardian' } })
+
+    await waitFor(() => expect(screen.getByText('Sample Guardian')).toBeTruthy())
+    const facts = document.querySelector('.case-facts') as HTMLElement
+    expect(within(facts).getByText('Care of')).toBeTruthy()
+    expect(screen.getByText(/^Admitted now/).textContent).toContain('General Ward · Room 12 · Bed 3')
+    expect(within(card('Admissions')).getByText(/General Ward · Room 12 · Bed 3/)).toBeTruthy()
   })
 
   it('marks a visit the patient booked on the app in the visits and on the next appointment', async () => {
