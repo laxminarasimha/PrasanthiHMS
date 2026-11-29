@@ -79,35 +79,11 @@ class IpdController extends Controller
             throw ValidationException::withMessages(['is_active' => 'This bed is occupied. Discharge or move the patient first.']);
         }
 
-        DB::transaction(function () use ($bed, $data) {
-            $bed->update($data);
-            if (filled($data['room'] ?? null)) {
-                $this->roomOnOpenStay($bed);
-            }
-        });
+        // A room typed here is the bed's room from now on. The bed history keeps what was recorded when each patient moved
+        // in; the admission pages fall back to the bed's own room for a stay still in the bed it started in.
+        $bed->update($data);
 
         return response()->json($bed);
-    }
-
-    /**
-     * Writes the bed's room on the bed history of the patient in it now, where that history has no room. Each stay it
-     * is written on gets a line in its patient's record; the usual line for the bed's own change is still written too.
-     */
-    private function roomOnOpenStay(Bed $bed): void
-    {
-        $open = AdmissionBed::where('bed_id', $bed->id)->whereNull('to_at')->where(fn ($q) => $q->whereNull('room')->orWhere('room', ''))
-            ->whereIn('admission_id', Admission::where('status', 'admitted')->select('id'))->get();
-        if ($open->isEmpty()) {
-            return;
-        }
-        $stays = Admission::whereIn('id', $open->pluck('admission_id'))->get(['id', 'patient_id', 'ipd_no'])->keyBy('id');
-        foreach ($open as $row) {
-            $row->update(['room' => $bed->room]);
-            $stay = $stays->get($row->admission_id);
-            AuditLog::record('ipd.updated', $stay?->patient_id, $stay, "IPD {$stay?->ipd_no}: Room {$bed->room} added to the bed history: "
-                .Bed::label($row->ward, null, $row->bed_no).' was given that room in Setup');
-        }
-        AuditLog::$written = false; // the usual line for the bed's own change is still written as well
     }
 
     /**

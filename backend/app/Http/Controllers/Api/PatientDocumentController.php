@@ -9,6 +9,7 @@ use App\Models\Consultation;
 use App\Models\Patient;
 use App\Models\PatientDocument;
 use App\Models\User;
+use App\Support\AdmissionPapers;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -93,7 +94,10 @@ class PatientDocumentController extends Controller
     /** One document with the patient's details, for printing. */
     public function show(Request $request, PatientDocument $document): JsonResponse
     {
-        $this->mustRead($request);
+        // An admission paper is read by whoever may read the stay's papers on the IPD case, a cancelled one included.
+        if (! (PatientDocument::isPaper($document->kind) && AdmissionPapers::readable($request->user()))) {
+            $this->mustRead($request);
+        }
 
         return response()->json($document->load(array_merge(self::WITH, ['patient:id,uhid,title,name,gender,date_of_birth,mobile,address,city'])));
     }

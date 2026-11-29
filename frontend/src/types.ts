@@ -782,7 +782,7 @@ export type AdmissionCharge = {
 export type PharmacyInpatient = { admission_id: number; ipd_no: string; patient: Patient; bed: string | null; doctor: string | null; bill_approved: boolean; /** Medicines ordered on the ward that nothing has been sent for yet. */ orders_waiting?: number }
 
 /** One bed a patient occupied during a stay. `to_at` is null while they are still in it. */
-export type BedStay = { id: number; ward: string; room?: string | null; bed_no: string; from_at: string; to_at: string | null; mover?: { id: number; name: string } | null }
+export type BedStay = { id: number; bed_id?: number; ward: string; room?: string | null; bed_no: string; from_at: string; to_at: string | null; mover?: { id: number; name: string } | null }
 
 /** The two admission papers the desk issues: the payment declaration and the general consent. */
 export type PaperKind = 'declaration' | 'general'

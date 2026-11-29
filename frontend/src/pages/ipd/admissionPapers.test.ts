@@ -94,7 +94,8 @@ describe('the attendant and the person signing for the patient', () => {
     expect(notAsked.sameAddress).toBeNull()
     expect(attendantOf({ ...son, attendant_same_address: null }).sameAddress).toBeNull()
     expect(sameAddressAnswer(notAsked)).toBeNull()
-    expect(addressMissing(notAsked)).toBe(true)
+    // Not asked is not refused: the "Not asked yet" note and the blank on the pages ask for it, and other details still save.
+    expect(addressMissing(notAsked)).toBe(false)
 
     const ticked = attendantOf({ ...son, attendant_same_address: true })
     expect(ticked.sameAddress).toBe(true)
@@ -512,7 +513,7 @@ describe('the admission papers card', () => {
     )
   })
 
-  it('asks where the attendant lives on a stay nobody was asked about, and sends the answer itself', async () => {
+  it('asks where the attendant lives on a stay nobody was asked about, without holding up other details, and sends the answer itself', async () => {
     put.mockResolvedValue({ data: stay() })
     showCard(stay({ attendant_same_address: null }))
     fireEvent.click(button('Fill in'))
@@ -520,17 +521,19 @@ describe('the admission papers card', () => {
     expect(box.checked).toBe(false)
     expect(within(dialog()).getByText('Not asked yet')).toBeTruthy()
 
-    // Saving anything else asks for it first, in place of a Save that is greyed out with no reason.
+    // Another detail saves on its own: the address question stays open, and nothing about it is sent.
     fireEvent.change(within(dialog()).getByLabelText('Mother’s name'), { target: { value: 'Sample Mother' } })
     fireEvent.click(button('Save', dialog()))
-    expect(within(dialog()).getAllByText(ADDRESS_NEEDED).length).toBe(2)
-    expect((within(dialog()).getByLabelText(/^Attendant’s address/) as HTMLInputElement).getAttribute('aria-invalid')).toBe('true')
-    expect(put).not.toHaveBeenCalled()
+    await waitFor(() => expect(put).toHaveBeenCalledWith('/ipd/admissions/5/particulars', { patient: { mother_name: 'Sample Mother' } }))
+    expect(screen.queryByText(ADDRESS_NEEDED)).toBeNull()
 
-    fireEvent.click(box)
+    // Ticked later, the answer itself is sent.
+    put.mockClear()
+    fireEvent.click(button('Fill in'))
+    fireEvent.click(within(dialog()).getByLabelText(/^Lives at the patient’s address/))
     expect(within(dialog()).queryByText('Not asked yet')).toBeNull()
     fireEvent.click(button('Save', dialog()))
-    await waitFor(() => expect(put).toHaveBeenCalledWith('/ipd/admissions/5/particulars', { patient: { mother_name: 'Sample Mother' }, stay: { attendant_same_address: true } }))
+    await waitFor(() => expect(put).toHaveBeenCalledWith('/ipd/admissions/5/particulars', { stay: { attendant_same_address: true } }))
   })
 
   it('never sends an unticked box with no address, nor an emptied address, as the patient’s address', async () => {

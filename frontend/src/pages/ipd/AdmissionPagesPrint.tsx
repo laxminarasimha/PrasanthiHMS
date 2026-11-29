@@ -109,6 +109,9 @@ function CoverSheet({ a }: { a: Admission }) {
   const stays = a.bed_stays ?? []
   // The bed the patient came into, as the booklet's cover asks; each later bed is a line under it.
   const first = stays[0] ?? a.bed
+  // The room recorded when the patient moved in; for a stay still in the bed it started in and recorded before the bed
+  // had a room, the bed's own room as Setup has it now.
+  const firstRoom = stays[0] ? stays[0].room || (stays[0].bed_id === a.bed?.id ? a.bed?.room : null) : a.bed?.room
   const department = words(a.department) || words(a.doctor.department)
 
   return (
@@ -140,7 +143,7 @@ function CoverSheet({ a }: { a: Admission }) {
         </Row>
         <Row label="Bed No.">{first ? bedName({ ward: first.ward, bed_no: first.bed_no }) : <Blank short />}</Row>
         <Row label="Room No.">
-          <Written text={first?.room} short />
+          <Written text={firstRoom} short />
         </Row>
       </dl>
       {stays.length > 1 && (

@@ -123,7 +123,9 @@ export const ADDRESS_NEEDED = 'Write the attendant’s address, or tick Lives at
  * A named attendant whose address is not answered: the box is not ticked and no address is written. That can be
  * saved neither as the patient's address nor as one of their own, so it is asked before anything is sent.
  */
-export const addressMissing = (v: AttendantValue) => v.name.trim() !== '' && v.sameAddress !== true && !v.address.trim()
+// Refused only when the desk has said the attendant does not live at the patient's address and written none. A stay nobody
+// was asked about (null) is left to the "Not asked yet" note and the blank on the pages, so other details still save.
+export const addressMissing = (v: AttendantValue) => v.name.trim() !== '' && v.sameAddress === false && !v.address.trim()
 
 /** Where the admission papers stand: not yet signed and filed, signed and filed, or changed since they were. */
 export function papersStatus(papers: Pick<AdmissionPapersState, 'signed_at' | 'changed_since_signing'>): 'unsigned' | 'signed' | 'changed' {

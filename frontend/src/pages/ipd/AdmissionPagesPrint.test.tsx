@@ -182,6 +182,24 @@ describe('the cover of the admission pages', () => {
     expect(sheet('cover', admission({ is_mlc: null })).querySelector('.mlc-mark')).toBeNull()
   })
 
+  it('gives the room Setup has now for a stay still in its first bed whose history was written before the bed had a room', () => {
+    const stillThere = admission({
+      bed: { id: 3, ward: 'General Ward', room: '12', bed_no: '3' },
+      bed_stays: [{ id: 1, bed_id: 3, ward: 'General Ward', room: null, bed_no: '3', from_at: '2026-11-24 09:00', to_at: null }],
+    })
+    expect(answerTo(sheet('cover', stillThere), 'Room No.').textContent).toBe('12')
+    cleanup()
+    // A patient who has moved on keeps the first bed's history as it was: the room of the bed they are in now is not theirs.
+    const movedOn = admission({
+      bed: { id: 4, ward: 'ICU', room: '7', bed_no: '1' },
+      bed_stays: [
+        { id: 1, bed_id: 3, ward: 'General Ward', room: null, bed_no: '3', from_at: '2026-11-24 09:00', to_at: '2026-11-25 14:00' },
+        { id: 2, bed_id: 4, ward: 'ICU', room: '7', bed_no: '1', from_at: '2026-11-25 14:00', to_at: null },
+      ],
+    })
+    expect(answerTo(sheet('cover', movedOn), 'Room No.').querySelector('.fill.short')).toBeTruthy()
+  })
+
   it('takes the current bed when the stay has no bed history, and leaves an empty room to write', () => {
     const cover = sheet('cover', admission({ bed_stays: [] }))
     expect(answerTo(cover, 'Bed No.').textContent).toBe('ICU · Bed 1')

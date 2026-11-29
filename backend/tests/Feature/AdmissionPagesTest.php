@@ -147,6 +147,25 @@ class AdmissionPagesTest extends TestCase
         $this->assertSame(0, Admission::whereNotNull('payer_id')->count());
     }
 
+    public function test_an_admission_paper_cancelled_or_not_opens_for_whoever_reads_the_stays_papers_and_nothing_else_does(): void
+    {
+        $case = $this->admit(['declaration' => ['payment' => 'direct']]);
+        $paper = $case['papers']['declaration'];
+        $this->postJson("/api/ipd/admissions/{$case['id']}/papers/{$paper['id']}/cancel", ['reason' => 'Wrong choice'])->assertOk();
+        $certificate = PatientDocument::create(['patient_id' => $case['patient_id'], 'admission_id' => $case['id'], 'kind' => 'medical', 'title' => 'Medical certificate', 'body' => 'Advised rest for three days from today.', 'issued_on' => today(), 'doctor_id' => $this->doctor->id]);
+
+        // Given IPD work without the front desk or consulting: the stay's papers on the case, and so each one on its own page.
+        Sanctum::actingAs(User::factory()->create(['role' => 'frontdesk', 'permissions' => ['canWorkFrontDesk' => false, 'canWorkIpd' => true]]));
+        $this->getJson("/api/ipd/admissions/{$case['id']}")->assertOk()->assertJsonPath('papers.cancelled.0.id', $paper['id']);
+        $this->getJson("/api/documents/{$paper['id']}")->assertOk()->assertJsonPath('doc_no', $paper['doc_no'])->assertJsonPath('cancel_reason', 'Wrong choice');
+        // A certificate is still read only as before.
+        $this->getJson("/api/documents/{$certificate->id}")->assertForbidden();
+
+        // Nobody who may not read the stay's papers opens one.
+        Sanctum::actingAs(User::factory()->create(['role' => 'lab_tech']));
+        $this->getJson("/api/documents/{$paper['id']}")->assertForbidden();
+    }
+
     public function test_a_declaration_is_recorded_again_only_after_the_old_one_is_cancelled_with_a_reason(): void
     {
         $case = $this->admit(['declaration' => ['payment' => 'direct']]);
@@ -602,57 +621,24 @@ class AdmissionPagesTest extends TestCase
         $this->postJson('/api/ipd/beds', ['ward' => 'General Ward', 'room' => '15', 'bed_no' => '9'])->assertForbidden();
     }
 
-    public function test_a_room_given_to_a_bed_in_setup_is_written_on_the_bed_history_of_the_patient_in_it_now_and_nowhere_else(): void
+    public function test_a_room_given_to_a_bed_in_setup_is_the_beds_room_and_the_bed_history_is_left_as_it_was(): void
     {
-        // Beds with no room yet, as on the day rooms are first typed in.
+        // A bed with no room yet, as on the day rooms are first typed in, and a patient already lying in it.
         $five = Bed::create(['ward' => 'General Ward', 'bed_no' => '5', 'daily_charge' => 800]);
-        $six = Bed::create(['ward' => 'General Ward', 'bed_no' => '6', 'daily_charge' => 800]);
-        $seven = Bed::create(['ward' => 'General Ward', 'bed_no' => '7', 'daily_charge' => 800]);
-        // One patient was in bed 5 and has moved to bed 7; another is in bed 5 now; a third is in bed 6.
-        $moved = $this->admit(['bed_id' => $five->id, 'admitted_at' => '2026-11-23 09:00']);
-        $this->putJson("/api/ipd/admissions/{$moved['id']}", ['bed_id' => $seven->id])->assertOk();
         $now = $this->admit(['bed_id' => $five->id, 'admitted_at' => '2026-11-24 10:00']);
-        $beside = $this->admit(['bed_id' => $six->id]);
         $this->assertNull($now['bed_stays'][0]['room']);
-        $room = fn (array $case, int $stay) => $this->getJson("/api/ipd/admissions/{$case['id']}")->assertOk()->json("bed_stays.{$stay}.room");
-        $roomLines = fn () => AuditLog::where('action', 'ipd.updated')->where('summary', 'like', '%to the bed history%');
 
-        // Bed 5 is given room 12: the patient lying in it now has it on their bed history, and their admission pages print it.
-        $admin = User::factory()->create(['role' => 'admin', 'name' => 'Sample Admin']);
-        Sanctum::actingAs($admin);
+        // Bed 5 is given room 21 by mistake, then put right as 12: the case reads the bed's room as it is now.
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+        $this->putJson("/api/ipd/beds/{$five->id}", ['ward' => 'General Ward', 'room' => '21', 'bed_no' => '5', 'daily_charge' => 800])->assertOk();
         $this->putJson("/api/ipd/beds/{$five->id}", ['ward' => 'General Ward', 'room' => '12', 'bed_no' => '5', 'daily_charge' => 800])->assertOk()->assertJsonPath('room', '12');
-        $this->assertSame('12', $room($now, 0));
-        $this->getJson("/api/ipd/admissions/{$now['id']}")->assertJsonPath('bed.room', '12');
-        // The bed a patient has left keeps its history as it was, and other beds are not touched.
-        $this->assertSame([null, null], [$room($moved, 0), $room($moved, 1)]);
-        $this->assertNull($room($beside, 0));
-
-        // Written down on the patient's record, by whoever saved the bed, and the bed's own change is written down as before.
-        $line = $roomLines()->sole();
-        $this->assertSame([$now['patient_id'], 'Admission', $now['id'], $admin->id], [$line->patient_id, $line->subject_type, $line->subject_id, $line->user_id]);
-        $this->assertSame("IPD {$now['ipd_no']}: Room 12 added to the bed history: General Ward · Bed 5 was given that room in Setup", $line->summary);
-        $this->assertSame('Changed an IPD case', AuditLog::words($line)['action']);
-        $this->assertSame('Changed: ipd / beds · 5', AuditLog::where('action', 'change')->latest('id')->value('summary'));
-
-        // A room recorded there stays as it was: renumbered, cleared, or saved again, nothing more is written.
-        $this->putJson("/api/ipd/beds/{$five->id}", ['ward' => 'General Ward', 'room' => '14', 'bed_no' => '5', 'daily_charge' => 800])->assertOk();
-        $this->putJson("/api/ipd/beds/{$five->id}", ['ward' => 'General Ward', 'room' => null, 'bed_no' => '5', 'daily_charge' => 800])->assertOk()->assertJsonPath('room', null);
-        $this->assertSame('12', $room($now, 0));
-        // A save that leaves the room out writes nothing either.
-        $this->putJson("/api/ipd/beds/{$six->id}", ['ward' => 'General Ward', 'bed_no' => '6', 'daily_charge' => 900])->assertOk();
-        $this->assertNull($room($beside, 0));
-        $this->assertSame(1, $roomLines()->count());
-
-        // A stay that has ended keeps its history as it was, even for the bed it ended in.
-        Sanctum::actingAs($this->desk);
-        $this->postJson("/api/ipd/admissions/{$moved['id']}/discharge", ['status' => 'discharged', 'discharged_at' => '2026-11-24 10:00'])->assertOk();
-        Sanctum::actingAs($admin);
-        $this->putJson("/api/ipd/beds/{$seven->id}", ['ward' => 'General Ward', 'room' => '16', 'bed_no' => '7', 'daily_charge' => 800])->assertOk();
-        $this->assertSame([null, null], [$room($moved, 0), $room($moved, 1)]);
-        // The patient in bed 6 is given its room when bed 6 is.
-        $this->putJson("/api/ipd/beds/{$six->id}", ['ward' => 'General Ward', 'room' => '15', 'bed_no' => '6', 'daily_charge' => 900])->assertOk();
-        $this->assertSame('15', $room($beside, 0));
-        $this->assertSame(2, $roomLines()->count());
+        $case = $this->getJson("/api/ipd/admissions/{$now['id']}")->assertOk();
+        $this->assertSame('12', $case->json('bed.room'));
+        // The bed history is not written to: it keeps what was recorded when the patient moved in, and says which bed it is,
+        // so the admission pages can fall back to the bed's own room for a stay still in its first bed.
+        $this->assertNull($case->json('bed_stays.0.room'));
+        $this->assertSame($five->id, $case->json('bed_stays.0.bed_id'));
+        $this->assertSame(0, AuditLog::where('summary', 'like', '%to the bed history%')->count());
     }
 
     public function test_telugu_is_issued_only_once_the_hospital_has_entered_all_of_it(): void
