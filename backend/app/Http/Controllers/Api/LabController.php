@@ -352,7 +352,10 @@ class LabController extends Controller
 
     // ---- Orders ----
 
-    /** One day's lab orders; with `q` every matching order; with `patient_id` that patient's recent orders and results. */
+    /**
+     * One day's lab orders; with `q` every matching order; with `patient_id` that patient's recent orders and results.
+     * With `patient_id` and `list`, the lab's own list for that one patient: every day, as the day's list shows them.
+     */
     public function orders(Request $request): JsonResponse
     {
         $filters = $request->validate([
@@ -360,8 +363,10 @@ class LabController extends Controller
             'q' => ['nullable', 'string', 'max:100'],
             'status' => ['nullable', Rule::in(['pending', 'partial', 'completed'])],
             'patient_id' => ['nullable', 'integer'],
+            'list' => ['nullable', 'boolean'],
         ]);
         $patientId = $filters['patient_id'] ?? null;
+        $history = $patientId && ! $request->boolean('list');
         $term = trim((string) ($filters['q'] ?? ''));
 
         $orders = LabOrder::query()
@@ -374,10 +379,10 @@ class LabController extends Controller
                     ->orWhere(fn ($id) => Patient::idStarts($id, $term)))))
             ->when($filters['status'] ?? null, fn ($q, $s) => $q->where('status', $s))
             // A patient's history is shown with the values, so the doctor can read them in the visit pad.
-            ->with($patientId ? ['items.results'] : self::ORDER_WITH)
+            ->with($history ? ['items.results'] : self::ORDER_WITH)
             ->with(['bill' => fn ($bill) => $bill->select('id', 'bill_no', 'total', 'paid')->withIpdTransfers()])
             ->latest('ordered_at')->latest('id')
-            ->limit($patientId ? 15 : 200)
+            ->limit($history ? 15 : 200)
             ->get();
         self::markInpatients($orders);
 
