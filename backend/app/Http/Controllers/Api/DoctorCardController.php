@@ -6,6 +6,7 @@ use App\Enums\Role;
 use App\Http\Controllers\Controller;
 use App\Models\Admission;
 use App\Models\Appointment;
+use App\Models\Bed;
 use App\Models\DoctorBlock;
 use App\Models\LabOrder;
 use App\Models\RepVisit;
@@ -56,10 +57,10 @@ class DoctorCardController extends Controller
         ];
 
         if ($user->allows('canWorkIpd') || $clinical) {
-            $card['inpatients'] = Admission::where('doctor_id', $doctor->id)->where('status', 'admitted')->with(['patient:id,uhid,title,name', 'bed:id,ward,bed_no'])
+            $card['inpatients'] = Admission::where('doctor_id', $doctor->id)->where('status', 'admitted')->with(['patient:id,uhid,title,name', 'bed:id,ward,bed_no,room'])
                 ->orderBy('admitted_at')->get()->map(fn (Admission $a) => [
                     'id' => $a->id, 'ipd_no' => $a->ipd_no, 'patient' => $a->patient?->only(['id', 'uhid', 'name']),
-                    'bed' => $a->bed ? "{$a->bed->ward} · Bed {$a->bed->bed_no}" : null, 'since' => $a->admitted_at->format('Y-m-d H:i'),
+                    'bed' => $a->bed ? Bed::label($a->bed->ward, $a->bed->room, $a->bed->bed_no) : null, 'since' => $a->admitted_at->format('Y-m-d H:i'),
                 ])->values();
         }
         if ($clinical) {

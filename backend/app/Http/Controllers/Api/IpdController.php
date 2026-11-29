@@ -15,17 +15,22 @@ use App\Models\Bill;
 use App\Models\Consultation;
 use App\Models\IpdBillTemplate;
 use App\Models\IpdService;
-use App\Models\LabOrder;
 use App\Models\LabOrderItem;
 use App\Models\Payment;
 use App\Models\PharmacySale;
 use App\Models\Setting;
 use App\Models\Patient;
+use App\Models\PatientDocument;
+use App\Support\AdmissionPapers;
 use App\Support\AdmitAdvice;
 use App\Support\BedCharges;
 use App\Support\BillOnIpd;
+use App\Support\ConsentWording;
 use App\Support\EarlierDay;
+use App\Support\PatientParticulars;
 use App\Support\PharmacyOnIpd;
+use App\Support\PhoneNotice;
+use App\Support\StayLabOrders;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -35,7 +40,13 @@ use Illuminate\Validation\ValidationException;
 
 class IpdController extends Controller
 {
-    private const LIST_WITH = ['patient:id,uhid,title,name,gender,date_of_birth,mobile', 'doctor:id,name', 'bed:id,ward,bed_no', 'payer:id,name'];
+    private const LIST_WITH = ['patient:id,uhid,title,name,gender,date_of_birth,mobile', 'doctor:id,name', 'bed:id,ward,bed_no,room', 'payer:id,name'];
+
+    /** The case's own details, as a change to them is named in the activity log. Only the names: never an Aadhaar number itself. */
+    private const CASE_LABELS = [
+        'doctor_id' => 'Doctor', 'bed_id' => 'Bed', 'payer_id' => 'Bill to', 'reason' => 'Reason for admission', 'discount' => 'Discount',
+        'aadhaar_no' => 'Aadhaar number', 'gst_no' => 'GST number', 'auto_bed_charge' => 'Daily bed charge', 'is_day_care' => 'Day care', 'discharge_summary' => 'Discharge summary',
+    ];
 
     // ---- Beds ----
 
@@ -95,6 +106,8 @@ class IpdController extends Controller
                 'required', 'string', 'max:20',
                 Rule::unique('beds')->where('branch_id', $request->user()->branch_id)->where('ward', $request->input('ward'))->ignore($bed),
             ],
+            // Several beds may share a room; an open ward has none. Left out, it stays as it is.
+            'room' => ['sometimes', 'nullable', 'string', 'max:30'],
             'daily_charge' => ['nullable', 'numeric', 'min:0'],
             // For a ward bed also used for day care: what a day-care stay is charged instead. Empty: the usual rate.
             'day_care_charge' => ['nullable', 'numeric', 'min:0'],
@@ -220,6 +233,11 @@ class IpdController extends Controller
         return response()->json(BedCharges::settings());
     }
 
+    /**
+     * Admits a patient. With the declaration answered (how the bill will be paid), its paper is issued with the
+     * admission, dated at the admission time. Who pays the bill ("Bill to") is never set from it. The doctor of the
+     * case is told on their phone, unless they admitted the patient themself.
+     */
     public function admit(Request $request): JsonResponse
     {
         $data = $request->validate($this->detailRules() + [
@@ -227,7 +245,17 @@ class IpdController extends Controller
             'admitted_at' => ['required', 'date', 'before_or_equal:now'],
             'is_day_care' => ['sometimes', 'boolean'],
             'consultation_id' => ['nullable', 'integer', 'exists:consultations,id'],
-        ]);
+            // A medico-legal case: asked on the admit screen. Not answered stays empty, never "no".
+            'is_mlc' => ['nullable', 'boolean'],
+        ] + AdmissionPapers::declarationRules('declaration.', true), AdmissionPapers::messages('declaration.'));
+        $answers = $data['declaration'] ?? null;
+        unset($data['declaration']);
+        // Referred by is kept in the referring doctors' list spelling; the patient's own is only offered on the screen.
+        $data = AdmissionPapers::stayFields($data + ['referred_by' => null]);
+        if ($answers) {
+            // Telugu is refused until the hospital has entered its wording.
+            ConsentWording::texts('declaration', $answers['language'] ?? 'en', 'declaration.');
+        }
 
         if (Admission::where('patient_id', $data['patient_id'])->where('status', 'admitted')->exists()) {
             throw ValidationException::withMessages(['patient_id' => 'This patient is already admitted.']);
@@ -241,16 +269,33 @@ class IpdController extends Controller
             $data['consultation_id'] = AdmitAdvice::for((int) $data['patient_id'])?->id;
         }
 
-        $admission = DB::transaction(function () use ($data, $request) {
+        $user = $request->user();
+        $admission = DB::transaction(function () use ($data, $user, $answers) {
             $this->claimBed($data['bed_id'] ?? null);
 
-            $admission = Admission::create($data + ['branch_id' => $request->user()->branch_id, 'created_by' => $request->user()->id]);
-            BedCharges::moveTo($admission, $admission->bed_id, $admission->admitted_at, $request->user()->id);
+            $admission = Admission::create($data + ['branch_id' => $user->branch_id, 'created_by' => $user->id]);
+            BedCharges::moveTo($admission, $admission->bed_id, $admission->admitted_at, $user->id);
+            // Written first, so the record reads in the order things happened. It stands for the usual "Admitted a patient" line.
+            AuditLog::record('ipd.admitted', $admission->patient_id, $admission, $this->admittedSummary($admission), $user);
+            if ($answers) {
+                AdmissionPapers::issue($admission, 'declaration', $answers, $user, $answers['language'] ?? 'en', $admission->admitted_at->toDateString(), $admission->admitted_at);
+            }
 
             return $admission;
         });
+        PhoneNotice::admittedUnder($admission, $user);
 
         return response()->json($this->present($admission), 201);
+    }
+
+    /** "IPD IP00012: admitted under Dr Rao · General Ward · Bed 3 · MLC: no". */
+    private function admittedSummary(Admission $admission): string
+    {
+        $bed = $admission->bed;
+        $mlc = $admission->is_mlc === null ? 'not marked' : ($admission->is_mlc ? 'yes' : 'no');
+
+        return "IPD {$admission->ipd_no}: admitted under ".($admission->doctor?->name ?? 'no doctor')
+            .' · '.($bed ? Bed::label($bed->ward, $bed->room, $bed->bed_no) : 'no bed yet').' · MLC: '.$mlc;
     }
 
     /** Admission advised by a doctor on the visit pad and not acted on yet. A doctor is shown their own. */
@@ -285,7 +330,10 @@ class IpdController extends Controller
         return response()->json($this->present($admission));
     }
 
-    /** Edits the case details, moves the patient to another bed, or sets the discount. */
+    /**
+     * Edits the case details, moves the patient to another bed, or sets the discount. The MLC mark and the payment
+     * declaration are not changed here: each has its own step, with its reason.
+     */
     public function update(Request $request, Admission $admission): JsonResponse
     {
         $data = $request->validate(array_map(fn ($rules) => array_merge(['sometimes'], $rules), $this->detailRules()) + [
@@ -296,6 +344,9 @@ class IpdController extends Controller
             'auto_bed_charge' => ['sometimes', 'boolean'],
             'is_day_care' => ['sometimes', 'boolean'],
         ], ['aadhaar_no.regex' => 'An Aadhaar number has 12 digits.']);
+        $data = AdmissionPapers::stayFields($data);
+        $labels = self::CASE_LABELS + AdmissionPapers::STAY_LABELS;
+        $before = $admission->only(array_keys($labels));
 
         if (isset($data['discount'])) {
             $this->refuseIfBillApproved($admission);
@@ -321,6 +372,10 @@ class IpdController extends Controller
                 BedCharges::moveTo($admission, $admission->bed_id, now(), $request->user()->id);
             }
         });
+        // Only what changed is named; a save that changed nothing is left to the usual line.
+        if ($summary = AuditLog::changed($labels, $before, $admission->only(array_keys($labels)))) {
+            AuditLog::record('ipd.updated', $admission->patient_id, $admission, "IPD {$admission->ipd_no}: {$summary}");
+        }
 
         return response()->json($this->present($admission));
     }
@@ -618,9 +673,7 @@ class IpdController extends Controller
      */
     public function investigations(Admission $admission): JsonResponse
     {
-        $from = $admission->admitted_at->copy()->startOfDay();
-        $to = ($admission->discharged_at ?? now())->copy()->endOfDay();
-        $items = LabOrderItem::whereIn('lab_order_id', LabOrder::where('patient_id', $admission->patient_id)->whereBetween('ordered_at', [$from, $to])->select('id'))
+        $items = LabOrderItem::whereIn('lab_order_id', StayLabOrders::query($admission)->select('id'))
             ->whereNotNull('reported_at')->with('results')->orderBy('reported_at')->get();
 
         $dates = [];
@@ -739,7 +792,89 @@ class IpdController extends Controller
             'reason' => ['nullable', 'string', 'max:500'],
             'attendant_name' => ['nullable', 'string', 'max:255'],
             'attendant_phone' => ['nullable', 'string', 'max:20'],
+            // The screens offer the relations of PatientAccountMember::RELATIONS; "Other" saves what was typed.
+            'attendant_relation' => ['nullable', 'string', 'max:30'],
+            // Only when it is not the patient's own address.
+            'attendant_address' => ['nullable', 'string', 'max:255'],
+            // Empty: the doctor's own department. It is never copied from the doctor.
+            'department' => ['nullable', 'string', 'max:255'],
+            'referred_by' => ['nullable', 'string', 'max:255'],
         ];
+    }
+
+    // ---- Admission pages: particulars, papers, MLC, printed and signed ----
+
+    /**
+     * Fills in the details the admission pages ask for: on the patient's record (the booklet's details and the
+     * address only), and on this stay. Only what is sent changes.
+     */
+    public function particulars(Request $request, Admission $admission): JsonResponse
+    {
+        $rules = ['patient' => ['sometimes', 'nullable', 'array'], 'stay' => ['sometimes', 'nullable', 'array']] + PatientParticulars::rules('patient.', true);
+        foreach (array_intersect_key($this->detailRules(), AdmissionPapers::STAY_LABELS) as $key => $rule) {
+            $rules['stay.'.$key] = ['sometimes', ...$rule];
+        }
+        $data = $request->validate($rules, PatientParticulars::messages('patient.'));
+        AdmissionPapers::writeParticulars($admission, $data['patient'] ?? [], $data['stay'] ?? [], $request->user());
+
+        return response()->json($this->present($admission));
+    }
+
+    /** Records how the bill will be paid, as the patient or attendant declares it, for a stay that has no declaration. */
+    public function declaration(Request $request, Admission $admission): JsonResponse
+    {
+        $data = $request->validate(AdmissionPapers::declarationRules() + ['issued_on' => ['nullable', 'date']], AdmissionPapers::messages());
+        AdmissionPapers::issue($admission, 'declaration', $data, $request->user(), $data['language'] ?? 'en', $data['issued_on'] ?? null);
+
+        return response()->json($this->present($admission), 201);
+    }
+
+    /** Issues the general consent: who signs it, and who explained it to them. */
+    public function generalConsent(Request $request, Admission $admission): JsonResponse
+    {
+        $data = $request->validate(AdmissionPapers::generalRules() + ['issued_on' => ['nullable', 'date']], AdmissionPapers::messages());
+        AdmissionPapers::issue($admission, 'general', $data, $request->user(), $data['language'] ?? 'en', $data['issued_on'] ?? null);
+
+        return response()->json($this->present($admission), 201);
+    }
+
+    /** Cancels this stay's declaration or general consent, with the reason. */
+    public function cancelPaper(Request $request, Admission $admission, PatientDocument $document): JsonResponse
+    {
+        abort_unless((int) $document->admission_id === $admission->id && PatientDocument::isPaper($document->kind), 404);
+        $reason = 'Say why it is being cancelled.';
+        $data = $request->validate(['reason' => ['required', 'string', 'min:3', 'max:255']], ['reason.required' => $reason, 'reason.min' => $reason]);
+        AdmissionPapers::cancel($admission, $document, $data['reason'], $request->user());
+
+        return response()->json($this->present($admission));
+    }
+
+    /** The admission pages were printed: said by the print page itself. */
+    public function papersPrinted(Request $request, Admission $admission): JsonResponse
+    {
+        AdmissionPapers::markPrinted($admission, $request->user());
+
+        return response()->json(null, 204);
+    }
+
+    /** Marks the printed pages signed and filed, or takes that mark back with the reason. */
+    public function papersSigned(Request $request, Admission $admission): JsonResponse
+    {
+        $data = $request->validate(['signed' => ['required', 'boolean'], 'reason' => ['nullable', 'string', 'min:3', 'max:255']], ['reason.min' => 'Say why the mark is being taken back.']);
+        AdmissionPapers::markSigned($admission, (bool) $data['signed'], $request->user(), $data['reason'] ?? null);
+
+        return response()->json($this->present($admission));
+    }
+
+    /** Marks the case medico-legal or not; changing an earlier answer needs the reason. */
+    public function mlc(Request $request, Admission $admission): JsonResponse
+    {
+        $data = $request->validate(['is_mlc' => ['required', 'boolean'], 'reason' => ['nullable', 'string', 'min:3', 'max:255']], [
+            'is_mlc.required' => 'Say whether this is a medico-legal case (MLC).', 'reason.min' => 'Say why the MLC mark is being changed.',
+        ]);
+        AdmissionPapers::setMlc($admission, (bool) $data['is_mlc'], $data['reason'] ?? null, $request->user());
+
+        return response()->json($this->present($admission));
     }
 
     /** An approved bill is final: its charges and discount cannot change until the approval is withdrawn. */
@@ -856,9 +991,10 @@ class IpdController extends Controller
         // Any day of stay that has begun since the case was last looked at gets its bed charge first.
         BedCharges::bringUpToDate($admission);
         $admission = $admission->fresh()->load([
-            'bedStays.mover:id,name',
-            'patient:id,uhid,title,name,gender,date_of_birth,mobile,address,city,blood_group', 'doctor:id,name,department,signature_text',
-            'bed:id,ward,bed_no,daily_charge,day_care_charge', 'charges.creator:id,name', 'payments.receiver:id,name', 'billApprover:id,name', 'payer:id,name,details', 'bills.creator:id,name', 'bills.charges:id,admission_bill_id,amount',
+            // The patient, doctor, referring doctor and papers as the admission pages read them (with them, "changed after signing").
+            ...AdmissionPapers::with(),
+            'bedStays.mover:id,name', 'creator:id,name', 'mlcChanger:id,name',
+            'bed:id,ward,bed_no,room,daily_charge,day_care_charge', 'charges.creator:id,name', 'payments.receiver:id,name', 'billApprover:id,name', 'payer:id,name,details', 'bills.creator:id,name', 'bills.charges:id,admission_bill_id,amount',
         ]);
         $admission->bills->each->makeHidden('charges');
         if (request()->user()?->allows('canWorkIpd')) {
@@ -882,6 +1018,10 @@ class IpdController extends Controller
         $admission->setAttribute('advised', $visit ? ['appointment_id' => $visit->appointment_id, 'on' => ($visit->admit_advised_at ?? $visit->created_at)?->format('Y-m-d'), 'doctor' => $visit->doctor?->name] : null);
         // Lines taken off the bill, kept so there is a record of what was removed and by whom.
         $admission->setRelation('deleted_charges', AdmissionCharge::onlyTrashed()->where('admission_id', $admission->id)->with('deleter:id,name')->orderByDesc('deleted_at')->get());
+        // The admission papers, for those who may read a patient's documents; null for anyone else.
+        $admission->setAttribute('papers', AdmissionPapers::state($admission, request()->user()));
+        // Read into the papers above, and not sent a second time.
+        $admission->unsetRelation('documents')->unsetRelation('papersPrinter')->unsetRelation('papersSigner');
 
         return $admission;
     }

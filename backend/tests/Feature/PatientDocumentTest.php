@@ -76,4 +76,46 @@ class PatientDocumentTest extends TestCase
         $this->postJson("/api/patients/{$patient->id}/documents", ['doctor_id' => User::factory()->create(['role' => 'nurse'])->id] + $payload)->assertStatus(422)->assertJsonValidationErrors('doctor_id');
         $this->postJson("/api/patients/{$patient->id}/documents", $payload)->assertCreated()->assertJsonPath('doc_no', 'LT00002');
     }
+
+    public function test_admission_papers_are_listed_with_the_documents_but_issued_and_cancelled_only_on_the_ipd_case(): void
+    {
+        $doctor = User::factory()->create(['role' => 'doctor']);
+        $patient = Patient::factory()->create();
+        Sanctum::actingAs(User::factory()->create(['role' => 'frontdesk']));
+        $case = $this->postJson('/api/ipd/admissions', [
+            'patient_id' => $patient->id, 'doctor_id' => $doctor->id, 'admitted_at' => now()->subHour()->format('Y-m-d H:i'),
+            'declaration' => ['payment' => 'insurance', 'insurer' => 'Sample Health', 'policy_copy' => true],
+        ])->assertCreated()->json();
+        $paper = $case['papers']['declaration'];
+        $this->assertSame('DC00001', $paper['doc_no']);
+
+        // Listed with the patient's documents, as a paper of the stay that no doctor signs; it opens with its details.
+        $listed = $this->getJson("/api/patients/{$patient->id}/documents")->assertOk()->assertJsonCount(1)->json('0');
+        $this->assertSame(['declaration', $case['id'], 'en', null], [$listed['kind'], $listed['admission_id'], $listed['language'], $listed['doctor']]);
+        $this->assertSame('insurance', $listed['details']['answers']['payment']);
+        $this->getJson("/api/documents/{$paper['id']}")->assertOk()->assertJsonPath('admission_id', $case['id'])->assertJsonPath('language', 'en')
+            ->assertJsonPath('details.lines.0.ticked', true)->assertJsonPath('details.answers.insurer', 'Sample Health')->assertJsonPath('patient.id', $patient->id);
+        // Not cancelled from the documents, by the desk or anyone else.
+        $this->postJson("/api/documents/{$paper['id']}/cancel", ['reason' => 'Wrong payer'])->assertStatus(422)
+            ->assertJsonValidationErrors(['kind' => 'Admission papers are cancelled on the IPD case, under Admission papers.']);
+
+        // A doctor issues certificates here, never a paper; the draft still offers the five doctor's kinds.
+        Sanctum::actingAs($doctor);
+        $url = "/api/patients/{$patient->id}/documents";
+        $kinds = $this->getJson("{$url}/draft")->assertOk()->assertJsonCount(5, 'kinds')->json('kinds');
+        $this->assertSame(['medical', 'fitness', 'referral', 'consent', 'letter'], array_column($kinds, 'key'));
+        $payload = ['title' => 'Declaration', 'body' => 'I declare that the bill will be paid by me directly.', 'issued_on' => today()->toDateString(), 'doctor_id' => $doctor->id, 'admission_id' => $case['id']];
+        foreach (['declaration', 'general'] as $kind) {
+            $this->postJson($url, ['kind' => $kind] + $payload)->assertStatus(422)->assertJsonValidationErrors(['kind' => 'Admission papers are recorded on the IPD case, under Admission papers.']);
+        }
+        $this->postJson($url, ['kind' => ['declaration']] + $payload)->assertStatus(422)->assertJsonValidationErrors('kind');
+        $this->postJson("/api/documents/{$paper['id']}/cancel", ['reason' => 'Wrong payer'])->assertStatus(422)->assertJsonValidationErrors('kind');
+        $this->assertNull(PatientDocument::find($paper['id'])->cancelled_at);
+        $this->assertSame(1, PatientDocument::count());
+
+        // The pharmacy reads no documents, papers included.
+        Sanctum::actingAs(User::factory()->create(['role' => 'pharmacist']));
+        $this->getJson("/api/documents/{$paper['id']}")->assertForbidden();
+        $this->getJson("/api/patients/{$patient->id}/documents")->assertForbidden();
+    }
 }

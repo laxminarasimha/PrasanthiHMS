@@ -6,8 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\Admission;
 use App\Models\Appointment;
 use App\Models\AuditLog;
+use App\Models\Bed;
 use App\Models\LabOrder;
 use App\Models\Patient;
+use App\Support\PatientParticulars;
 use App\Support\Referral;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -42,8 +44,8 @@ class PatientController extends Controller
             ));
         LabOrder::where('ordered_at', '>=', $since)->get(['id', 'patient_id', 'ordered_at', 'order_no'])
             ->each(fn (LabOrder $o) => $note($o->patient_id, $o->ordered_at->format('Y-m-d H:i'), "Lab tests · {$o->order_no}"));
-        Admission::where('status', 'admitted')->with('bed:id,ward,bed_no')->get(['id', 'patient_id', 'bed_id', 'ipd_no', 'admitted_at'])
-            ->each(fn (Admission $a) => $note($a->patient_id, $a->admitted_at->format('Y-m-d H:i'), "Admitted · {$a->ipd_no}".($a->bed ? " · {$a->bed->ward} bed {$a->bed->bed_no}" : ''), true));
+        Admission::where('status', 'admitted')->with('bed:id,ward,bed_no,room')->get(['id', 'patient_id', 'bed_id', 'ipd_no', 'admitted_at'])
+            ->each(fn (Admission $a) => $note($a->patient_id, $a->admitted_at->format('Y-m-d H:i'), "Admitted · {$a->ipd_no}".($a->bed ? ' · '.Bed::label($a->bed->ward, $a->bed->room, $a->bed->bed_no) : ''), true));
 
         $order = collect($seen)->sortBy([['here', 'desc'], ['at', 'desc']])->take(20);
         $patients = Patient::whereIn('id', $order->keys())->whereNull('merged_into_id')->get(['id', 'uhid', 'title', 'name', 'gender', 'date_of_birth', 'mobile'])->keyBy('id');
@@ -156,9 +158,9 @@ class PatientController extends Controller
     public function update(Request $request, Patient $patient): JsonResponse
     {
         // Completing the registration makes a temporary patient a full one.
-        $labels = ['title' => 'Title', 'name' => 'Name', 'gender' => 'Gender', 'date_of_birth' => 'Date of birth', 'mobile' => 'Mobile', 'mobile_alt' => 'Other mobile', 'email' => 'Email', 'blood_group' => 'Blood group', 'allergies' => 'Allergies', 'address' => 'Address', 'city' => 'City', 'pincode' => 'PIN code', 'care_of' => 'Care of', 'occupation' => 'Occupation', 'referred_by' => 'Referred by'];
+        $labels = Patient::LABELS;
         $before = $patient->only(array_keys($labels));
-        $patient->update($this->validated($request) + ['is_temporary' => false]);
+        $patient->update($this->validated($request, $patient) + ['is_temporary' => false]);
         if ($summary = AuditLog::changed($labels, array_map(fn ($v) => $v instanceof \DateTimeInterface ? $v->format('Y-m-d') : $v, $before), array_map(fn ($v) => $v instanceof \DateTimeInterface ? $v->format('Y-m-d') : $v, $patient->only(array_keys($labels))))) {
             AuditLog::record('patient.updated', $patient->id, $patient, $summary);
         }
@@ -171,8 +173,9 @@ class PatientController extends Controller
      *
      * @return array<string, mixed>
      */
-    private function validated(Request $request): array
+    private function validated(Request $request, ?Patient $patient = null): array
     {
+        // The address and the booklet's details have the rules the IPD case fills them in by (PatientParticulars).
         $data = $request->validate([
             'title' => ['nullable', Rule::in(Patient::TITLES)],
             'name' => ['required', 'string', 'max:255'],
@@ -187,22 +190,17 @@ class PatientController extends Controller
             'blood_group' => ['nullable', Rule::in(self::BLOOD_GROUPS)],
             'allergies' => ['nullable', 'string', 'max:1000'],
             'preferred_language' => ['nullable', 'string', 'max:30'],
-            'address' => ['nullable', 'string', 'max:255'],
-            'city' => ['nullable', 'string', 'max:255'],
-            'pincode' => ['nullable', 'string', 'regex:/^[0-9]{6}$/'],
-            'care_of' => ['nullable', 'string', 'max:255'],
-            'occupation' => ['nullable', 'string', 'max:255'],
             'referred_by' => ['nullable', 'string', 'max:255'],
             'channel' => ['nullable', 'string', 'max:50'],
             'tag' => ['nullable', 'string', 'max:50'],
             'existing_id' => ['nullable', 'string', 'max:50'],
-        ], [
+        ] + PatientParticulars::rules(), [
             'mobile.regex' => 'Enter a 10-digit mobile number.',
             'mobile_alt.regex' => 'Enter a 10-digit mobile number.',
-            'pincode.regex' => 'Enter a 6-digit PIN code.',
             'date_of_birth.required_without' => 'Enter an age or a date of birth.',
             'age.required_without' => 'Enter an age or a date of birth.',
-        ]);
+        ] + PatientParticulars::MESSAGES);
+        PatientParticulars::relationNeedsName($data, $patient);
         // A name on the hospital's list of referring doctors is saved in the list's spelling and tied to it.
         $data = array_merge($data, Referral::fields($data['referred_by'] ?? null));
 
@@ -216,6 +214,11 @@ class PatientController extends Controller
             };
             $data['date_of_birth'] = $born->toDateString();
             $data['dob_estimated'] = true;
+            // Saved again with the age it already shows: the birth date first worked out stays, so the patient does
+            // not get younger with each save of the form.
+            if ($patient?->dob_estimated && $patient->date_of_birth && Patient::ageLabelOf($born) === $patient->age_label) {
+                $data['date_of_birth'] = $patient->date_of_birth->toDateString();
+            }
         } else {
             $data['dob_estimated'] = false;
         }

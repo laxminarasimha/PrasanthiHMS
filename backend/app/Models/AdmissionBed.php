@@ -6,8 +6,11 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-/** One bed a patient occupied during a stay, from when they moved in until they moved out. */
-#[Fillable(['admission_id', 'bed_id', 'ward', 'bed_no', 'from_at', 'to_at', 'moved_by'])]
+/**
+ * One bed a patient occupied during a stay, from when they moved in until they moved out. The ward, room and bed number
+ * are kept as they were at the time, so renaming a bed later does not rewrite where a patient was.
+ */
+#[Fillable(['admission_id', 'bed_id', 'ward', 'room', 'bed_no', 'from_at', 'to_at', 'moved_by'])]
 class AdmissionBed extends Model
 {
     /**

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Admission;
 use App\Models\AuditLog;
+use App\Models\Bed;
 use App\Models\Bill;
 use App\Models\LabOrder;
 use App\Models\LabOrderFile;
@@ -786,10 +787,10 @@ class LabController extends Controller
         if ($ids->isEmpty()) {
             return;
         }
-        $cases = Admission::whereIn('id', $ids)->with('bed:id,ward,bed_no')->get(['id', 'ipd_no', 'bed_id', 'status'])->keyBy('id');
+        $cases = Admission::whereIn('id', $ids)->with('bed:id,ward,bed_no,room')->get(['id', 'ipd_no', 'bed_id', 'status'])->keyBy('id');
         foreach ($orders as $order) {
             if ($case = $cases->get($order->admission_id)) {
-                $order->setAttribute('inpatient', ['admission_id' => $case->id, 'ipd_no' => $case->ipd_no, 'bed' => $case->status === 'admitted' && $case->bed ? "{$case->bed->ward} · Bed {$case->bed->bed_no}" : null]);
+                $order->setAttribute('inpatient', ['admission_id' => $case->id, 'ipd_no' => $case->ipd_no, 'bed' => $case->status === 'admitted' && $case->bed ? Bed::label($case->bed->ward, $case->bed->room, $case->bed->bed_no) : null]);
             }
         }
     }
