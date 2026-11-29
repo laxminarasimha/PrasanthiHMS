@@ -10,6 +10,7 @@ import { DocumentPrint } from '../DocumentPrint'
 import { AdmissionSheet, IpdAdmissionPagesPrint } from './AdmissionPagesPrint'
 import { sheetLanguage } from './bookletParts'
 import { IpdBookletPrint } from './IpdBookletPrint'
+import type { Mar, MarCell, MarDose } from './marTypes'
 
 let answers: Record<string, unknown> = {}
 const get = vi.fn((url: string) => (url in answers ? Promise.resolve({ data: answers[url] }) : Promise.reject(Object.assign(new Error(`No answer for ${url}`), { response: { status: 404 } }))))
@@ -582,6 +583,7 @@ describe('the case sheet print', () => {
       lab: { ready: true, readable: true, orders: [11] },
       chart: { ready: true, readable: false, count: 0 },
       summary: { ready: false, readable: true, approved: false },
+      mar: { ready: true, readable: false, count: 0 },
       papers: { ready: true, readable: true, documents: [7], forms: [9] },
     },
     stay: { from: '2026-11-24', to: '2026-11-29' },
@@ -627,9 +629,11 @@ describe('the case sheet print', () => {
     const root = await booklet()
     expect(asked().sort()).toEqual(['/documents/7', '/forms/9', '/ipd/admissions/5', '/ipd/admissions/5/booklet', '/ipd/admissions/5/notes', '/lab/orders/11', '/lab/settings'])
     const ticks = [...root.querySelectorAll<HTMLInputElement>('.part-tick input')]
-    expect(ticks.map((t) => t.checked)).toEqual([true, true, true, false, false, true])
-    expect(ticks.map((t) => t.disabled)).toEqual([false, false, false, true, true, false])
+    expect(ticks.map((t) => t.checked)).toEqual([true, true, true, false, false, false, true])
+    expect(ticks.map((t) => t.disabled)).toEqual([false, false, false, true, true, true, false])
     expect(root.querySelector('.part-tick:nth-of-type(4)')?.textContent).toContain('For doctors and nurses')
+    // The medicine record is read under the chart's own rule.
+    expect(root.querySelector('.part-tick:nth-of-type(6)')?.textContent).toBe('Medication administration recordFor doctors and nurses')
 
     const sections = [...root.querySelectorAll('section[data-sheet]')]
     expect(sections.map((s) => s.querySelector('h2')?.textContent)).toEqual(['Admission booklet', 'Patient information record', 'General consent', 'Notes', 'Laboratory report', 'Medical certificate', 'Sample checklist'])
@@ -711,6 +715,131 @@ describe('the case sheet print', () => {
     width.mockRestore()
     height.mockRestore()
   })
+
+  describe('with the medication administration record', () => {
+    const nurse = { id: 8, name: 'Sample Nurse' }
+    const readable = { ...contents, parts: { ...contents.parts, chart: { ready: true, readable: true, count: 3 }, summary: { ready: true, readable: true, approved: true }, mar: { ready: true, readable: true, count: 1 } } }
+    const summary = { id: 3, diagnosis: 'Sample fever', course: null, medicines: [], follow_up_on: null, approved_at: '2026-11-28 11:00', approver: { id: 2, name: 'Dr Sample Rao', signature_text: null } }
+    const chart = {
+      vitals: [{ id: 1, recorded_at: '2026-11-25 08:00', temperature_f: 99.1, pulse: 88, bp_systolic: 120, bp_diastolic: 80, resp_rate: 18, spo2: 98, blood_sugar: null, pain_score: null, notes: null, recorder: nurse }],
+      orders: [
+        { id: 8, kind: 'medicine', title: 'Inj Sample Ceftriaxone', dose: '1 g', route: 'IV', frequency: 'BD', instructions: null, started_at: '2026-11-24 10:30', stopped_at: null, orderer: { name: 'Dr Sample Rao' }, stopper: null, doses: [{ id: 32, given_at: '2026-11-25 10:10', status: 'held', remarks: 'Nil by mouth', giver: nurse }, { id: 31, given_at: '2026-11-24 22:05', status: 'given', remarks: null, giver: nurse }] },
+        { id: 9, kind: 'instruction', title: 'Sample soft diet', dose: null, route: null, frequency: null, instructions: null, started_at: '2026-11-24 10:40', stopped_at: null, orderer: { name: 'Dr Sample Rao' }, stopper: null, doses: [] },
+      ],
+      fluids: [],
+      fluid_days: [],
+    }
+    const dose = (id: number, given_at: string, slot: string, slot_on: string, over: Partial<MarDose> = {}): MarDose => ({ id, given_at, status: 'given', remarks: null, dose_given: null, slot, slot_on, placed: false, giver: nurse, given_by: nurse.id, created_at: given_at, removable: false, ...over })
+    const cell = (day: string, slot: string, doses: MarDose[]): MarCell => ({ slot, at: `${day} ${slot}`, due_from: `${day} ${slot}`, late_from: `${day} ${slot}`, reach_from: `${day} ${slot}`, window_to: `${day} ${slot}`, chase_until: null, state: doses.length === 0 ? 'missed' : doses.some((d) => d.status === 'given') ? 'done' : 'not_given', doses, covered_by: null, other_order_dose: null })
+    const mar: Mar = {
+      now: '2026-11-29 09:00',
+      from: '2026-11-24',
+      to: '2026-11-29',
+      stay: { from: '2026-11-24', to: '2026-11-29' },
+      open: true,
+      columns: ['06:00', '10:00', '14:00', '18:00', '22:00'],
+      orders: [{ id: 8, title: 'Inj Sample Ceftriaxone', dose: '1 g', route: 'IV', frequency: 'BD', instructions: null, started_at: '2026-11-24 10:30', stopped_at: null, timing: 'times', ticks: ['10:00', '22:00'], ticks_from: 'word', reason_needed: false, first_at: null, last_given: null, given_24h: 0, about_next: null, course_ended_on: null, planned_stop_on: null, dose_each_time: false, orderer: { id: 2, name: 'Dr Sample Rao' }, stopper: null, telephone: null }],
+      days: [
+        { date: '2026-11-24', rows: [{ order_id: 8, cells: { '10:00': cell('2026-11-24', '10:00', []), '22:00': cell('2026-11-24', '22:00', [dose(31, '2026-11-24 22:05', '22:00', '2026-11-24')]) }, stat: null, prn: [], other: [] }] },
+        { date: '2026-11-25', rows: [{ order_id: 8, cells: { '10:00': cell('2026-11-25', '10:00', [dose(32, '2026-11-25 10:10', '10:00', '2026-11-25', { status: 'held', remarks: 'Nil by mouth' })]), '22:00': cell('2026-11-25', '22:00', [dose(33, '2026-11-26 00:30', '22:00', '2026-11-25')]) }, stat: null, prn: [], other: [] }] },
+        { date: '2026-11-26', rows: [{ order_id: 8, cells: { '10:00': cell('2026-11-26', '10:00', []), '22:00': cell('2026-11-26', '22:00', []) }, stat: null, prn: [], other: [] }] },
+      ],
+      words: [],
+      doctors: [],
+    }
+    const withRecord = (over: Record<string, unknown> = {}) => ({ ...everything(), '/ipd/admissions/5/booklet': readable, '/ipd/admissions/5/chart': chart, '/ipd/admissions/5/summary': summary, '/ipd/admissions/5/chart/mar': mar, ...over })
+    const sheetsOf = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('section[data-sheet]')]
+    const sheetTitled = (root: HTMLElement, title: string) => sheetsOf(root).find((s) => s.querySelector('h2')?.textContent === title)
+
+    it('reads it once, prints it after the discharge summary and before the papers, and leaves the medicines off the chart', async () => {
+      answers = withRecord({ '/ipd/admissions/5': admission({}, { allergies: 'Sample penicillin' }) })
+      const root = await booklet()
+      expect(get.mock.calls.filter(([url]) => url === '/ipd/admissions/5/chart/mar')).toHaveLength(1)
+      expect(root.querySelector('.part-tick:nth-of-type(6)')?.textContent).toBe('Medication administration record1 medicine')
+      const sheets = sheetsOf(root)
+      expect(sheets.map((s) => s.querySelector('h2')?.textContent).slice(4)).toEqual(['Laboratory report', 'Inpatient chart', 'Discharge summary', 'Medication administration record', 'Medical certificate', 'Sample checklist'])
+      expect(sheets.map((s) => s.className).slice(5, 8)).toEqual(['chart-print new-sheet', 'new-sheet', 'mar-sheet new-sheet'])
+
+      // The chart keeps its observations and the other orders, and sends the reader to the record for the medicines.
+      const chartSheet = sheetTitled(root, 'Inpatient chart')!
+      expect(chartSheet.textContent).toContain('Medicines and every dose: see the medication administration record.')
+      expect(chartSheet.textContent).toContain('Sample soft diet')
+      expect(chartSheet.textContent).not.toContain('Inj Sample Ceftriaxone')
+      expect(chartSheet.textContent).not.toContain('No orders written.')
+
+      const record = sheetTitled(root, 'Medication administration record')!
+      expect(record.querySelector('.receipt-meta')?.textContent).toContain('IPD no: IP00005')
+      expect(record.querySelector('.mar-allergies')?.textContent).toBe('Allergies: Sample penicillin')
+      expect([...record.querySelectorAll('.mar-orders tbody td')].map((td) => td.textContent)).toEqual(['Inj Sample Ceftriaxone', '1 g', 'IV', 'BD · 10:00, 22:00', '24 Nov 10:30 AMby Dr Sample Rao', ''])
+      expect(record.querySelector('.mar-log th.mar-whose')?.textContent).toBe('Mr Sample Ravi Kumar · IP00005')
+      expect([...record.querySelectorAll('.mar-log thead tr:last-child th')].map((th) => th.textContent)).toEqual(['Date', 'Drug & dose', 'Route', '06:00', '10:00', '14:00', '18:00', '22:00', 'PRN / other'])
+      // One body a day, oldest first, each row dated; a dose not given ringed and pointing to its reason.
+      expect([...record.querySelectorAll('.mar-log tbody')].map((tbody) => tbody.querySelector('td')?.textContent)).toEqual(['24 Nov', '25 Nov', '26 Nov'])
+      const second = record.querySelectorAll('.mar-log tbody')[1].querySelectorAll('td')
+      expect(second[3].textContent).toBe('–')
+      expect(second[4].querySelector('.mar-omitted')?.textContent).toBe('SN')
+      expect(second[4].textContent).toBe('SN110:10')
+      expect(second[7].textContent).toBe('SN26 Nov 00:30')
+      expect([...record.querySelectorAll('.mar-notes li')].map((li) => li.textContent)).toEqual(['Not given: Nil by mouth.'])
+      expect(record.querySelector('.mar-key')?.textContent).toBe('Initials key: SN = Sample Nurse')
+      await wait(5000)
+      expect(window.print).not.toHaveBeenCalled()
+    })
+
+    it('keeps it to the days chosen, by the day of each chart time, without reading it again', async () => {
+      answers = withRecord()
+      const root = await booklet('?parts=mar&from=2026-11-25&to=2026-11-25')
+      const record = sheetTitled(root, 'Medication administration record')!
+      expect([...record.querySelectorAll('.mar-log tbody td:first-child')].map((td) => td.textContent)).toEqual(['25 Nov'])
+      // No allergies on the record: no line for them.
+      expect(record.querySelector('.mar-allergies')).toBeNull()
+      fireEvent.change(root.querySelectorAll<HTMLInputElement>('input[type="date"]')[1], { target: { value: '2026-11-26' } })
+      await settle()
+      expect([...root.querySelectorAll('.mar-log tbody td:first-child')].map((td) => td.textContent)).toEqual(['25 Nov', '26 Nov'])
+      expect(get.mock.calls.filter(([url]) => url === '/ipd/admissions/5/chart/mar')).toHaveLength(1)
+    })
+
+    it('is not read when it is not ticked, and then the chart lists the medicines with every dose, as before', async () => {
+      answers = withRecord()
+      const root = await booklet('?parts=chart')
+      expect(asked()).not.toContain('/ipd/admissions/5/chart/mar')
+      const chartSheet = sheetTitled(root, 'Inpatient chart')!
+      expect(chartSheet.textContent).toContain('Inj Sample Ceftriaxone')
+      expect(chartSheet.textContent).toContain('Nil by mouth')
+      expect(chartSheet.textContent).not.toContain('see the medication administration record')
+    })
+
+    it('leaves the medicines on the chart when the record cannot be read, and says the record was not loaded', async () => {
+      answers = Object.fromEntries(Object.entries(withRecord()).filter(([url]) => url !== '/ipd/admissions/5/chart/mar'))
+      const root = await booklet('?parts=chart,mar')
+      expect(sheetTitled(root, 'Medication administration record')).toBeUndefined()
+      const chartSheet = sheetTitled(root, 'Inpatient chart')!
+      expect(chartSheet.textContent).toContain('Inj Sample Ceftriaxone')
+      expect(chartSheet.textContent).toContain('Nil by mouth')
+      expect(root.querySelector('.booklet-bar .form-error')?.textContent).toContain('Not loaded: medication administration record.')
+      expect(root.querySelector('.part-tick:nth-of-type(6)')?.textContent).toContain('Could not be loaded')
+    })
+
+    it('leaves the medicines on the chart when the record has nothing on the days chosen', async () => {
+      answers = withRecord()
+      const root = await booklet('?parts=chart,mar&from=2026-11-28')
+      expect(sheetTitled(root, 'Medication administration record')).toBeUndefined()
+      expect(root.querySelector('.booklet-bar')?.textContent).toContain('Nothing on these days: medication administration record.')
+      expect(sheetTitled(root, 'Inpatient chart')?.textContent).toContain('Inj Sample Ceftriaxone')
+    })
+
+    it('opens with a server one release behind, which does not name the record yet, and never asks for it', async () => {
+      const older: Partial<typeof readable.parts> = { ...readable.parts }
+      delete older.mar
+      answers = withRecord({ '/ipd/admissions/5/booklet': { ...readable, parts: older } })
+      const root = await booklet()
+      const ticks = [...root.querySelectorAll<HTMLInputElement>('.part-tick input')]
+      expect(ticks).toHaveLength(7)
+      expect([ticks[5].checked, ticks[5].disabled]).toEqual([false, true])
+      expect(asked()).not.toContain('/ipd/admissions/5/chart/mar')
+      expect(sheetTitled(root, 'Inpatient chart')?.textContent).toContain('Inj Sample Ceftriaxone')
+    })
+  })
 })
 
 describe('the words of the new print files', () => {
@@ -718,7 +847,7 @@ describe('the words of the new print files', () => {
   const TELUGU = new RegExp(`[${String.fromCharCode(0x0c00)}-${String.fromCharCode(0x0c7f)}]`)
 
   it('have no Telugu written by us: the hospital enters its own', () => {
-    const files = ['pages/ipd/AdmissionPagesPrint.tsx', 'pages/ipd/AdmissionPagesPrint.test.tsx', 'pages/ipd/IpdBookletPrint.tsx', 'pages/ipd/NotesSheet.tsx', 'pages/ipd/bookletParts.ts', 'pages/ipd/bookletParts.test.ts', 'pages/ipd/noteWords.ts', 'pages/labReportPlan.ts', 'pages/printSplit.test.tsx', 'printSheets.css']
+    const files = ['pages/ipd/AdmissionPagesPrint.tsx', 'pages/ipd/AdmissionPagesPrint.test.tsx', 'pages/ipd/IpdBookletPrint.tsx', 'pages/ipd/NotesSheet.tsx', 'pages/ipd/MarSheet.tsx', 'pages/ipd/marPrint.ts', 'pages/ipd/marPrint.test.ts', 'pages/ipd/bookletParts.ts', 'pages/ipd/bookletParts.test.ts', 'pages/ipd/noteWords.ts', 'pages/labReportPlan.ts', 'pages/printSplit.test.tsx', 'printSheets.css']
     const telugu = files.filter((file) => TELUGU.test(readFileSync(join(__dirname, '..', '..', file), 'utf8')))
     expect(telugu).toEqual([])
   })
