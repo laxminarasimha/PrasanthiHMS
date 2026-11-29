@@ -9,7 +9,7 @@ import { useTodoCount } from '../todoCount'
 import { syncPush } from '../push'
 import { getsNotices, useOpenFromNotice } from '../notices'
 import { PatientSearch } from './PatientSearch'
-import { onLoadTrouble } from '../api'
+import { clearLoadTrouble, onLoadTrouble } from '../api'
 import { useAuth } from '../auth'
 import { keepPrintPrefsFresh } from '../printPaper'
 import { homeFor, ownRecordOnly } from '../access'
@@ -21,6 +21,7 @@ import { checkInDue, useCheckInPutAway, useMyToday } from '../workforce/myToday'
 import { leaveThen } from '../unsaved'
 import { today } from '../format'
 import { loadEnded, loadStarted, useFirstLoad } from '../loading'
+import { timeOf } from '../freshness'
 
 /** The first letters of a person's name, for the round badge beside it. */
 const initials = (name: string) =>
@@ -40,11 +41,13 @@ export function Layout() {
   const todoCount = useTodoCount(user)
   const [open, setOpen] = useState(false)
   const { pathname } = useLocation()
-  // Whether the last thing any screen tried to load failed to arrive.
-  const [trouble, setTrouble] = useState(false)
+  // Since when something this screen asked for has not arrived (and the screen does not say so itself), if anything.
+  const [trouble, setTrouble] = useState<number | null>(null)
   // Until a screen has everything it first asked for, its figures are greyed and "nothing here" messages held back.
   const loading = useFirstLoad(pathname)
   useEffect(() => onLoadTrouble(setTrouble), [])
+  // Each screen starts with a clean slate: what failed on the last one is not this one's business.
+  useEffect(() => clearLoadTrouble(), [pathname])
   // A notice tapped while the app is open goes to its page, asking first if something typed is not saved.
   useOpenFromNotice()
   // Today's attendance, read once for the card and the call-out: while the call-out asks, nothing else is asked.
@@ -191,11 +194,11 @@ export function Layout() {
             <Outlet />
           </Suspense>
         </ErrorBoundary>
-        {trouble && (
+        {trouble !== null && (
           <div className="form-error floating-alert quiet top" role="alert">
-            <strong>Could not load from the server.</strong> Check the internet connection. What is on the screen may be incomplete or out of date.{' '}
+            <strong>Part of this screen could not be loaded</strong> (since {timeOf(trouble)}). Check the internet connection: what is on the screen may be incomplete. This goes away by itself once it loads.{' '}
             <button type="button" className="link" onClick={() => window.location.reload()}>
-              Reload
+              Try again
             </button>
           </div>
         )}
