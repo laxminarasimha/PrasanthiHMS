@@ -8,6 +8,7 @@ import { PharmacyTabs } from '../../components/PharmacyTabs'
 import { longDate, today } from '../../format'
 import type { InventoryMedicine, Medicine, PurchaseOrder, Stockist } from '../../types'
 import { StockistLink } from '../../components/RecordLinks'
+import { PanelClose, SidePanel } from '../../components/SidePanel'
 
 type Line = { medicine_id: string; units_per_pack: string; packs: string }
 const emptyLine = (): Line => ({ medicine_id: '', units_per_pack: '', packs: '' })
@@ -248,7 +249,7 @@ export function PharmacyPurchaseOrders() {
             </div>
           </section>
           {viewing && (
-            <aside className="card panel wide print-area">
+            <SidePanel className="card panel wide print-area" onClose={() => setViewing(null)}>
               <div className="panel-head">
                 <div>
                   <h2>Purchase order {viewing.order_no}</h2>
@@ -260,9 +261,7 @@ export function PharmacyPurchaseOrders() {
                   <button className="btn ghost" onClick={() => window.print()}>
                     Print
                   </button>
-                  <button className="btn ghost" onClick={() => setViewing(null)}>
-                    Close
-                  </button>
+                  <PanelClose />
                 </div>
               </div>
               <p className="print-only">From {user?.branch?.name ?? 'Prasanthi Hospitals'} Pharmacy{user?.branch?.city ? `, ${user.branch.city}` : ''}</p>
@@ -385,7 +384,7 @@ export function PharmacyPurchaseOrders() {
                 ) : (
                   <p className="muted small no-print">Stock comes in through the stockist's invoice: under Invoices, choose this order in "Against purchase order". The order closes by itself once every line has come in full; mark it received here only to close it short.</p>
                 ))}
-            </aside>
+            </SidePanel>
           )}
         </div>
       )}

@@ -17,6 +17,7 @@ import type { Doctor } from '../types'
 import { DoctorLink } from '../components/DoctorLink'
 import { StockistLink } from '../components/RecordLinks'
 import { ask, askText } from '../questions'
+import { PanelClose, SidePanel } from '../components/SidePanel'
 
 type Company = {
   id: number
@@ -396,12 +397,10 @@ function LogVisit({ doctors, hours, onClose, onLogged }: { doctors: Doctor[]; ho
   if (adding) return <RepPanel rep={null} startName={term} canChange showVisits={false} onClose={() => setAdding(false)} onSaved={(saved) => { setRep(saved); setAdding(false) }} />
 
   return (
-    <form className="card panel" onSubmit={submit} noValidate>
+    <SidePanel as="form" className="card panel" onSubmit={submit} noValidate onClose={onClose}>
       <div className="panel-head">
         <h2>Log a visit</h2>
-        <button type="button" className="btn ghost" onClick={onClose}>
-          Close
-        </button>
+        <PanelClose />
       </div>
 
       {rep ? (
@@ -472,7 +471,7 @@ function LogVisit({ doctors, hours, onClose, onLogged }: { doctors: Doctor[]; ho
           {saving ? 'Saving…' : 'Put on the waiting list'}
         </button>
       </div>
-    </form>
+    </SidePanel>
   )
 }
 
@@ -516,7 +515,7 @@ function CloseVisit({ visit, canKeep, onClose, onSaved }: { visit: Visit; canKee
   }
 
   return (
-    <form className="card panel wide" onSubmit={submit} noValidate>
+    <SidePanel as="form" className="card panel wide" onSubmit={submit} noValidate onClose={onClose}>
       <div className="panel-head">
         <div>
           <h2>{visit.rep?.name}</h2>
@@ -525,9 +524,7 @@ function CloseVisit({ visit, canKeep, onClose, onSaved }: { visit: Visit; canKee
             {visit.doctor ? ` to meet ${visit.doctor.name}` : ''}
           </span>
         </div>
-        <button type="button" className="btn ghost" onClick={onClose}>
-          Close
-        </button>
+        <PanelClose />
       </div>
 
       <SelectField label="What happened" required value={status} onChange={setStatus} options={STATUS_CHOICES} error={errors.status} />
@@ -553,7 +550,7 @@ function CloseVisit({ visit, canKeep, onClose, onSaved }: { visit: Visit; canKee
           {saving ? 'Saving…' : 'Save'}
         </button>
       </div>
-    </form>
+    </SidePanel>
   )
 }
 
@@ -591,12 +588,10 @@ function RepPanel({ rep, startName, canChange, showVisits, onClose, onSaved }: {
   }
 
   return (
-    <form className="card panel" onSubmit={submit} noValidate>
+    <SidePanel as="form" className="card panel" onSubmit={submit} noValidate onClose={onClose}>
       <div className="panel-head">
         <h2>{rep ? rep.name : 'New representative'}</h2>
-        <button type="button" className="btn ghost" onClick={onClose}>
-          Close
-        </button>
+        <PanelClose />
       </div>
 
       <fieldset disabled={!canChange}>
@@ -668,7 +663,7 @@ function RepPanel({ rep, startName, canChange, showVisits, onClose, onSaved }: {
           </ul>
         </>
       )}
-    </form>
+    </SidePanel>
   )
 }
 

@@ -12,6 +12,7 @@ import { useAskedRecord, useBringIntoView, useChoiceInAddress, useRangeInAddress
 import { useUnsaved } from '../unsaved'
 import { saveFile } from '../workforce/sensitiveStep'
 import { EXPENSE_STATUS_CLASS, EXPENSE_STATUS_LABEL, approvalHint, ordinal, type Expense, type ExpenseList, type Heading } from './expenseRules'
+import { PanelClose, SidePanel } from '../components/SidePanel'
 
 type Form = { id?: number; status?: string; spent_on: string; category: string; department_id: string; paid_to: string; bill_no: string; description: string; amount: string; tax: string; mode: string; reference: string; stage: 'paid' | 'submitted' | 'draft' }
 type Show = 'all' | 'waiting' | 'to_pay' | 'drafts' | 'summary' | 'setup'
@@ -341,12 +342,10 @@ export function Expenses() {
       </section>
 
       {form && (
-        <form className="card panel" onSubmit={save} noValidate>
+        <SidePanel as="form" className="card panel" onSubmit={save} noValidate onClose={() => open(null)}>
           <div className="panel-head">
             <h2>{form.id ? 'Correct this expense' : 'Add an expense'}</h2>
-            <button type="button" className="btn ghost" onClick={() => open(null)}>
-              Close
-            </button>
+            <PanelClose />
           </div>
           <div className="grid">
             <TextField label="Amount (₹)" required type="number" min={0} step="0.01" inputMode="decimal" autoFocus value={form.amount} onChange={set('amount')} error={errors.amount} />
@@ -403,7 +402,7 @@ export function Expenses() {
               {busy ? 'Saving…' : form.id ? 'Save changes' : form.stage === 'paid' ? 'Save expense' : form.stage === 'submitted' ? 'Send for approval' : 'Keep as a draft'}
             </button>
           </div>
-        </form>
+        </SidePanel>
       )}
 
       {acting && (

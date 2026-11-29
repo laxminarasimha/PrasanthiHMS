@@ -21,6 +21,7 @@ import { MedicineLink } from '../../components/MedicineLink'
 import { DoctorLink } from '../../components/DoctorLink'
 import { ask } from '../../questions'
 import { useSendOnce } from '../../sendOnce'
+import { PanelClose, SidePanel } from '../../components/SidePanel'
 
 type Action = 'view' | 'collect' | 'return' | 'delete' | 'edit' | 'mode'
 /** A medicine being added to a bill that is already saved. */
@@ -327,7 +328,7 @@ export function PharmacyBills() {
         </section>
 
         {open && (
-          <form className="card panel wide" onSubmit={submit}>
+          <SidePanel as="form" className="card panel wide" onSubmit={submit} onClose={() => setOpen(null)}>
             <div className="panel-head">
               <div>
                 <h2>
@@ -358,9 +359,7 @@ export function PharmacyBills() {
                     Add medicines
                   </button>
                 )}
-                <button type="button" className="btn ghost" onClick={() => setOpen(null)}>
-                  Close
-                </button>
+                <PanelClose />
               </div>
             </div>
             {notice && (
@@ -640,7 +639,7 @@ export function PharmacyBills() {
                 </div>
               </div>
             )}
-          </form>
+          </SidePanel>
         )}
       </div>
       {together !== null && (

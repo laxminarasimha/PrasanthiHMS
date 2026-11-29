@@ -17,6 +17,7 @@ import { DoctorLink } from '../components/DoctorLink'
 import { FromApp } from '../components/FromApp'
 import { dayIn, useKeptInAddress } from '../rangeInAddress'
 import { ask } from '../questions'
+import { PanelClose, SidePanel } from '../components/SidePanel'
 
 type DayList = { data: Appointment[]; counts: Partial<Record<AppointmentStatus, number>> }
 type Department = 'all' | 'appointment' | 'lab' | 'other'
@@ -566,12 +567,10 @@ export function FrontDesk() {
         />
       )}
       {panel?.kind === 'followups' && (
-        <aside className="card panel">
+        <SidePanel className="card panel" onClose={() => setPanel(null)}>
           <div className="panel-head">
             <h2>Follow-ups due {longDate(date)}</h2>
-            <button className="btn ghost" onClick={() => setPanel(null)}>
-              Close
-            </button>
+            <PanelClose />
           </div>
           <p className="muted small">Patients a doctor asked to come back on this day. Change the date at the top to see another day.</p>
           <ul className="history">
@@ -628,7 +627,7 @@ export function FrontDesk() {
             ))}
             {notReturned.length === 0 && <li className="muted when-loaded">No one is overdue.</li>}
           </ul>
-        </aside>
+        </SidePanel>
       )}
       {panel?.kind === 'walkin' && (
         // One short step, choosing whose bill it is: a window over the list. The bill itself then opens beside the list.

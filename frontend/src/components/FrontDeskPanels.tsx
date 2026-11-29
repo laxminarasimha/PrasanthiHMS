@@ -11,18 +11,7 @@ import { OutsideHours } from './AppointmentForm'
 import { usePartLoading } from '../loading'
 import { FromApp } from './FromApp'
 import { ask } from '../questions'
-
-const Head = ({ title, sub, onClose }: { title: string; sub?: string; onClose: () => void }) => (
-  <div className="panel-head">
-    <div>
-      <h2>{title}</h2>
-      {sub && <span className="muted">{sub}</span>}
-    </div>
-    <button type="button" className="btn ghost" onClick={onClose}>
-      Close
-    </button>
-  </div>
-)
+import { PanelClose, SidePanel } from './SidePanel'
 
 const VITALS = [
   ['weight_kg', 'Weight (kg)'], ['height_cm', 'Height (cm)'], ['bp_systolic', 'BP systolic'], ['bp_diastolic', 'BP diastolic'],
@@ -173,10 +162,18 @@ export function AttachmentsPanel({ patient, appointmentId, onClose }: { patient:
   if (!onClose) return body
 
   return (
-    <aside className="card panel">
-      <Head title="Attachments" sub={`${patient.name} · ${patient.uhid}`} onClose={onClose} />
+    <SidePanel className="card panel" onClose={onClose}>
+      <div className="panel-head">
+        <div>
+          <h2>Attachments</h2>
+          <span className="muted">
+            {patient.name} · {patient.uhid}
+          </span>
+        </div>
+        <PanelClose />
+      </div>
       {body}
-    </aside>
+    </SidePanel>
   )
 }
 

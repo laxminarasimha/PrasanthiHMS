@@ -122,6 +122,8 @@ h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color
 .modal.popup .panel-head { display: flex; flex-wrap: nowrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .modal.popup .panel-head > div { min-width: 0; }
 .modal.popup .panel-head > .btn { flex: none; }
+/* A long window scrolls on the page's dark cover; its heading, with Close, stays in sight at the top meanwhile. */
+.modal.popup > .panel-head { position: sticky; top: 0; z-index: 2; background: var(--surface); margin-top: -8px; padding-top: 8px; padding-bottom: 6px; }
 .popup-actions { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
 /* A window with buttons in its heading (a day's bills: Add, Print all): on a phone they go under the title, and Close stays
    at the top beside it. */
@@ -259,6 +261,9 @@ tbody.stale { opacity: 0.4; pointer-events: none; transition: opacity 0.15s; }
 .panel { width: 460px; flex-shrink: 0; }
 @media (min-width: 1001px) { .split > .panel { position: sticky; top: calc(var(--bar-h) + 16px); max-height: calc(100vh - var(--bar-h) - 36px); overflow-y: auto; box-shadow: 0 10px 34px var(--shadow-soft), var(--card-shadow); } }
 .panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+/* A side panel takes the keyboard when it opens (components/SidePanel.tsx); the panel itself needs no ring, the
+   boxes and buttons in it keep theirs. */
+.card.panel:focus { outline: none; }
 .panel-foot { margin-top: 20px; display: flex; justify-content: flex-end; }
 .toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
 .toolbar .search { flex: 1; min-width: 200px; }

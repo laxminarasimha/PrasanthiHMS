@@ -5,6 +5,7 @@ import { useChoiceInAddress } from '../rangeInAddress'
 import { BASIS_LABEL, KIND_LABEL, PAY_BASIS_LABEL, inr, monthlyPreview, ruleInWords, type Part, type PartKind, type Rule, type Salary, type SalaryRow } from './pay'
 import { addMonths, monthName, thisMonth, type StaffBrief } from './shared'
 import { WorkforceTabs } from './WorkforceTabs'
+import { PanelClose, SidePanel } from '../components/SidePanel'
 
 type Parts = { components: Part[]; bases: Record<PartKind, string[]>; settings: { salary_needs_approval: boolean } }
 
@@ -147,15 +148,13 @@ function SalaryPanel({ person, parts, needsApproval, onClose, onChanged }: { per
   }
 
   return (
-    <aside className="card panel">
+    <SidePanel className="card panel" onClose={onClose}>
       <div className="panel-head">
         <div>
           <h2>{person.name}</h2>
           <span className="muted">Salary · {person.employee_no}</span>
         </div>
-        <button type="button" className="btn ghost" onClick={onClose}>
-          Close
-        </button>
+        <PanelClose />
       </div>
       {notice && <p className="notice">{notice}</p>}
       {failed && <div className="form-error">{failed}</div>}
@@ -234,7 +233,7 @@ function SalaryPanel({ person, parts, needsApproval, onClose, onChanged }: { per
           }}
         />
       )}
-    </aside>
+    </SidePanel>
   )
 }
 
@@ -469,13 +468,11 @@ function PartForm({ part, bases, onClose, onSaved }: { part: Part | null; bases:
   }
 
   return (
-    <aside className="card panel">
+    <SidePanel className="card panel" onClose={onClose}>
       <form onSubmit={save} noValidate>
         <div className="panel-head">
           <h2>{part ? part.name : 'Add a part'}</h2>
-          <button type="button" className="btn ghost" onClick={onClose}>
-            Close
-          </button>
+          <PanelClose />
         </div>
         <div className="grid">
           <TextField label="Name" required value={form.name} onChange={(v) => set('name', v)} error={errors.name} />
@@ -553,6 +550,6 @@ function PartForm({ part, bases, onClose, onSaved }: { part: Part | null; bases:
           </button>
         </div>
       </form>
-    </aside>
+    </SidePanel>
   )
 }

@@ -13,6 +13,7 @@ import { saveFile, usePasswordAgain } from './sensitiveStep'
 import { STATUS_LABEL, TYPE_LABEL, WEEKDAYS, useWorkforce, type Employee } from './shared'
 import { StaffCheckNote } from './StaffCheckNote'
 import { WorkforceTabs } from './WorkforceTabs'
+import { PanelClose, SidePanel } from '../components/SidePanel'
 
 type Options = {
   departments: { id: number; name: string }[]
@@ -301,25 +302,21 @@ export function StaffDirectory() {
         </section>
 
         {bareLogin && !editing && (
-          <aside className="card panel wide">
+          <SidePanel className="card panel wide" onClose={() => setSearch({}, { replace: true })}>
             <div className="panel-head">
               <h2>Login</h2>
-              <button type="button" className="btn ghost" onClick={() => setSearch({}, { replace: true })}>
-                Close
-              </button>
+              <PanelClose />
             </div>
             <p className="muted small">This login is not joined to a member of staff. It is a screen on the wall, or it still waits on the staff check.</p>
             <LoginAccess key={bareLogin} loginId={bareLogin} onChanged={(message) => message && setNotice(message)} />
-          </aside>
+          </SidePanel>
         )}
 
         {editing && (
-          <aside className="card panel wide">
+          <SidePanel className="card panel wide" onClose={() => setEditing(null)}>
             <div className="panel-head">
               <h2>{editing === 'new' ? 'Add a member of staff' : editing.name}</h2>
-              <button type="button" className="btn ghost" onClick={() => setEditing(null)}>
-                Close
-              </button>
+              <PanelClose />
             </div>
             {editing !== 'new' && (seesLogin || can('wf:staff_private:view')) && (
               <div className="tabs flush">
@@ -466,7 +463,7 @@ export function StaffDirectory() {
                 )}
               </form>
             )}
-          </aside>
+          </SidePanel>
         )}
       </div>
     </>

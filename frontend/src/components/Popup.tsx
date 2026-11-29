@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ask } from '../questions'
+import { isWork, keepTabIn, nextLayer, pageBehind, windows } from '../layers'
 
 type Props = {
   title: ReactNode
@@ -32,16 +33,18 @@ type Props = {
   describedBy?: string
 }
 
-/** The windows open now, oldest first: Escape closes only the newest, the one on top. */
-const stack: number[] = []
-let opened = 0
-
 /**
  * A window over the page, for a step on one thing that needs the person's whole attention: a reason, a payment, a
  * short form, a day's bills. It opens where the eye already is, the page behind stays as it was, and Escape or a
- * click outside closes it. Once something has been typed into it, a click outside no longer does (the window gives a
- * small nudge instead) and Escape asks first, so a stray click or key cannot lose the typing; its Close button still
- * closes at once. A longer piece of work done beside a list (a bill, a registration) stays in a side panel.
+ * click outside closes it. Once something has been typed into it and not yet sent, a click outside no longer does
+ * (the window gives a small nudge instead), and Escape or its Close button asks first, so a stray click or key
+ * cannot lose the typing; a Cancel button in its foot is a plain answer and closes at once. Letters typed in a search
+ * box are not typing that would be lost.
+ *
+ * While it is open the keyboard stays in it (Tab goes round its own buttons and boxes), the page behind cannot be
+ * clicked or read out, and on closing the keyboard goes back to the button that opened it.
+ *
+ * A longer piece of work done beside a list (a bill, a registration) stays in a side panel (sidePanel.ts).
  */
 export function Popup({ title, sub, onClose, onSubmit, size, children, foot, actions, focus, noClose, alert, describedBy }: Props) {
   const box = useRef<HTMLDivElement & HTMLFormElement>(null)
@@ -54,6 +57,17 @@ export function Popup({ title, sub, onClose, onSubmit, size, children, foot, act
     close.current = onClose
   })
   const whereFirst = useRef(focus)
+  // The button that opened the window, noted while the window is first drawn, before the window takes the keyboard.
+  const [opener] = useState(() => (document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null))
+  // Closing, once something typed would be lost, asks first.
+  const leave = () => {
+    if (!typed.current) return close.current()
+    void ask({ title: 'Close without saving?', body: 'What you typed in this window is lost.', yes: 'Close without saving', no: 'Keep typing', danger: true }).then((yes) => yes && close.current())
+  }
+  const leaving = useRef(leave)
+  useEffect(() => {
+    leaving.current = leave
+  })
   useEffect(() => {
     // Once, on opening: into the first box to type in, or the window itself, so the keyboard is where the work is.
     // A box inside that already took the keyboard for itself (a form whose Name field asks for it) keeps it.
@@ -61,20 +75,26 @@ export function Popup({ title, sub, onClose, onSubmit, size, children, foot, act
       const first = whereFirst.current === 'window' ? null : box.current?.querySelector<HTMLElement>('input:not([type=hidden]):not([disabled]), select, textarea')
       ;(first ?? box.current)?.focus()
     }
-    const me = ++opened
-    stack.push(me)
+    const me = nextLayer()
+    if (windows.length === 0) pageBehind(true)
+    windows.push(me)
+    const el = box.current
     const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || stack[stack.length - 1] !== me) return
+      if (windows[windows.length - 1] !== me) return
+      if (e.key === 'Tab' && el) keepTabIn(el, e)
       // Escape is quick to press without thinking: with something typed, it asks before the typing is lost.
-      if (!typed.current) return close.current()
-      void ask({ title: 'Close without saving?', body: 'What you typed in this window is lost.', yes: 'Close without saving', no: 'Keep typing', danger: true }).then((yes) => yes && close.current())
+      if (e.key === 'Escape') leaving.current()
     }
     window.addEventListener('keydown', key)
     return () => {
       window.removeEventListener('keydown', key)
-      stack.splice(stack.indexOf(me), 1)
+      windows.splice(windows.indexOf(me), 1)
+      if (windows.length === 0) pageBehind(false)
+      // The keyboard goes back where it was, unless it has already moved on somewhere else on the page.
+      const at = document.activeElement
+      if (opener && document.contains(opener) && (!at || at === document.body || (el && el.contains(at)))) opener.focus()
     }
-  }, [])
+  }, [opener])
   useEffect(() => {
     if (!nudge) return
     const timer = window.setTimeout(() => setNudge(false), 400)
@@ -90,7 +110,7 @@ export function Popup({ title, sub, onClose, onSubmit, size, children, foot, act
         </div>
         {actions && <div className="popup-actions">{actions}</div>}
         {!noClose && (
-          <button type="button" className="btn ghost" onClick={onClose} aria-label="Close">
+          <button type="button" className="btn ghost" onClick={leave} aria-label="Close">
             Close
           </button>
         )}
@@ -108,8 +128,8 @@ export function Popup({ title, sub, onClose, onSubmit, size, children, foot, act
     'aria-describedby': describedBy,
     tabIndex: -1,
     ref: box,
-    onInput: () => {
-      typed.current = true
+    onInput: (e: FormEvent) => {
+      if (isWork(e.target)) typed.current = true
     },
   } as const
   // Drawn at the end of the page, not inside whatever opened it: a pop-up opened from within a form (an invoice being
@@ -129,6 +149,9 @@ export function Popup({ title, sub, onClose, onSubmit, size, children, foot, act
           noValidate
           onSubmit={(e) => {
             e.stopPropagation()
+            // Sent: what was typed is no longer only on the screen. (A window that stays open after it is sent, such
+            // as a day's bills after a payment, then closes without asking.)
+            typed.current = false
             onSubmit(e)
           }}
         >
