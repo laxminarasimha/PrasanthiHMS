@@ -109,6 +109,8 @@ class StaffController extends Controller
 
     /**
      * Keeps only the permissions that differ from what the role gives, so a later change of role still makes sense.
+     * One exception: the bedside chart unticked for someone who has the visit pad is kept even when the role does not
+     * give the chart, because the visit pad would otherwise go on giving it to them.
      *
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>
@@ -117,9 +119,11 @@ class StaffController extends Controller
     {
         if (array_key_exists('permissions', $data)) {
             $role = Role::from($data['role']);
-            $data['permissions'] = collect($data['permissions'] ?? [])
-                ->map(fn ($allowed) => (bool) $allowed)
-                ->filter(fn (bool $allowed, string $ability) => $allowed !== User::roleAllows($role, $ability))
+            $sent = collect($data['permissions'] ?? [])->map(fn ($allowed) => (bool) $allowed);
+            $consults = $sent->get('canConsult', User::roleAllows($role, 'canConsult'));
+            $data['permissions'] = $sent
+                ->filter(fn (bool $allowed, string $ability) => $allowed !== User::roleAllows($role, $ability)
+                    || ($ability === 'canChartIpd' && ! $allowed && $consults))
                 ->all() ?: null;
         }
         if (array_key_exists('availability', $data)) {
@@ -518,7 +522,9 @@ class StaffController extends Controller
         $given = collect($after)->filter(fn (bool $allowed, string $a) => $allowed && ! ($before[$a] ?? false))->keys();
         $label = fn (string $a) => User::catalogue()[$a][0];
 
-        $notHeld = $given->reject(fn (string $a) => $giver->allows($a))->map($label);
+        // What the giver holds as their own Staff page shows it: the bedside chart as it really works for them.
+        $holds = $giver->abilities;
+        $notHeld = $given->reject(fn (string $a) => $holds[$a] ?? false)->map($label);
         if ($notHeld->isNotEmpty()) {
             throw ValidationException::withMessages(['permissions' => 'You cannot give what you are not allowed to do yourself: '.$notHeld->implode(', ').'. Untick these, or ask an admin.']);
         }

@@ -95,6 +95,7 @@ class User extends Authenticatable
         'canDeleteBills' => ['Delete and cancel bills', 'Delete a pharmacy bill, which restocks it, or cancel a front desk or lab bill made by mistake. The money is refunded.'],
         'canAuditPharmacy' => ['Pharmacy stock audit', 'Approve stock counts and stock corrections, and see where stock went and what is missing.'],
         'canWorkIpd' => ['IPD', 'Admit patients, add IPD charges, take IPD payments and discharge.'],
+        'canChartIpd' => ['IPD bedside chart', 'Write the bedside chart: observations, fluids in and out, and each medicine given or not given. Take a doctor’s telephone order, marked T.O. Writing and stopping orders stays with the doctor.'],
         'canApproveIpd' => ['Approve IPD summaries and bills', 'Approve a discharge summary or an IPD bill, which locks it against changes.'],
         'canViewReports' => ['Reports', "See the hospital's billing, collection and activity reports."],
         'canExportData' => ['Export to a file', 'Download lists and reports as a spreadsheet file.'],
@@ -124,7 +125,7 @@ class User extends Authenticatable
      * Permissions that hand over clinical authority, money or control of the system. Only an admin may give one of
      * these to a person, or give a role that carries one; anyone who manages staff may still take them away.
      */
-    public const SENSITIVE = ['canConsult', 'canApproveLab', 'canApproveIpd', 'canChangePrice', 'canEnterEarlierDays', 'canSetPrices', 'canDeleteBills', 'canAuditPharmacy', 'canCloseDay', 'canExportData', 'canManageStaff', 'canPayConsultants'];
+    public const SENSITIVE = ['canConsult', 'canChartIpd', 'canApproveLab', 'canApproveIpd', 'canChangePrice', 'canEnterEarlierDays', 'canSetPrices', 'canDeleteBills', 'canAuditPharmacy', 'canCloseDay', 'canExportData', 'canManageStaff', 'canPayConsultants'];
 
     /**
      * Whether this person may do this in the pharmacy: anything if they run it, or only what reads without
@@ -142,11 +143,32 @@ class User extends Authenticatable
     }
 
     /**
+     * Whether this person may write the bedside chart: given it, or still through the visit pad, as before the chart
+     * had its own permission, unless the chart was unticked for them by name.
+     */
+    public function chartsIpd(): bool
+    {
+        return $this->allows('canChartIpd') || ($this->allows('canConsult') && ($this->permissions['canChartIpd'] ?? null) !== false);
+    }
+
+    /**
+     * Whether this person works on the ward: charts and does not approve IPD work. Their case opens at the chart, their
+     * phone bar has the IPD, and they hear of STAT orders and see the medicines due. With the usual roles, the nurses.
+     */
+    public function onWard(): bool
+    {
+        return $this->chartsIpd() && ! $this->allows('canApproveIpd');
+    }
+
+    /**
+     * What this person may do, by name. The bedside chart is reported as it works (chartsIpd()), so the Staff page shows
+     * and saves the tick that really decides it.
+     *
      * @return array<string, bool>
      */
     public function getAbilitiesAttribute(): array
     {
-        return collect(self::catalogue())->map(fn ($text, $ability) => $this->allows($ability))->all();
+        return collect(self::catalogue())->map(fn ($text, $ability) => $ability === 'canChartIpd' ? $this->chartsIpd() : $this->allows($ability))->all();
     }
 
     /**

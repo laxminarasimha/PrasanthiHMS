@@ -25,7 +25,11 @@ type Task = {
   finisher?: Person | null
 }
 type Row = { text: string; detail: string | null; to: string | null }
-type Item = { key: string; label: string; help: string; to: string; urgent: boolean; count: number; rows: Row[] }
+/**
+ * One line of waiting work. `count` is what the line counts (medicines, tests, orders), which is not always one per
+ * row; `more` is how many rows the server left out, the only number "and N more" may say.
+ */
+type Item = { key: string; label: string; help: string; to: string; urgent: boolean; count: number; rows: Row[]; more?: number }
 type Section = { key: string; label: string; items: Item[] }
 type Screen = { today: string; can_give: boolean; waiting: Section[]; tasks: Task[]; done: Task[] }
 
@@ -224,10 +228,14 @@ export function Todo() {
       </li>
     )
   }
-  /** The cards for one kind of waiting work: a card per record; a kind counted but not listed is one card for its screen. */
+  /**
+   * The cards for one kind of waiting work: a card per record; a kind counted but not listed is one card for its screen.
+   * The rows the server left out end in one card for the screen, saying how many: never the count less the rows, as one
+   * row may hold several of what is counted (the medicines of one patient).
+   */
   const cards = (item: Item) => {
     if (item.rows.length === 0) return [card(item, item.key, { text: `${item.count} waiting`, detail: item.help, to: item.to })]
-    const more = item.count - item.rows.length
+    const more = item.more ?? 0
     return [
       ...item.rows.map((row, i) => card(item, `${item.key}.${i}`, row)),
       ...(more > 0 ? [card(item, `${item.key}.more`, { text: `and ${more} more`, detail: 'On the screen where this is done.', to: item.to })] : []),

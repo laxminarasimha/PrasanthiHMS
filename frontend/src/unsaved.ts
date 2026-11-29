@@ -11,6 +11,8 @@ import { ask } from './questions'
  * leaveThen() itself.
  */
 let warning: string | null = null
+/** The screens with work not saved, each saying so again whenever the address moves (see useUnsaved). */
+const onScreen = new Set<() => void>()
 
 export function setUnsaved(message: string | null) {
   warning = message
@@ -20,8 +22,16 @@ export function setUnsaved(message: string | null) {
 export function useUnsaved(dirty: boolean, message: string) {
   useEffect(() => {
     if (!dirty) return
-    warning = message
+    const say = () => {
+      warning = message
+    }
+    say()
+    // "Leave without saving" lets go of the warning, then moves. A move that leaves this screen and what was typed on
+    // the page (a notice or link to the screen already shown, its address written another way) says it again, so the
+    // next way out still asks. A screen that is left goes from the page, and its warning with it.
+    onScreen.add(say)
     return () => {
+      onScreen.delete(say)
       if (warning === message) warning = null
     }
   }, [dirty, message])
@@ -54,7 +64,7 @@ export function leaveThen(action: () => void) {
 
 /**
  * The same question answered at once, in the browser's own box, for a screen that still needs a yes or no on the spot
- * (the IPD case's tabs, until they move to leaveThen). True if there is nothing to lose, or the person agrees to lose it.
+ * (the IPD notes' Cancel, until it moves to leaveThen). True if there is nothing to lose, or the person agrees to lose it.
  */
 export function canLeave(): boolean {
   if (!warning) return true
@@ -96,8 +106,10 @@ document.addEventListener(
 // router's own, so the router never hears of a move that was refused, nor of the step that undoes it.
 let here: number | null = typeof window.history.state?.idx === 'number' ? window.history.state.idx : null
 let undoing = false
+/** The address moved (a link, a tab or filter kept in the address, Back or Forward that went ahead). */
 const remember = () => {
   if (typeof window.history.state?.idx === 'number') here = window.history.state.idx
+  onScreen.forEach((say) => say())
 }
 for (const method of ['pushState', 'replaceState'] as const) {
   const original = window.history[method].bind(window.history)

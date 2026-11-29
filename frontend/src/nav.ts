@@ -1,4 +1,4 @@
-import { homeFor, ownRecordOnly, workforceHome } from './access'
+import { homeFor, onWard, ownRecordOnly, workforceHome } from './access'
 import type { User } from './types'
 
 export type NavTab = { key: string; label: string; to: string; /** Other paths that belong to this tab. */ also?: string[] }
@@ -112,8 +112,10 @@ function usualBar(user: User): BottomTab[] {
     if (user.can_front_desk) bar.push({ key: 'schedule', label: 'Schedule', to: '/front-desk/calendar', paths: ['/front-desk/calendar'] })
     bar.push({ key: 'patients', label: 'Patients', to: '/patients', paths: ['/patients'] })
   } else {
-    // Staff: the next section they work in, then their own attendance.
-    const next = tabs.find((t) => t !== homeTab && t.key !== 'workforce' && t.key !== 'setup' && t.key !== 'todo')
+    // Staff: the next section they work in, then their own attendance. Someone who charts on the ward and does not
+    // approve IPD (a nurse) has the wards next, whatever else they do, unless they hid the IPD from their menu.
+    const ward = onWard(user) ? tabs.find((t) => t !== homeTab && t.key === 'ipd') : undefined
+    const next = ward ?? tabs.find((t) => t !== homeTab && t.key !== 'workforce' && t.key !== 'setup' && t.key !== 'todo')
     if (next) bar.push({ key: next.key, label: next.label, to: next.to, paths: whole(next) })
     // Not when their own record is already their first screen.
     if (user.abilities?.['wf:self:view'] && home !== '/workforce/me') bar.push({ key: 'attendance', label: 'Attendance', to: '/workforce/me', paths: ['/workforce/me'] })

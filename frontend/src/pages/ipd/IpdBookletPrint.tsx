@@ -12,9 +12,11 @@ import { FormBody } from '../FormPrint'
 import { LabReportBody } from '../LabReportPrint'
 import { labReportPlan } from '../labReportPlan'
 import { AdmissionNotice, AdmissionSheet } from './AdmissionPagesPrint'
-import { admissionSheets, chartBetween, chosenParts, labBetween, notesBetween, PART_LABEL, PART_ORDER, sheetLanguage, sheetTitle, sheetsFor, summaryTitle, type BookletContents, type PartKey } from './bookletParts'
+import { admissionSheets, chartBetween, chosenParts, dayOf, labBetween, marBetween, notesBetween, PART_LABEL, PART_ORDER, sheetLanguage, sheetTitle, sheetsFor, summaryTitle, withEveryPart, type BookletContents, type PartKey } from './bookletParts'
 import { ChartBody, type Chart } from './IpdChartPrint'
 import { SummaryBody } from './IpdSummaryPrint'
+import { MarBody } from './MarSheet'
+import type { Mar } from './marTypes'
 import { NotesBody } from './NotesSheet'
 
 /** The parts that are fetched when they are first ticked: the admission pages come with the case itself. */
@@ -24,19 +26,19 @@ type Loaded = {
   summary?: DischargeSummary
   chart?: Chart
   lab?: { settings: LabSettings; orders: LabOrder[] }
+  mar?: Mar
   papers?: { documents: PrintedDocument[]; forms: FormRecord[] }
 }
 /** One sheet of the print: its heading (and the heading's language), what goes under it, and the class its printed rules hang on. */
 type Sheet = { key: string; title: string; lang?: 'en' | 'te'; className?: string; lab?: LabSettings; body: ReactNode }
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 /**
  * The case sheet: the parts of the booklet the system holds so far, printed one after another in the booklet's order,
- * from one page. Each part is ticked or not, and the notes, the chart and the lab reports can be kept to some days of
- * the stay; both stay in the address. Each part is read where it always is, and only when it is ticked, so a part this
- * login may not read is never asked for. It never opens the print dialog by itself.
+ * from one page. Each part is ticked or not, and the notes, the chart, the medicine record and the lab reports can be
+ * kept to some days of the stay; both stay in the address. Each part is read where it always is, and only when it is
+ * ticked, so a part this login may not read is never asked for. It never opens the print dialog by itself.
  */
 export function IpdBookletPrint() {
   const { id } = useParams()
@@ -55,7 +57,8 @@ export function IpdBookletPrint() {
   useEffect(() => {
     Promise.all([api.get<BookletContents>(`/ipd/admissions/${id}/booklet`), api.get<Admission>(`/ipd/admissions/${id}`)])
       .then(([booklet, admission]) => {
-        setContents(booklet.data)
+        // A part a server one release behind does not name yet reads as empty, so it is never ticked or asked for.
+        setContents(withEveryPart(booklet.data))
         setA(admission.data)
       })
       .catch(() => setError('The case sheet could not be opened.'))
@@ -64,9 +67,8 @@ export function IpdBookletPrint() {
   const chosen = contents ? chosenParts(params.get('parts'), contents.parts) : []
   const chosenKey = chosen.join(',')
   const stay = contents?.stay
-  const dayOf = (value: string | null, fallback: string) => (value && DAY.test(value) && stay && value >= stay.from && value <= stay.to ? value : fallback)
-  const from = stay ? dayOf(params.get('from'), stay.from) : ''
-  const to = stay ? dayOf(params.get('to'), stay.to) : ''
+  const from = stay ? dayOf(params.get('from'), stay, stay.from) : ''
+  const to = stay ? dayOf(params.get('to'), stay, stay.to) : ''
 
   useEffect(() => {
     if (!contents) return
@@ -83,6 +85,8 @@ export function IpdBookletPrint() {
     once('notes', () => api.get<AdmissionNote[]>(`${base}/notes`).then((res) => res.data))
     once('summary', () => api.get<DischargeSummary>(`${base}/summary`).then((res) => res.data))
     once('chart', () => api.get<Chart>(`${base}/chart`).then((res) => res.data))
+    // The whole stay's record, read once; the days chosen are kept on this page, as for the other parts.
+    once('mar', () => api.get<Mar>(`${base}/chart/mar`).then((res) => res.data))
     once('lab', () =>
       Promise.all([api.get<LabSettings>('/lab/settings'), ...contents.parts.lab.orders.map((order) => api.get<LabOrder>(`/lab/orders/${order}`))]).then(([settings, ...orders]) => ({
         settings: settings.data as LabSettings,
@@ -137,7 +141,7 @@ export function IpdBookletPrint() {
 
   const status = (key: PartKey): string => {
     const part = contents.parts[key]
-    if (!part.readable) return key === 'chart' ? 'For doctors and nurses' : 'Your login cannot see these'
+    if (!part.readable) return key === 'chart' || key === 'mar' ? 'For doctors and nurses' : 'Your login cannot see these'
     if (key !== 'admission' && failed.includes(key)) return 'Could not be loaded'
     switch (key) {
       case 'admission': {
@@ -153,6 +157,8 @@ export function IpdBookletPrint() {
         return part.ready ? count(contents.parts.chart.count, 'entry', 'entries') : 'Nothing charted yet'
       case 'summary':
         return !part.ready ? 'Not written yet' : contents.parts.summary.approved ? 'Approved' : 'Draft, not yet approved'
+      case 'mar':
+        return part.ready ? count(contents.parts.mar.count, 'medicine') : 'No medicines ordered'
       case 'papers': {
         const { documents, forms } = contents.parts.papers
         return part.ready ? `${count(documents.length, 'certificate or letter', 'certificates or letters')}, ${count(forms.length, 'form')}` : 'None'
@@ -164,6 +170,10 @@ export function IpdBookletPrint() {
   const held: string[] = []
   // Parts ticked with nothing in them on the days chosen: no sheet is printed for them.
   const nothing: string[] = []
+  // The medicine record of the days chosen, once it has come. While it prints, the chart leaves its medicines to it, so
+  // no dose is printed twice; if it could not be read, or has nothing on these days, the chart lists them as before.
+  const mar = chosen.includes('mar') && loaded.mar ? marBetween(loaded.mar, from, to) : null
+  const marShown = mar !== null && mar.days.some((day) => day.rows.length > 0)
   if (chosen.includes('admission')) {
     for (const sheet of admissionSheets(a)) sheets.push({ key: `admission-${sheet}`, title: sheetTitle(sheet, a), lang: sheetLanguage(sheet, a), className: 'admission-sheet', body: <AdmissionSheet sheet={sheet} a={a} /> })
   }
@@ -187,11 +197,16 @@ export function IpdBookletPrint() {
   }
   if (chosen.includes('chart') && loaded.chart) {
     const chart = chartBetween(loaded.chart, from, to)
-    if (chart.vitals.length + chart.orders.length + chart.fluids.length > 0) sheets.push({ key: 'chart', title: 'Inpatient chart', className: 'chart-print', body: <ChartBody a={a} chart={chart} /> })
+    const orders = marShown ? chart.orders.filter((o) => o.kind !== 'medicine') : chart.orders
+    if (chart.vitals.length + orders.length + chart.fluids.length > 0) sheets.push({ key: 'chart', title: 'Inpatient chart', className: 'chart-print', body: <ChartBody a={a} chart={chart} medicines={!marShown} /> })
     else nothing.push(PART_LABEL.chart)
   }
   if (chosen.includes('summary') && loaded.summary?.id) {
     sheets.push({ key: 'summary', title: summaryTitle(loaded.summary), body: <SummaryBody a={a} s={loaded.summary} /> })
+  }
+  if (mar) {
+    if (marShown) sheets.push({ key: 'mar', title: 'Medication administration record', className: 'mar-sheet', body: <MarBody a={a} mar={mar} /> })
+    else nothing.push(PART_LABEL.mar)
   }
   if (chosen.includes('papers') && loaded.papers) {
     for (const doc of loaded.papers.documents) sheets.push({ key: `document-${doc.id}`, title: doc.title, className: 'letter', body: <DocumentBody doc={doc} /> })
@@ -225,7 +240,7 @@ export function IpdBookletPrint() {
             <span className="field-label">To</span>
             <input type="date" value={to} min={contents.stay.from} max={contents.stay.to} onChange={(e) => change('to', e.target.value)} />
           </label>
-          <span className="muted small">The days apply to the notes, the chart and the lab reports.</span>
+          <span className="muted small">The days apply to the notes, the chart, the medicine record and the lab reports.</span>
         </div>
         {nothing.length > 0 && <p className="muted small">Nothing on these days: {nothing.map((label) => label.toLowerCase()).join('; ')}.</p>}
         {held.length > 0 && (

@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Enums\Role;
 use App\Models\Admission;
+use App\Models\AdmissionOrder;
 use App\Models\Appointment;
 use App\Models\Bed;
 use App\Models\DischargeSummary;
@@ -45,6 +46,8 @@ final class PhoneNotice
 
     public const ADMITTED = 'admitted';
 
+    public const STAT = 'stat';
+
     public const TASK = 'task';
 
     public const LEAVE = 'leave';
@@ -58,7 +61,7 @@ final class PhoneNotice
     public const TEST = 'test';
 
     /** Every kind, in the order the screens list them. */
-    public const KINDS = [self::APPOINTMENT, self::LAB, self::REP, self::ADMITTED, self::TASK, self::LEAVE, self::EXPENSE, self::STOCK_COUNT, self::SUMMARY, self::TEST];
+    public const KINDS = [self::APPOINTMENT, self::LAB, self::REP, self::ADMITTED, self::STAT, self::TASK, self::LEAVE, self::EXPENSE, self::STOCK_COUNT, self::SUMMARY, self::TEST];
 
     /**
      * The kinds of notice this login can be sent. None at all for a login that opens only its own record, a screen
@@ -79,6 +82,9 @@ final class PhoneNotice
             self::LAB => $doctor,
             self::REP => $doctor,
             self::ADMITTED => $doctor,
+            // A STAT medicine written on the ward, for those who give the ward's medicines: they chart and do not approve
+            // IPD work. The notice opens the case, which needs the IPD screens.
+            self::STAT => $user->onWard() && $user->allows('canWorkIpd'),
             // Anyone with a To do screen can be given a task.
             self::TASK => true,
             // Leave is asked for on the person's own record, and the notice opens that record.
@@ -364,6 +370,30 @@ final class PhoneNotice
                 'tag' => 'admitted-'.$admission->id,
                 'kind' => self::ADMITTED,
             ]);
+        });
+    }
+
+    /**
+     * The ward is told when a STAT medicine is written for one of its patients: the patient and the bed, never the
+     * medicine, the dose, the route or why. Everyone who gives the ward's medicines hears, except whoever wrote it (a
+     * nurse taking it by telephone already knows). Several STATs for one patient show as one notice, sounding each time.
+     */
+    public static function statOrdered(AdmissionOrder $order, Admission $admission, User $by): void
+    {
+        self::safely(function () use ($order, $admission, $by) {
+            if (! DoseSlots::isStat($order) || $order->stopped_at !== null || ($admission->status ?? 'admitted') !== 'admitted') {
+                return;
+            }
+            $admission->loadMissing(['patient:id,title,name', 'bed:id,ward,bed_no,room']);
+            $bed = $admission->bed ? Bed::label($admission->bed->ward, $admission->bed->room, $admission->bed->bed_no) : 'No bed yet';
+
+            self::toEveryone(fn (User $person) => self::hears($person, self::STAT), [
+                'title' => 'STAT medicine ordered',
+                'body' => implode(' · ', [$admission->patient?->name ?? 'A patient', $bed]),
+                'url' => '/ipd/'.$admission->id.'?tab=charts&part=medicines',
+                'tag' => 'stat-'.$admission->id,
+                'kind' => self::STAT,
+            ], $by->id);
         });
     }
 

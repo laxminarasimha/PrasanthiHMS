@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { AdmissionNote, AdmissionPapersState, LabOrder } from '../../types'
-import { admissionSheets, chartBetween, chosenParts, labBetween, notesBetween, PART_ORDER, sheetTitle, sheetsFor, summaryTitle, type BookletContents } from './bookletParts'
+import { admissionSheets, chartBetween, chosenParts, dayOf, labBetween, marBetween, notesBetween, PART_ORDER, sheetTitle, sheetsFor, summaryTitle, withEveryPart, type BookletContents } from './bookletParts'
 import type { Chart } from './IpdChartPrint'
+import type { Mar, MarDose, MarOrder } from './marTypes'
 
 const parts = (over: Partial<BookletContents['parts']> = {}): BookletContents['parts'] => ({
   admission: { ready: true, readable: true },
@@ -9,14 +10,16 @@ const parts = (over: Partial<BookletContents['parts']> = {}): BookletContents['p
   lab: { ready: true, readable: true, orders: [11, 12] },
   chart: { ready: true, readable: true, count: 9 },
   summary: { ready: false, readable: true, approved: false },
+  mar: { ready: true, readable: true, count: 2 },
   papers: { ready: true, readable: true, documents: [7], forms: [] },
   ...over,
 })
 
 describe('the parts of the case sheet chosen to print', () => {
   it('are every part with something in it that this login may read, in the booklet’s order, when none are named', () => {
-    expect(chosenParts(null, parts())).toEqual(['admission', 'notes', 'lab', 'chart', 'papers'])
-    expect(PART_ORDER).toEqual(['admission', 'notes', 'lab', 'chart', 'summary', 'papers'])
+    expect(chosenParts(null, parts())).toEqual(['admission', 'notes', 'lab', 'chart', 'mar', 'papers'])
+    // The medication administration record follows the discharge summary, as on the booklet's last page.
+    expect(PART_ORDER).toEqual(['admission', 'notes', 'lab', 'chart', 'summary', 'mar', 'papers'])
   })
 
   it('are those named in the address, still in the booklet’s order', () => {
@@ -31,6 +34,35 @@ describe('the parts of the case sheet chosen to print', () => {
 
   it('are none when the address names none', () => {
     expect(chosenParts('', parts())).toEqual([])
+  })
+
+  it('never take a part the server does not name yet, and reading the answer throws nothing', () => {
+    // A server one release behind the page, while a new release is uploaded, sends no medicine record.
+    const older: Partial<BookletContents['parts']> = parts()
+    delete older.mar
+    const answer = { parts: older, stay: { from: '2026-11-24', to: '2026-11-29' } } as BookletContents
+    expect(chosenParts(null, answer.parts)).toEqual(['admission', 'notes', 'lab', 'chart', 'papers'])
+    expect(chosenParts('mar,notes', answer.parts)).toEqual(['notes'])
+
+    const filled = withEveryPart(answer)
+    expect(filled.parts.mar).toEqual({ ready: false, readable: false, count: 0 })
+    expect(chosenParts(null, filled.parts)).not.toContain('mar')
+    // What the server did send is kept as it was.
+    expect(filled.parts.notes).toEqual({ ready: true, readable: true, count: 3 })
+    expect(filled.stay).toEqual(answer.stay)
+  })
+})
+
+describe('the days asked for in the address', () => {
+  const stay = { from: '2026-11-24', to: '2026-11-29' }
+
+  it('are kept when they are dates inside the stay, and otherwise give way to the stay’s own end', () => {
+    expect(dayOf('2026-11-25', stay, stay.from)).toBe('2026-11-25')
+    expect(dayOf('2026-11-24', stay, stay.to)).toBe('2026-11-24')
+    expect(dayOf('2026-11-23', stay, stay.from)).toBe('2026-11-24')
+    expect(dayOf('2026-11-30', stay, stay.to)).toBe('2026-11-29')
+    expect(dayOf('25-11-2026', stay, stay.from)).toBe('2026-11-24')
+    expect(dayOf(null, stay, stay.to)).toBe('2026-11-29')
   })
 })
 
@@ -107,6 +139,83 @@ describe('keeping the case sheet to some days of the stay', () => {
     expect(kept.fluid_days.map((d) => d.date)).toEqual(['2026-11-25'])
     // The chart as it came is left as it was.
     expect(chart.orders[0].doses).toHaveLength(4)
+  })
+})
+
+describe('keeping the medicine record to some days of the stay', () => {
+  const nurse = { id: 8, name: 'Sample Nurse' }
+  const dose = (id: number, given_at: string, slot: string | null, slot_on: string | null): MarDose => ({ id, given_at, status: 'given', remarks: null, dose_given: null, slot, slot_on, placed: false, giver: nurse, given_by: nurse.id, created_at: given_at, removable: false })
+  const order = (id: number, started_at: string, timing: MarOrder['timing']): MarOrder => ({
+    id,
+    title: `Sample medicine ${id}`,
+    dose: null,
+    route: null,
+    frequency: timing === 'stat' ? 'STAT' : 'BD',
+    instructions: null,
+    started_at,
+    stopped_at: null,
+    timing,
+    ticks: timing === 'times' ? ['10:00', '22:00'] : [],
+    ticks_from: timing === 'times' ? 'word' : null,
+    reason_needed: false,
+    first_at: null,
+    last_given: null,
+    given_24h: 0,
+    about_next: null,
+    course_ended_on: null,
+    planned_stop_on: null,
+    dose_each_time: false,
+    orderer: null,
+    stopper: null,
+    telephone: null,
+  })
+  const cell = (slot: string, day: string, doses: MarDose[]) => ({
+    slot,
+    at: `${day} ${slot}`,
+    due_from: `${day} ${slot}`,
+    late_from: `${day} ${slot}`,
+    reach_from: `${day} ${slot}`,
+    window_to: `${day} ${slot}`,
+    chase_until: null,
+    state: doses.length > 0 ? ('done' as const) : ('missed' as const),
+    doses,
+    covered_by: null,
+    other_order_dose: null,
+  })
+  const row = (order_id: number, cells: Record<string, ReturnType<typeof cell>>, stat: ReturnType<typeof cell> | null = null) => ({ order_id, cells, stat, prn: [], other: [] })
+  // A BD medicine from the 24th, whose 22:00 dose of the 25th was given at half past midnight, and a STAT on the 24th.
+  const mar: Mar = {
+    now: '2026-11-26 09:00',
+    from: '2026-11-24',
+    to: '2026-11-26',
+    stay: { from: '2026-11-24', to: '2026-11-26' },
+    open: true,
+    columns: ['06:00', '10:00', '14:00', '18:00', '22:00'],
+    orders: [order(1, '2026-11-24 09:30', 'times'), order(2, '2026-11-24 09:40', 'stat')],
+    days: [
+      { date: '2026-11-24', rows: [row(1, { '10:00': cell('10:00', '2026-11-24', [dose(11, '2026-11-24 10:05', '10:00', '2026-11-24')]), '22:00': cell('22:00', '2026-11-24', []) }), row(2, {}, cell('STAT', '2026-11-24', [dose(21, '2026-11-24 09:45', 'STAT', '2026-11-24')]))] },
+      { date: '2026-11-25', rows: [row(1, { '10:00': cell('10:00', '2026-11-25', []), '22:00': cell('22:00', '2026-11-25', [dose(12, '2026-11-26 00:30', '22:00', '2026-11-25')]) })] },
+      { date: '2026-11-26', rows: [row(1, { '10:00': cell('10:00', '2026-11-26', []), '22:00': cell('22:00', '2026-11-26', []) })] },
+    ],
+    words: [],
+    doctors: [],
+  }
+
+  it('keeps each day by its own date, so a 22:00 dose given after midnight stays on its evening', () => {
+    const kept = marBetween(mar, '2026-11-25', '2026-11-25')
+    expect(kept.days.map((d) => d.date)).toEqual(['2026-11-25'])
+    expect(kept.days[0].rows[0].cells['22:00'].doses.map((d) => d.given_at)).toEqual(['2026-11-26 00:30'])
+    // The morning it was given on holds nothing of it.
+    expect(marBetween(mar, '2026-11-26', '2026-11-26').days[0].rows[0].cells['22:00'].doses).toEqual([])
+  })
+
+  it('lists the medicines with a row on the days kept: a STAT only on its own day', () => {
+    expect(marBetween(mar, '2026-11-24', '2026-11-26').orders.map((o) => o.id)).toEqual([1, 2])
+    expect(marBetween(mar, '2026-11-25', '2026-11-26').orders.map((o) => o.id)).toEqual([1])
+    expect(marBetween(mar, '2026-11-27', '2026-11-29')).toMatchObject({ days: [], orders: [] })
+    // The record as it came is left as it was.
+    expect(mar.days).toHaveLength(3)
+    expect(mar.orders).toHaveLength(2)
   })
 })
 

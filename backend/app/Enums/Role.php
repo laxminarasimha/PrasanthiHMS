@@ -51,8 +51,22 @@ enum Role: string
         return in_array($this, [self::Admin, self::Doctor, self::Manager], true);
     }
 
-    /** Roles allowed to write clinical notes and prescriptions. Nurses are included so they can record vitals. */
+    /**
+     * Roles allowed to write clinical notes and prescriptions. Nurses are included so they can record vitals at the
+     * desk. The bedside chart has its own permission, canChartIpd; whoever has this one still charts too, unless the
+     * chart is taken from them by name.
+     */
     public function canConsult(): bool
+    {
+        return in_array($this, [self::Admin, self::Doctor, self::Nurse], true);
+    }
+
+    /**
+     * Roles allowed to write the bedside chart of an inpatient: observations, fluids in and out, and each medicine
+     * given or not given; and to take a doctor's order by telephone, marked T.O., for that doctor to confirm. Writing
+     * and stopping orders stays with those who approve IPD work.
+     */
+    public function canChartIpd(): bool
     {
         return in_array($this, [self::Admin, self::Doctor, self::Nurse], true);
     }

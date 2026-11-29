@@ -1,6 +1,7 @@
 /*
  * The case sheet on paper: the admission pages print and the whole case-sheet print (pages/ipd/AdmissionPagesPrint.tsx
- * and IpdBookletPrint.tsx), sheets of the hospital's booklet one after another.
+ * and IpdBookletPrint.tsx, with the medication administration record of pages/ipd/MarSheet.tsx), sheets of the
+ * hospital's booklet one after another.
  *
  * Every rule here is kept under .booklet. These pages are fetched in the background with the rest of the app, so a
  * rule left open would reach every other screen (".tick" is a table column elsewhere, for one). Kept to what Chrome 73
@@ -74,9 +75,66 @@
 /* The hospital's own Telugu wording, once it has entered it. */
 .booklet [lang='te'] { font-family: 'Noto Sans Telugu', 'Nirmala UI', Gautami, system-ui, sans-serif; line-height: 1.8; }
 
+/*
+ * The medication administration record, as on the booklet's last page: the medicines ordered, then the log, a row a
+ * day for each medicine with a box for each chart time. Ruled with borders and never shaded, since Chrome leaves
+ * backgrounds off a printed page unless asked. A4 upright like every other sheet, so the page count stays right.
+ * Past the heading every printed page shares, its class names are its own, with no rule in index.css: one kept there
+ * for the medicine chart screen once turned the PRN / other column into boxes floating at the top of each row
+ * (printRules.test.ts checks).
+ */
+.booklet .mar-sheet { font-size: 12px; line-height: 1.35; }
+.booklet .mar-sheet section { margin-top: 12px; }
+.booklet .mar-sheet h3 { margin: 0 0 4px; }
+.booklet .mar-allergies { margin: -8px 0 8px; }
+.booklet .mar-sheet table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-bottom: 6px; font-size: 12px; }
+/* Room for the tables' right-hand rule: half of it lies outside the table, and paper cut it off at the right edge. */
+.booklet .mar-wrap { padding-right: 1px; }
+.booklet .mar-sheet th, .booklet .mar-sheet td { padding: 3px 4px; border: 1px solid var(--text); border-radius: 0; background: none; color: var(--text); white-space: normal; vertical-align: top; overflow-wrap: break-word; word-wrap: break-word; }
+.booklet .mar-sheet th { font-size: 0.72rem; letter-spacing: 0.02em; }
+.booklet .mar-sheet td small { display: block; font-size: 0.88em; }
+/* The medicines ordered: shares of the width, so a long name or a telephone order's line wraps. */
+.booklet .mar-orders col.mar-o-drug { width: 28%; }
+.booklet .mar-orders col.mar-o-dose { width: 11%; }
+.booklet .mar-orders col.mar-o-route { width: 9%; }
+.booklet .mar-orders col.mar-o-frequency { width: 16%; }
+.booklet .mar-orders col.mar-o-start { width: 18%; }
+.booklet .mar-orders col.mar-o-stop { width: 18%; }
+/* A planned last day, lighter: it never stopped anything by itself. */
+.booklet .mar-orders .mar-planned { color: var(--muted); }
+/* The log in millimetres, about 182 in all on A4: the chart times share what the other columns leave. */
+.booklet .mar-wrap .mar-log col.mar-c-date { width: 15mm; }
+.booklet .mar-wrap .mar-log col.mar-c-drug { width: 40mm; }
+.booklet .mar-wrap .mar-log col.mar-c-route { width: 13mm; }
+.booklet .mar-wrap .mar-log col.mar-c-other { width: 32mm; }
+.booklet .mar-legend { margin: 0 0 4px; font-size: 0.88em; color: var(--muted); }
+.booklet .mar-log th.mar-whose { text-align: left; text-transform: none; letter-spacing: 0; font-size: 0.8rem; color: var(--text); }
+.booklet .mar-log .mar-slot { text-align: center; }
+.booklet .mar-log td.mar-no-dose { color: var(--muted); }
+.booklet .mar-mark { display: block; margin-bottom: 2px; }
+.booklet .mar-mark sup { font-size: 0.75em; }
+.booklet .mar-time { display: block; font-size: 0.85em; color: var(--muted); }
+/* In the wider PRN / other column each entry keeps to one line, its time beside the initials. */
+.booklet .mar-log td.mar-prn .mar-time { display: inline; margin-left: 4px; }
+.booklet .mar-stat { font-weight: 700; }
+/* Not given: the initials ringed, as the booklet asks for a dose left out. */
+.booklet .mar-omitted { display: inline-block; padding: 0 3px; border: 1px solid var(--text); border-radius: 50%; }
+.booklet .mar-notes { margin: 0; padding-left: 22px; }
+.booklet .mar-notes li { margin-bottom: 2px; }
+.booklet .mar-key { margin: 10px 0 0; }
+@media print {
+  /* The column heads, with whose record it is, at the top of every page; a day's rows kept on one page where they fit. */
+  .booklet .mar-log thead { display: table-header-group; }
+  .booklet .mar-log tbody, .booklet .mar-log tr { break-inside: avoid; page-break-inside: avoid; }
+}
+
 @media screen and (max-width: 700px) {
   .booklet .form-lines { grid-template-columns: 1fr; grid-gap: 2px; gap: 2px; }
   .booklet .form-lines dd { margin-bottom: 6px; }
   .booklet .sign-row { display: block; }
   .booklet .sign-block { margin-right: 0; }
+  /* On a phone the record's tables keep their paper columns and scroll sideways inside their own box, never the page. */
+  .booklet .mar-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .booklet .mar-wrap .mar-log { min-width: 720px; }
+  .booklet .mar-wrap .mar-orders { min-width: 600px; }
 }

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Admission;
 use App\Models\AdmissionCharge;
+use App\Models\AdmissionOrder;
 use App\Models\AdmissionPayment;
 use App\Models\AuditLog;
 use App\Models\Bed;
@@ -232,6 +233,7 @@ class IpdRecordsTest extends TestCase
                 'lab' => ['ready' => false, 'readable' => true, 'orders' => []],
                 'chart' => ['ready' => false, 'readable' => true, 'count' => 0],
                 'summary' => ['ready' => false, 'readable' => true, 'approved' => false],
+                'mar' => ['ready' => false, 'readable' => true, 'count' => 0],
                 'papers' => ['ready' => false, 'readable' => true, 'documents' => [], 'forms' => []],
             ],
             'stay' => ['from' => now()->subDays(2)->toDateString(), 'to' => today()->toDateString()],
@@ -265,6 +267,7 @@ class IpdRecordsTest extends TestCase
         Sanctum::actingAs(User::factory()->create(['role' => 'frontdesk']));
         $parts = $this->getJson("{$url}/booklet")->assertOk()->json('parts');
         $this->assertSame(['ready' => false, 'readable' => false, 'count' => 0], $parts['chart']);
+        $this->assertSame(['ready' => false, 'readable' => false, 'count' => 0], $parts['mar']);
         $this->assertSame([true, true, [$kept->id]], [$parts['admission']['readable'], $parts['papers']['readable'], $parts['papers']['documents']]);
 
         // The pharmacy reads no documents and no admission papers; the forms and notes stay open, as they are today.
@@ -273,6 +276,7 @@ class IpdRecordsTest extends TestCase
         $this->assertFalse($parts['admission']['readable']);
         $this->assertSame(['ready' => true, 'readable' => false, 'documents' => [], 'forms' => [$form->id]], $parts['papers']);
         $this->assertSame(['ready' => false, 'readable' => false, 'count' => 0], $parts['chart']);
+        $this->assertSame(['ready' => false, 'readable' => false, 'count' => 0], $parts['mar']);
         $this->assertSame(1, $parts['notes']['count']);
 
         // Opening it writes nothing: not a day's bed charge, not a line in the activity log.
@@ -285,6 +289,33 @@ class IpdRecordsTest extends TestCase
         // Opening the case itself does bring the bed charges up to date, as every IPD print does today.
         $this->getJson($url)->assertOk();
         $this->assertGreaterThan($before[0], AdmissionCharge::count());
+    }
+
+    public function test_the_case_sheet_counts_the_medicines_for_their_administration_record(): void
+    {
+        $url = "/api/ipd/admissions/{$this->case}";
+
+        // A medicine and an instruction on the chart, and the medicine then stopped.
+        Sanctum::actingAs($this->doctor);
+        $this->postJson("{$url}/chart/orders", ['kind' => 'medicine', 'title' => 'Inj Ceftriaxone', 'dose' => '1 g', 'route' => 'IV', 'frequency' => 'BD'])->assertCreated();
+        $this->postJson("{$url}/chart/orders", ['kind' => 'instruction', 'title' => 'Soft diet'])->assertCreated();
+        $medicine = AdmissionOrder::where('admission_id', $this->case)->where('kind', 'medicine')->value('id');
+        $this->postJson("{$url}/chart/orders/{$medicine}/stop")->assertOk();
+
+        // The record follows the discharge summary, as on the booklet, and counts every medicine of the stay, stopped or
+        // not, and no instruction. The chart still counts every order.
+        $parts = $this->getJson("{$url}/booklet")->assertOk()->json('parts');
+        $this->assertSame(['admission', 'notes', 'lab', 'chart', 'summary', 'mar', 'papers'], array_keys($parts));
+        $this->assertSame(['ready' => true, 'readable' => true, 'count' => 1], $parts['mar']);
+        $this->assertSame(['ready' => true, 'readable' => true, 'count' => 2], $parts['chart']);
+
+        // It is read under the chart's own rule: those who may read clinical records see it; the desk and the pharmacy
+        // are told nothing of it, not even how many medicines there are.
+        foreach (['manager' => true, 'lab_tech' => true, 'frontdesk' => false, 'pharmacist' => false] as $role => $reads) {
+            Sanctum::actingAs(User::factory()->create(['role' => $role]));
+            $expected = $reads ? ['ready' => true, 'readable' => true, 'count' => 1] : ['ready' => false, 'readable' => false, 'count' => 0];
+            $this->assertSame($expected, $this->getJson("{$url}/booklet")->assertOk()->json('parts.mar'), $role);
+        }
     }
 
     public function test_the_stays_own_records_are_offered_for_the_summary(): void

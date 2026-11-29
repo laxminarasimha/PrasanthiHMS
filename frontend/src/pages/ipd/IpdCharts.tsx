@@ -1,20 +1,16 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { api, fieldErrors } from '../../api'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import type { AxiosError } from 'axios'
+import { api, fieldErrors, shownOnScreen } from '../../api'
 import { ObservationGraphs } from '../../components/ObservationGraphs'
-import { clock, longDate, nowLocal, today } from '../../format'
-import { nextRound, planOf, roundClock, type Rounds } from './doseTiming'
-
-type Who = { id: number; name: string } | null
-type Vital = { id: number; recorded_at: string; temperature_f: number | null; pulse: number | null; bp_systolic: number | null; bp_diastolic: number | null; resp_rate: number | null; spo2: number | null; blood_sugar: number | null; pain_score: number | null; notes: string | null; recorder: Who; recorded_by: number | null; created_at: string }
-type Dose = { id: number; given_at: string; status: 'given' | 'held' | 'refused'; remarks: string | null; giver: Who; given_by: number | null; created_at: string }
-type Order = { id: number; kind: 'medicine' | 'instruction'; title: string; dose: string | null; route: string | null; frequency: string | null; instructions: string | null; started_at: string; stopped_at: string | null; orderer: Who; stopper: Who; doses: Dose[] }
-type Fluid = { id: number; recorded_at: string; direction: 'in' | 'out'; kind: string; amount_ml: number; notes: string | null; recorder: Who; recorded_by: number | null; created_at: string }
-type Chart = { open: boolean; vitals: Vital[]; orders: Order[]; fluids: Fluid[]; fluid_days: { date: string; in: number; out: number; balance: number }[]; fluid_kinds: { in: string[]; out: string[] }; round_times: Rounds }
+import { longDate, nowLocal, today } from '../../format'
+import { useChoiceInAddress } from '../../rangeInAddress'
+import { addDays, at, clockOffset, mine, stamp } from './chartClock'
+import { CHART_PARTS, type ChartPart } from './caseTabs'
+import { IpdMar } from './IpdMar'
+import { serverDay, type BedsideChart, type Sent } from './marGrid'
+import type { Mar } from './marTypes'
 
 const blankVitals = () => ({ recorded_at: nowLocal(), temperature_f: '', pulse: '', bp_systolic: '', bp_diastolic: '', resp_rate: '', spo2: '', blood_sugar: '', pain_score: '', notes: '' })
-const blankOrder = { kind: 'medicine' as Order['kind'], title: '', dose: '', route: '', frequency: '', instructions: '' }
-const ROUTES = ['Oral', 'IV', 'IM', 'SC', 'Nebulised', 'Topical', 'PR', 'Sublingual']
-const DOSE_LABEL = { given: 'Given', held: 'Held', refused: 'Refused' } as const
 
 /** The readings that count as outside the usual range; the same limits colour the table and the latest readings. */
 type Reading = 'temperature_f' | 'pulse' | 'bp_systolic' | 'resp_rate' | 'spo2' | 'blood_sugar' | 'pain_score'
@@ -37,127 +33,227 @@ const LATEST: { key: Reading; label: string; unit: string }[] = [
 ]
 const QUICK_ML = [50, 100, 200, 250, 500]
 
-const ago = (minutes: number) => (minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min ago` : `${Math.floor(minutes / 1440)} d ${Math.floor((minutes % 1440) / 60)} h ago`)
-const time = (value: string) => new Date(value.replace(' ', 'T')).getTime()
-const local = (ms: number) => {
-  const d = new Date(ms)
-  const two = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`
+const statusOf = (err: unknown) => (err as AxiosError).response?.status ?? null
+/** The server answered and turned the write down: the line is up, and what it said is about the chart as it stands. */
+const turnedDown = (err: unknown) => {
+  const status = statusOf(err)
+  return status !== null && status < 500
 }
 
-/** Whether the signed-in person may take back an entry: their own, made today. */
-const mine = (userId: number | undefined, madeBy: number | null, createdAt: string) => madeBy === userId && new Date(createdAt).toDateString() === new Date().toDateString()
-const at = (value: string) => `${value.slice(0, 10) === today() ? 'Today' : longDate(value)} ${clock(value)}`
+/** How a read of the chart went: shown, refused to this login, or not reached. */
+type Look = 'ok' | 'denied' | 'failed'
 
-type Props = { admissionId: number; userId?: number; canChart: boolean; canOrder: boolean }
+type Props = {
+  admissionId: number
+  userId?: number
+  canChart: boolean
+  canOrder: boolean
+  /** Charts but does not approve IPD: writes a doctor's order given by telephone, marked T.O. */
+  canTelephone: boolean
+  /** The part the chart opens at when the address names none. */
+  usualPart: ChartPart
+  /** The case's own doctor, listed first when a telephone order is taken. */
+  caseDoctor?: { id: number; name: string } | null
+}
 
-/** The bedside chart: observations, the doctor's orders with every dose given, and fluids in and out. */
-export function IpdCharts({ admissionId, userId, canChart, canOrder }: Props) {
-  const [chart, setChart] = useState<Chart | null>(null)
-  const [section, setSection] = useState<'vitals' | 'orders' | 'fluids'>('vitals')
+/** The bedside chart: observations, the medicines with every dose given or not given, and fluids in and out. */
+export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephone, usualPart, caseDoctor }: Props) {
+  const [chart, setChart] = useState<BedsideChart | null>(null)
+  // The part shown is kept in the address, so a link from the Ward view, To do or a notice opens the medicines.
+  const [section, setSection] = useChoiceInAddress<ChartPart>('part', usualPart, CHART_PARTS)
   const [vitals, setVitals] = useState(blankVitals)
-  const [order, setOrder] = useState(blankOrder)
   const [fluid, setFluid] = useState({ recorded_at: nowLocal(), direction: 'in' as 'in' | 'out', kind: 'Oral', amount_ml: '', notes: '' })
-  const [giving, setGiving] = useState<{ order: Order; given_at: string; status: Dose['status']; remarks: string; repeat: boolean } | null>(null)
   const [error, setError] = useState('')
-  const [denied, setDenied] = useState(false)
-  const [allDoses, setAllDoses] = useState<number[]>([])
-  const [busy, setBusy] = useState(0)
-  // The clock the "last given" and "due" lines are counted against; it moves on every minute.
-  const [now, setNow] = useState(0)
+  // Why the chart is not shown: refused (this login may not read it), or not reached (the connection).
+  const [failed, setFailed] = useState<'denied' | 'lost' | null>(null)
+  // How far the server's clock is from this device's, from the latest medicine chart: what is due goes by the server.
+  const [offset, setOffset] = useState(0)
   const url = `/ipd/admissions/${admissionId}/chart`
 
+  // Answers are taken in the order they were asked for: a read asked before a write never replaces what the write answered.
+  const asked = useRef(0)
+  const taken = useRef(0)
+  const fresh = (ticket: number) => {
+    if (ticket < taken.current) return false
+    taken.current = ticket
+    return true
+  }
+  // No read is asked while a write is on its way: the server could read the chart before the write is in, and that
+  // answer, asked later, would then stand over the write's own. A read wanted meanwhile (a window closing, the timed
+  // look, the page shown again, a STAT notice) is noted, and done once when the last write has answered, gone or not.
+  const writing = useRef(0)
+  const wanted = useRef<{ whole: boolean; done: ((result: Look) => void)[] } | null>(null)
+  const shown = useRef<BedsideChart | null>(null)
+  const offsetNow = useRef(0)
   useEffect(() => {
-    api.get<Chart>(url).then((res) => setChart(res.data)).catch(() => setDenied(true))
-  }, [url])
+    shown.current = chart
+    offsetNow.current = offset
+  })
 
-  useEffect(() => {
-    const tick = () => setNow(Date.now())
-    const first = setTimeout(tick, 0)
-    const timer = setInterval(tick, 60000)
-    return () => {
-      clearTimeout(first)
-      clearInterval(timer)
-    }
+  const take = useCallback((next: BedsideChart) => {
+    setChart(next)
+    if (next.mar) setOffset(clockOffset(next.mar.now, Date.now()))
   }, [])
 
-  if (denied) return <p className="muted">The bedside chart is for doctors and nurses.</p>
-  if (!chart) return <p className="loading">Loading chart…</p>
-
-  const run = async (request: Promise<{ data: Chart }>) => {
-    setError('')
+  /** Reads the whole chart again. A refusal means the chart is no longer this login's; a lost connection keeps what is shown. */
+  const readChart = useCallback(async (): Promise<Look> => {
+    const ticket = ++asked.current
     try {
-      setChart((await request).data)
-      return true
+      // This screen says itself when the chart could not be read (or brought up to date), so the app-wide notice leaves it out.
+      const res = await api.get<BedsideChart>(url, shownOnScreen)
+      if (fresh(ticket)) take(res.data)
+      setFailed(null)
+      return 'ok'
     } catch (err) {
-      setError(Object.values(fieldErrors(err))[0] ?? 'Could not save.')
-      return false
+      if (statusOf(err) === 403) {
+        setFailed('denied')
+        return 'denied'
+      }
+      if (!shown.current) setFailed('lost')
+      return 'failed'
     }
+  }, [url, take])
+
+  // On opening: the whole chart. A refusal says the chart is not for this login; a lost connection says so and offers again.
+  useEffect(() => {
+    let live = true
+    const ticket = ++asked.current
+    api
+      // As every read of the chart: this screen says itself when it could not be loaded, so the app-wide notice leaves it out.
+      .get<BedsideChart>(url, shownOnScreen)
+      .then((res) => {
+        if (live && fresh(ticket)) take(res.data)
+      })
+      .catch((err) => {
+        if (live) setFailed(statusOf(err) === 403 ? 'denied' : 'lost')
+      })
+    return () => {
+      live = false
+    }
+  }, [url, take])
+
+  /**
+   * Reads the medicine chart again and puts it into the chart. An admitted patient's: yesterday and today, on the
+   * server's dates. A closed case's: the days its answer already holds (the discharge day and the day before), so a
+   * look never takes them off the screen.
+   */
+  const readMar = useCallback(async (): Promise<Look> => {
+    const held = shown.current?.mar
+    const day = serverDay(Date.now() + offsetNow.current)
+    const days = held && !held.open ? { from: held.from, to: held.to } : { from: addDays(day, -1), to: day }
+    const ticket = ++asked.current
+    try {
+      const res = await api.get<Mar>(`${url}/mar`, { params: days, ...shownOnScreen })
+      if (fresh(ticket) && res.data && Array.isArray(res.data.days)) {
+        setChart((c) => c && { ...c, mar: res.data })
+        setOffset(clockOffset(res.data.now, Date.now()))
+      }
+      return 'ok'
+    } catch (err) {
+      if (statusOf(err) !== 403) return 'failed'
+      setFailed('denied')
+      return 'denied'
+    }
+  }, [url])
+
+  /** A read wanted while a write is on its way: noted, and answered by the one read done when the last write has answered. */
+  const later = useCallback(
+    (whole: boolean) =>
+      new Promise<Look>((resolve) => {
+        const note = wanted.current ?? { whole: false, done: [] }
+        note.whole = note.whole || whole
+        note.done.push(resolve)
+        wanted.current = note
+      }),
+    [],
+  )
+  /** No write is on its way any more: the reads wanted meanwhile, done once. The whole chart if `whole` or any of them asks for it. */
+  const readWanted = useCallback(
+    (whole: boolean): Promise<Look> | null => {
+      const note = wanted.current
+      wanted.current = null
+      if (!note && !whole) return null
+      const read = whole || note?.whole ? readChart() : readMar()
+      void read.then((result) => note?.done.forEach((answer) => answer(result)))
+      return read
+    },
+    [readChart, readMar],
+  )
+  const reload = useCallback((): Promise<Look> => (writing.current > 0 ? later(true) : readChart()), [later, readChart])
+  const refreshMar = useCallback((): Promise<Look> => (writing.current > 0 ? later(false) : readMar()), [later, readMar])
+
+  /**
+   * Sends one write and takes the whole chart it answers with. After a refusal, a server failure or no answer at all
+   * the chart is read again, so what is offered next is what is really there: at once, or (with another write still on
+   * its way) when that one has answered. Two writes on their way together are followed by one read of the whole chart,
+   * once both have answered: the server may have taken them in either order, so neither answer is sure to hold the other.
+   */
+  const send = useCallback(
+    async (request: () => Promise<{ data: BedsideChart }>): Promise<Sent> => {
+      const ticket = ++asked.current
+      writing.current += 1
+      // Counted off once, as soon as its answer (or its failure) is in.
+      let going = true
+      const arrived = () => {
+        if (going) writing.current -= 1
+        going = false
+      }
+      try {
+        const res = await request()
+        arrived()
+        if (fresh(ticket)) take(res.data)
+        if (writing.current > 0) void later(true)
+        else void readWanted(false)
+        return { ok: true, chart: res.data }
+      } catch (err) {
+        arrived()
+        const read = writing.current > 0 ? later(true) : readWanted(true)
+        // A refusal is the server's own word about the chart as it stands: the window that sent it waits for the chart
+        // read again, so what it offers next (Given now, or Record another dose) is what is really recorded. With no
+        // answer at all, or the server failing, that read may wait out its own minute on the same line: it is still
+        // done, but the window is let go at once, with what went wrong.
+        if (turnedDown(err)) await read
+        return { ok: false, errors: fieldErrors(err), status: statusOf(err) }
+      }
+    },
+    [take, later, readWanted],
+  )
+
+  if (failed === 'denied') return <p className="muted">The bedside chart is for doctors and nurses.</p>
+  if (!chart)
+    return failed === 'lost' ? (
+      <p className="form-error">
+        The chart could not be loaded. Check the internet connection, then{' '}
+        <button type="button" className="link" onClick={() => void reload()}>
+          try again
+        </button>
+        .
+      </p>
+    ) : (
+      <p className="loading">Loading chart…</p>
+    )
+
+  /** Observations and fluids: one write, then the chart it answers with, or the reason it was refused. */
+  const run = async (request: () => Promise<{ data: BedsideChart }>) => {
+    setError('')
+    const sent = await send(request)
+    if (!sent.ok) setError(Object.values(sent.errors)[0] ?? 'Could not save.')
+    return sent.ok
   }
-  const stamp = (value: string) => value.replace('T', ' ')
   const write = canChart && chart.open
 
   const saveVitals = async (e: FormEvent) => {
     e.preventDefault()
     const body = Object.fromEntries(Object.entries(vitals).map(([k, v]) => [k, v === '' ? null : v]))
-    if (await run(api.post(`${url}/vitals`, { ...body, recorded_at: stamp(vitals.recorded_at) }))) setVitals(blankVitals())
-  }
-  const saveOrder = async (e: FormEvent) => {
-    e.preventDefault()
-    if (await run(api.post(`${url}/orders`, { ...order, dose: order.dose || null, route: order.route || null, frequency: order.frequency || null, instructions: order.instructions || null }))) setOrder({ ...blankOrder, kind: order.kind })
+    if (await run(() => api.post(`${url}/vitals`, { ...body, recorded_at: stamp(vitals.recorded_at) }))) setVitals(blankVitals())
   }
   const saveFluid = async (e: FormEvent) => {
     e.preventDefault()
-    if (await run(api.post(`${url}/fluids`, { ...fluid, recorded_at: stamp(fluid.recorded_at), notes: fluid.notes || null }))) setFluid({ ...fluid, recorded_at: nowLocal(), amount_ml: '', notes: '' })
-  }
-  const saveDose = async (e: FormEvent) => {
-    e.preventDefault()
-    if (!giving) return
-    setError('')
-    try {
-      setChart((await api.post<Chart>(`${url}/orders/${giving.order.id}/doses`, { given_at: stamp(giving.given_at), status: giving.status, remarks: giving.remarks || null, confirm_repeat: giving.repeat })).data)
-      setGiving(null)
-    } catch (err) {
-      const fields = fieldErrors(err)
-      setError(Object.values(fields)[0] ?? 'Could not save.')
-      // A dose close to the last one needs a deliberate second press.
-      if (fields.given_at?.includes('less than 30 minutes')) setGiving({ ...giving, repeat: true })
-    }
-  }
-
-  /** One tap for the usual case: the dose was given just now. A dose close to the last one still asks first. */
-  const giveNow = async (o: Order) => {
-    setError('')
-    setBusy(o.id)
-    try {
-      setChart((await api.post<Chart>(`${url}/orders/${o.id}/doses`, { given_at: stamp(nowLocal()), status: 'given', remarks: null, confirm_repeat: false })).data)
-      setGiving(null)
-    } catch (err) {
-      const fields = fieldErrors(err)
-      setError(Object.values(fields)[0] ?? 'Could not save.')
-      if (fields.given_at?.includes('less than 30 minutes')) setGiving({ order: o, given_at: nowLocal(), status: 'given', remarks: '', repeat: true })
-    } finally {
-      setBusy(0)
-    }
-  }
-
-  /**
-   * When the medicine was last given and, if the order's timing is plain, when the next dose falls due:
-   * at the ward's next round for OD, BD, TDS and QID, or so many hours after the last dose for an hourly order.
-   */
-  const timing = (o: Order) => {
-    const last = o.doses.find((d) => d.status === 'given')
-    const plan = planOf(o.frequency)
-    const given = last ? time(last.given_at) : null
-    const dueAt = !plan ? null : 'round' in plan ? nextRound(chart.round_times[plan.round], given, time(o.started_at)) : given !== null ? given + plan.hours * 3600000 : time(o.started_at)
-    const how = !plan ? '' : 'round' in plan ? `The ward's rounds for this are at ${chart.round_times[plan.round].map(roundClock).join(', ')}. A dose counts for the round nearest to it.` : `Every ${plan.hours} hours after the last dose given.`
-    return { last, dueAt, how, byRound: Boolean(plan && 'round' in plan), overdue: dueAt !== null && now > 0 && now >= dueAt }
+    if (await run(() => api.post(`${url}/fluids`, { ...fluid, recorded_at: stamp(fluid.recorded_at), notes: fluid.notes || null }))) setFluid({ ...fluid, recorded_at: nowLocal(), amount_ml: '', notes: '' })
   }
 
   const latestOf = (key: Reading) => chart.vitals.find((v) => v[key] !== null)
-
-  const running = chart.orders.filter((o) => !o.stopped_at)
-  const stopped = chart.orders.filter((o) => o.stopped_at)
+  const medicines = chart.orders.filter((o) => o.kind === 'medicine' && !o.stopped_at).length
   const num = (v: number | null, unit = '') => (v === null ? '—' : `${v}${unit}`)
 
   return (
@@ -166,18 +262,23 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder }: Props) {
         <button className={`square ${section === 'vitals' ? 'active' : ''}`} onClick={() => setSection('vitals')}>
           Observations <span>{chart.vitals.length}</span>
         </button>
-        <button className={`square ${section === 'orders' ? 'active' : ''}`} onClick={() => setSection('orders')}>
-          Orders and medicines <span>{running.length}</span>
+        <button className={`square ${section === 'medicines' ? 'active' : ''}`} onClick={() => setSection('medicines')}>
+          Medicines <span>{medicines}</span>
         </button>
         <button className={`square ${section === 'fluids' ? 'active' : ''}`} onClick={() => setSection('fluids')}>
           Intake and output <span>{chart.fluids.length}</span>
         </button>
-        <a className="btn ghost small-btn push" href={`/ipd/${admissionId}/chart/print`} target="_blank" rel="noreferrer">
-          Print chart
-        </a>
+        <span className="push chart-prints">
+          <a className="btn ghost small-btn" href={`/ipd/${admissionId}/chart/print`} target="_blank" rel="noreferrer">
+            Print chart
+          </a>
+          <a className="btn ghost small-btn" href={`/ipd/${admissionId}/booklet?parts=mar`} target="_blank" rel="noreferrer" title="The medication administration record, in the case sheet">
+            Print medicine chart
+          </a>
+        </span>
       </div>
       {!chart.open && <p className="notice">This patient is no longer admitted, so the chart is closed. It can be read but not added to.</p>}
-      {error && <p className="form-error">{error}</p>}
+      {section !== 'medicines' && error && <p className="form-error">{error}</p>}
 
       {section === 'vitals' && (
         <>
@@ -250,7 +351,7 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder }: Props) {
                     <td>{v.recorder?.name ?? '—'}</td>
                     <td className="num">
                       {write && mine(userId, v.recorded_by, v.created_at) && (
-                        <button className="link danger" onClick={() => window.confirm('Remove this entry? Only do this if it was entered by mistake.') && run(api.delete(`${url}/vitals/${v.id}`))}>
+                        <button className="link danger" onClick={() => window.confirm('Remove this entry? Only do this if it was entered by mistake.') && run(() => api.delete(`${url}/vitals/${v.id}`))}>
                           Remove
                         </button>
                       )}
@@ -269,168 +370,19 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder }: Props) {
         </>
       )}
 
-      {section === 'orders' && (
-        <>
-          {canOrder && chart.open && (
-            <form className="chart-form" onSubmit={saveOrder}>
-              <label className="short">
-                Order
-                <select value={order.kind} onChange={(e) => setOrder({ ...order, kind: e.target.value as Order['kind'] })}>
-                  <option value="medicine">Medicine</option>
-                  <option value="instruction">Instruction</option>
-                </select>
-              </label>
-              <label className="grow">
-                {order.kind === 'medicine' ? 'Medicine' : 'Instruction'}
-                <input required maxLength={255} placeholder={order.kind === 'medicine' ? 'e.g. Inj Ceftriaxone 1g' : 'e.g. Soft diet; check sugar before meals'} value={order.title} onChange={(e) => setOrder({ ...order, title: e.target.value })} />
-              </label>
-              {order.kind === 'medicine' && (
-                <>
-                  <label className="short">
-                    Dose
-                    <input maxLength={60} placeholder="1 g" value={order.dose} onChange={(e) => setOrder({ ...order, dose: e.target.value })} />
-                  </label>
-                  <label className="short">
-                    Route
-                    <input list="order-routes" maxLength={30} value={order.route} onChange={(e) => setOrder({ ...order, route: e.target.value })} />
-                    <datalist id="order-routes">
-                      {ROUTES.map((r) => (
-                        <option key={r} value={r} />
-                      ))}
-                    </datalist>
-                  </label>
-                  <label>
-                    How often
-                    <input maxLength={60} placeholder="8 hourly, or if fever" value={order.frequency} onChange={(e) => setOrder({ ...order, frequency: e.target.value })} />
-                  </label>
-                </>
-              )}
-              <label className="grow">
-                Note
-                <input maxLength={500} value={order.instructions} onChange={(e) => setOrder({ ...order, instructions: e.target.value })} />
-              </label>
-              <button className="btn primary">Add order</button>
-            </form>
-          )}
-          {!canOrder && chart.open && <p className="muted small">Orders are written and stopped by a doctor. Nurses record each dose here.</p>}
-
-          {chart.orders.length === 0 && <p className="muted">No orders written yet.</p>}
-          {(
-            [
-              ['Medicines', running.filter((o) => o.kind === 'medicine'), true],
-              ['Instructions', running.filter((o) => o.kind === 'instruction'), true],
-              [`Stopped (${stopped.length})`, stopped, false],
-            ] as const
-          )
-            .filter(([, list]) => list.length > 0)
-            .map(([heading, list, open]) => (
-              <details key={heading} className="order-group" open={open}>
-                <summary>
-                  {heading} {open && <small className="muted">{list.length}</small>}
-                </summary>
-                {list.map((o) => {
-                  const { last, dueAt, how, byRound, overdue } = timing(o)
-                  const shownDoses = allDoses.includes(o.id) ? o.doses : o.doses.slice(0, 3)
-                  return (
-                    <div key={o.id} className={`order ${o.stopped_at ? 'stopped' : ''} ${overdue && !o.stopped_at ? 'overdue' : ''}`}>
-                      <div className="order-head">
-                        <span className="grow">
-                          <strong>{o.title}</strong>
-                          {o.kind === 'medicine' && <span> {[o.dose, o.route, o.frequency].filter(Boolean).join(' · ')}</span>}
-                          {o.instructions && <span className="block muted">{o.instructions}</span>}
-                          {o.kind === 'medicine' && !o.stopped_at && (
-                            <span className="block order-timing">
-                              {last ? (
-                                <>
-                                  Last given {at(last.given_at)}
-                                  {now > 0 && <span className="muted"> · {ago(Math.max(0, Math.round((now - time(last.given_at)) / 60000)))}</span>}
-                                </>
-                              ) : (
-                                <span className="muted">No dose recorded yet</span>
-                              )}
-                              {dueAt !== null && now > 0 && (
-                                <span className={`pill ${overdue ? 'status-arrived' : 'status-booked'}`} title={how}>
-                                  {overdue ? `${last ? 'Due' : 'First dose due'} since ${at(local(dueAt))}` : `${last ? 'Next' : 'First dose'} ${byRound ? 'at' : 'about'} ${at(local(dueAt))}`}
-                                </span>
-                              )}
-                            </span>
-                          )}
-                          <span className="block muted small">
-                            Ordered {at(o.started_at)} by {o.orderer?.name ?? 'a doctor'}
-                            {o.stopped_at ? ` · stopped ${at(o.stopped_at)} by ${o.stopper?.name ?? 'a doctor'}` : ''}
-                          </span>
-                        </span>
-                        {!o.stopped_at && o.kind === 'medicine' && write && (
-                          <>
-                            <button className="btn primary" disabled={busy === o.id} onClick={() => giveNow(o)} title="Records this dose as given at this moment">
-                              {busy === o.id ? 'Saving…' : 'Given now'}
-                            </button>
-                            <button className="btn" onClick={() => { setError(''); setGiving({ order: o, given_at: nowLocal(), status: 'given', remarks: '', repeat: false }) }} title="Another time, held, or refused">
-                              Other…
-                            </button>
-                          </>
-                        )}
-                        {!o.stopped_at && canOrder && chart.open && (
-                          <button className="link danger" onClick={() => window.confirm(`Stop "${o.title}"? It stays on the chart as stopped.`) && run(api.post(`${url}/orders/${o.id}/stop`))}>
-                            Stop
-                          </button>
-                        )}
-                      </div>
-
-                      {giving?.order.id === o.id && (
-                        <form className="chart-form dose-form" onSubmit={saveDose}>
-                          <label>
-                            Time
-                            <input type="datetime-local" required max={nowLocal()} value={giving.given_at} onChange={(e) => setGiving({ ...giving, given_at: e.target.value, repeat: false })} />
-                          </label>
-                          <label className="short">
-                            What happened
-                            <select value={giving.status} onChange={(e) => setGiving({ ...giving, status: e.target.value as Dose['status'] })}>
-                              <option value="given">Given</option>
-                              <option value="held">Held (not given)</option>
-                              <option value="refused">Patient refused</option>
-                            </select>
-                          </label>
-                          <label className="grow">
-                            {giving.status === 'given' ? 'Note (optional)' : 'Reason *'}
-                            <input maxLength={255} value={giving.remarks} onChange={(e) => setGiving({ ...giving, remarks: e.target.value })} />
-                          </label>
-                          <button className="btn primary">{giving.repeat ? 'Yes, a second dose was given' : 'Save'}</button>
-                          <button type="button" className="link" onClick={() => setGiving(null)}>
-                            Cancel
-                          </button>
-                        </form>
-                      )}
-
-                      {o.doses.length > 0 && (
-                        <ul className="doses">
-                          {shownDoses.map((d) => (
-                            <li key={d.id} className={d.status}>
-                              <b>{DOSE_LABEL[d.status]}</b> {at(d.given_at)}
-                              <span className="muted"> · {d.giver?.name ?? 'Staff'}</span>
-                              {d.remarks && <span className="muted"> · {d.remarks}</span>}
-                              {write && mine(userId, d.given_by, d.created_at) && (
-                                <button className="link danger" onClick={() => window.confirm('Remove this entry? Only do this if it was entered by mistake.') && run(api.delete(`${url}/doses/${d.id}`))}>
-                                  Remove
-                                </button>
-                              )}
-                            </li>
-                          ))}
-                          {o.doses.length > 3 && (
-                            <li>
-                              <button className="link" onClick={() => setAllDoses((ids) => (ids.includes(o.id) ? ids.filter((i) => i !== o.id) : [...ids, o.id]))}>
-                                {allDoses.includes(o.id) ? 'Show only the last 3' : `Show all ${o.doses.length} entries`}
-                              </button>
-                            </li>
-                          )}
-                        </ul>
-                      )}
-                    </div>
-                  )
-                })}
-              </details>
-            ))}
-        </>
+      {section === 'medicines' && (
+        <IpdMar
+          chart={chart}
+          url={url}
+          offset={offset}
+          write={write}
+          canOrder={canOrder}
+          canTelephone={canTelephone}
+          userId={userId}
+          caseDoctor={caseDoctor ?? null}
+          send={send}
+          refreshMar={refreshMar}
+        />
       )}
 
       {section === 'fluids' && (
@@ -514,7 +466,7 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder }: Props) {
                     <td>{f.recorder?.name ?? '—'}</td>
                     <td className="num">
                       {write && mine(userId, f.recorded_by, f.created_at) && (
-                        <button className="link danger" onClick={() => window.confirm('Remove this entry? Only do this if it was entered by mistake.') && run(api.delete(`${url}/fluids/${f.id}`))}>
+                        <button className="link danger" onClick={() => window.confirm('Remove this entry? Only do this if it was entered by mistake.') && run(() => api.delete(`${url}/fluids/${f.id}`))}>
                           Remove
                         </button>
                       )}
