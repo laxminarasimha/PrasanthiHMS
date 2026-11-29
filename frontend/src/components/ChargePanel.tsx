@@ -11,6 +11,7 @@ import { useBillingPreferences } from './useBillingPreferences'
 import { usePartLoading } from '../loading'
 import { EarlierDate } from './EarlierDate'
 import { earlier, mayDateBack } from '../earlierDay'
+import { WorkFrame } from './WorkFrame'
 
 type Props = {
   patient: { id: number; name: string; uhid: string }
@@ -30,6 +31,8 @@ type Props = {
   onChange: () => void
   /** Opens one bill by itself: to print it, discount it or refund it. */
   onOpenBill: (billId: number) => void
+  /** A side panel beside a list (the usual), or a window over the page when it was opened from one. */
+  as?: 'panel' | 'popup'
 }
 
 type Line = { key: string; type: 'service' | 'test' | 'package' | 'typed'; id: number | null; name: string; price: string; quantity: string; discount: string }
@@ -47,7 +50,7 @@ const KIND = { appointment: 'Services', other: 'Services', lab: 'Lab' } as const
  * packages alike; everything chosen is saved together; then all that is due is collected at once.
  * Behind it the services become one bill and the lab tests a lab order with its own bill, as before.
  */
-export function ChargePanel({ patient, appointmentId, doctor, advised, date, services, tests, packages, onClose, onChange, onOpenBill }: Props) {
+export function ChargePanel({ patient, appointmentId, doctor, advised, date, services, tests, packages, onClose, onChange, onOpenBill, as = 'panel' }: Props) {
   const { user } = useAuth()
   const prefs = useBillingPreferences()
   const box = useRef<HTMLInputElement>(null)
@@ -120,7 +123,11 @@ export function ChargePanel({ patient, appointmentId, doctor, advised, date, ser
     if (e.key === 'ArrowDown') { e.preventDefault(); setAt((i) => Math.min(i + 1, found.length - 1)) }
     if (e.key === 'ArrowUp') { e.preventDefault(); setAt((i) => Math.max(i - 1, 0)) }
     if (e.key === 'Enter') { e.preventDefault(); if (found[at]) add(found[at]) }
-    if (e.key === 'Escape') setTerm('')
+    // Escape first clears what is typed in the search; only an empty search lets it go on to close the window.
+    if (e.key === 'Escape' && term) {
+      e.stopPropagation()
+      setTerm('')
+    }
   }
   const change = (key: string, patch: Partial<Line>) => setLines((list) => list.map((l) => (l.key === key ? { ...l, ...patch } : l)))
   const addTyped = () => {
@@ -196,16 +203,7 @@ export function ChargePanel({ patient, appointmentId, doctor, advised, date, ser
   }
 
   return (
-    <aside className="card panel wide">
-      <div className="panel-head">
-        <div>
-          <h2>Bill for {patient.name}</h2>
-          <span className="muted">{patient.uhid} · services and lab tests together</span>
-        </div>
-        <button type="button" className="btn ghost" onClick={onClose}>
-          Close
-        </button>
-      </div>
+    <WorkFrame as={as} title={`Bill for ${patient.name}`} sub={`${patient.uhid} · services and lab tests together`} onClose={onClose}>
 
       {advised && advice && (
         <div className="advised">
@@ -415,6 +413,6 @@ export function ChargePanel({ patient, appointmentId, doctor, advised, date, ser
       {due.length === 0 && lines.length === 0 && !saved && (
         <p className="muted gap-top">{loading ? 'Checking what is due for this patient…' : 'Nothing is due for this patient right now. Search above to add a service or a lab test.'}</p>
       )}
-    </aside>
+    </WorkFrame>
   )
 }

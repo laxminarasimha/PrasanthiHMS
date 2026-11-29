@@ -12,6 +12,7 @@ import { PatientLink } from './PatientLink'
 import { EarlierDate } from './EarlierDate'
 import { dayOf, earlier } from '../earlierDay'
 import { LabOrderLink } from './RecordLinks'
+import { WorkFrame } from './WorkFrame'
 
 type Props = {
   billId: number
@@ -21,11 +22,13 @@ type Props = {
   onChange: () => void
   /** Lets the front desk open another bill for the same patient and visit. */
   onAnotherBill?: (bill: Bill) => void
+  /** A side panel beside a list (the usual), or a window over the page when it was opened from one. */
+  as?: 'panel' | 'popup'
 }
 
 const KIND = { appointment: 'Appointment bill', lab: 'Lab bill', other: 'Other services bill' } as const
 
-export function BillPanel({ billId, services, onClose, onChange, onAnotherBill }: Props) {
+export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, as = 'panel' }: Props) {
   const { user } = useAuth()
   const [bill, setBill] = useState<Bill | null>(null)
   const [error, setError] = useState('')
@@ -120,28 +123,35 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill }
   // Staff who take money on these bills may correct how it was entered.
   const canFix = Boolean(user?.can_front_desk || user?.can_run_lab)
 
-  if (!bill) return <aside className="card panel wide">Loading bill…</aside>
+  if (!bill) {
+    return (
+      <WorkFrame as={as} title="Bill" focus="window" onClose={onClose}>
+        <p className="loading">Loading bill…</p>
+      </WorkFrame>
+    )
+  }
 
   // A cancelled bill is only a record: what it was, who cancelled it and why. Nothing on it can be changed.
   if (bill.cancelled_at) {
     return (
-      <aside className="card panel wide">
-        <div className="panel-head">
-          <div>
-            <h2>
-              Bill {bill.bill_no} <span className="pill off">Cancelled</span>
-            </h2>
-            <span className="muted">
-              <PatientLink id={bill.patient.id} bills>
-                {bill.patient.name}
-              </PatientLink>{' '}
-              · {bill.patient.uhid} · {KIND[bill.kind]}
-            </span>
-          </div>
-          <button type="button" className="btn ghost" onClick={onClose}>
-            Close
-          </button>
-        </div>
+      <WorkFrame
+        as={as}
+        focus="window"
+        onClose={onClose}
+        title={
+          <>
+            Bill {bill.bill_no} <span className="pill off">Cancelled</span>
+          </>
+        }
+        sub={
+          <>
+            <PatientLink id={bill.patient.id} bills>
+              {bill.patient.name}
+            </PatientLink>{' '}
+            · {bill.patient.uhid} · {KIND[bill.kind]}
+          </>
+        }
+      >
         <p className="form-error">
           Cancelled on {stampDate(bill.cancelled_at)}
           {bill.canceller ? ` by ${bill.canceller.name}` : ''}: {bill.cancel_reason}
@@ -175,7 +185,7 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill }
             ))}
           </ul>
         )}
-      </aside>
+      </WorkFrame>
     )
   }
 
@@ -185,37 +195,36 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill }
   const isLab = bill.kind === 'lab'
 
   return (
-    <aside className="card panel wide">
-      <div className="panel-head">
-        <div>
-          <h2>Bill {bill.bill_no}</h2>
-          <span className="muted">
-            <PatientLink id={bill.patient.id} bills>
-              {bill.patient.name}
-            </PatientLink>{' '}
-            · {bill.patient.uhid} · {KIND[bill.kind]}
-            {bill.lab_order ? (
-              <>
-                {' · '}
-                <LabOrderLink id={bill.lab_order.id}>{bill.lab_order.order_no}</LabOrderLink>
-              </>
-            ) : null}
-          </span>
+    <WorkFrame
+      as={as}
+      focus="window"
+      onClose={onClose}
+      title={`Bill ${bill.bill_no}`}
+      sub={
+        <>
+          <PatientLink id={bill.patient.id} bills>
+            {bill.patient.name}
+          </PatientLink>{' '}
+          · {bill.patient.uhid} · {KIND[bill.kind]}
+          {bill.lab_order ? (
+            <>
+              {' · '}
+              <LabOrderLink id={bill.lab_order.id}>{bill.lab_order.order_no}</LabOrderLink>
+            </>
+          ) : null}
           {bill.entered_at && (
             <small className="muted block">
               Dated {stampDate(bill.created_at)} · entered on {stampDate(bill.entered_at)}
             </small>
           )}
-        </div>
-        <div className="row">
-          <a className="btn ghost" href={`/bills/${bill.id}/print`} target="_blank" rel="noreferrer">
-            Print
-          </a>
-          <button type="button" className="btn ghost" onClick={onClose}>
-            Close
-          </button>
-        </div>
-      </div>
+        </>
+      }
+      actions={
+        <a className="btn ghost" href={`/bills/${bill.id}/print`} target="_blank" rel="noreferrer">
+          Print
+        </a>
+      }
+    >
 
       <table className="compact">
         <thead>
@@ -462,6 +471,6 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill }
           + Add another bill for {bill.patient.name}
         </button>
       )}
-    </aside>
+    </WorkFrame>
   )
 }

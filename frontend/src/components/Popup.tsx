@@ -49,8 +49,11 @@ export function Popup({ title, sub, onClose, onSubmit, size, children, foot, act
   const whereFirst = useRef(focus)
   useEffect(() => {
     // Once, on opening: into the first box to type in, or the window itself, so the keyboard is where the work is.
-    const first = whereFirst.current === 'window' ? null : box.current?.querySelector<HTMLElement>('input:not([type=hidden]):not([disabled]), select, textarea')
-    ;(first ?? box.current)?.focus()
+    // A box inside that already took the keyboard for itself (a form whose Name field asks for it) keeps it.
+    if (!box.current?.contains(document.activeElement)) {
+      const first = whereFirst.current === 'window' ? null : box.current?.querySelector<HTMLElement>('input:not([type=hidden]):not([disabled]), select, textarea')
+      ;(first ?? box.current)?.focus()
+    }
     const me = ++opened
     stack.push(me)
     const key = (e: KeyboardEvent) => {
