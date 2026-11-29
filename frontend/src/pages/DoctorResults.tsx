@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import { DoctorTabs } from '../components/DoctorTabs'
 import { PatientLink } from '../components/PatientLink'
 import { clock, longDate } from '../format'
 import { useNotice } from '../notices'
+import { useKeptInAddress } from '../rangeInAddress'
 
 type Value = { test: string; parameter: string; value: string; unit: string | null; range: string | null; flag: 'high' | 'low' }
 
@@ -61,6 +62,14 @@ export function DoctorResults() {
     api.get<Abnormal[]>('/doctor/abnormal-results').then((res) => setAbnormal(res.data))
   }, [])
   useEffect(load, [load])
+  // ?open=<order> (from To do: "lab results ready to see"): that report is brought into view and marked, once the list is in.
+  const [params] = useSearchParams()
+  const [asked] = useState(() => Number(params.get('open')) || null)
+  useKeptInAddress({ open: '' })
+  const haveList = ready !== null
+  useEffect(() => {
+    if (haveList && asked) document.getElementById(`report-${asked}`)?.scrollIntoView({ block: 'center' })
+  }, [haveList, asked])
   // A report has just been made ready and this device was told: it shows at once.
   useNotice(['lab'], load)
 
@@ -70,7 +79,7 @@ export function DoctorResults() {
   const others = ready !== null && ready.some((o) => !o.mine)
 
   const card = (o: Ready) => (
-    <li key={o.id} className={o.seen_at ? 'seen' : ''}>
+    <li key={o.id} id={`report-${o.id}`} className={`${o.seen_at ? 'seen' : ''}${o.id === asked ? ' asked' : ''}`}>
       <div className="grow">
         <strong>
           <PatientLink id={o.patient.id}>{o.patient.name}</PatientLink>

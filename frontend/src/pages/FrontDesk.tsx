@@ -81,7 +81,14 @@ export function FrontDesk() {
   const [folded, setFolded] = useState(true)
   const filtersOn = [query, doctorId, department !== 'all', status].filter(Boolean).length
   const fold = folded ? 'phone-fold' : 'phone-fold open'
-  useKeptInAddress({ day: date === today() ? '' : date, doctor: doctorId, kind: department === 'all' ? '' : department, status, dues: duesOnly ? '1' : '', q: query })
+  // ?book=<patient> (from To do: "asked to come back, not come") opens the booking for that patient, once; the address
+  // then lets it go, so a refresh does not open it again.
+  const [bookFor] = useState(() => Number(params.get('book')) || null)
+  useKeptInAddress({ book: '', day: date === today() ? '' : date, doctor: doctorId, kind: department === 'all' ? '' : department, status, dues: duesOnly ? '1' : '', q: query })
+  useEffect(() => {
+    if (!bookFor) return
+    api.get<Appointment['patient']>(`/patients/${bookFor}`).then((res) => setPanel({ kind: 'new', preset: { patient: res.data, doctorId: '', date: today() } })).catch(() => undefined)
+  }, [bookFor])
   // The time the list was last fetched: waiting times are counted up to it.
   const [asOf, setAsOf] = useState(0)
   const filterBox = useRef<HTMLInputElement>(null)
