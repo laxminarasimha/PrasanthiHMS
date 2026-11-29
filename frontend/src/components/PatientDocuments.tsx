@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, fieldErrors } from '../api'
 import { fullName, longDate, today } from '../format'
+import { askText } from '../questions'
 
 /** What a doctor issues and signs here. */
 type Kind = 'medical' | 'fitness' | 'referral' | 'consent' | 'letter'
@@ -129,10 +130,10 @@ export function PatientDocuments({ patient, canIssue, appointmentId, admissionId
   }
 
   const cancel = async (d: Doc) => {
-    const reason = window.prompt(`Cancel ${d.doc_no} (${d.title})? It stays on the record, marked as cancelled. Why is it being cancelled?`)
-    if (!reason?.trim()) return
+    const reason = await askText({ title: `Cancel ${d.doc_no}?`, sub: d.title, body: 'It stays on the record, marked as cancelled.', label: 'Why is it being cancelled?', yes: 'Cancel the document', no: 'Keep it', danger: true })
+    if (!reason) return
     try {
-      await api.post(`/documents/${d.id}/cancel`, { reason: reason.trim() })
+      await api.post(`/documents/${d.id}/cancel`, { reason })
       load()
     } catch (err) {
       setError(Object.values(fieldErrors(err))[0] ?? 'Could not cancel.')

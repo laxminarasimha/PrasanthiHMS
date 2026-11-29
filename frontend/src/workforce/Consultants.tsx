@@ -12,6 +12,7 @@ import { useChoiceInAddress } from '../rangeInAddress'
 import { inr } from './pay'
 import { addMonths, monthName, thisMonth } from './shared'
 import { WorkforceTabs } from './WorkforceTabs'
+import { ask, askText } from '../questions'
 
 /** The three counters at which a doctor's own cases earn them a share. */
 export type CounterKey = 'front_desk' | 'lab' | 'ipd'
@@ -253,7 +254,7 @@ function DoctorMonth({ doctorId, month, onClose, onChanged }: { doctorId: number
 
   const pay = async (e: FormEvent) => {
     e.preventDefault()
-    if (!s || !window.confirm(`Write down ${inr(form.amount)} as paid to ${s.doctor} for ${s.month_name}? It goes into the cash book as money paid out on ${longDate(form.paid_on)}.`)) return
+    if (!s || !(await ask({ title: `Record ${inr(form.amount)} as paid to ${s.doctor}?`, sub: `For ${s.month_name}`, body: `It goes into the cash book as money paid out on ${longDate(form.paid_on)}.`, yes: 'Record the payment' }))) return
     setSaving(true)
     setErrors({})
     try {
@@ -267,10 +268,10 @@ function DoctorMonth({ doctorId, month, onClose, onChanged }: { doctorId: number
     }
   }
   const cancel = async (id: number, amount: number) => {
-    const reason = window.prompt(`Cancel this payment of ${inr(amount)}? It is taken out of the cash book as well. Say why:`)
-    if (!reason?.trim()) return
+    const reason = await askText({ title: `Cancel this payment of ${inr(amount)}?`, body: 'It is taken out of the cash book as well.', label: 'Why is it being cancelled?', yes: 'Cancel the payment', no: 'Keep it', danger: true })
+    if (!reason) return
     try {
-      await api.post(`/consultants/payments/${id}/cancel`, { reason: reason.trim() })
+      await api.post(`/consultants/payments/${id}/cancel`, { reason })
       onChanged('The payment was cancelled.')
       load()
     } catch (err) {

@@ -12,6 +12,7 @@ import { PatientParticulars } from '../components/PatientParticulars'
 import { SameMobile } from '../components/SameMobile'
 import { AGE_UNITS, TITLES, downloadCsv, fullName, longDate, stampDate, today } from '../format'
 import type { Patient } from '../types'
+import { ask, tell } from '../questions'
 
 type Page = { data: Patient[]; current_page: number; last_page: number; total: number }
 
@@ -58,13 +59,13 @@ export function Patients() {
   const [exporting, setExporting] = useState(false)
   /** The whole patient list as a spreadsheet file. It holds everyone's contact details, so it asks first and is written in the activity log. */
   const exportAll = async () => {
-    if (!window.confirm('Download the whole patient list, with names, mobile numbers and addresses, as a file? This is recorded in the activity log.')) return
+    if (!(await ask({ title: 'Download the whole patient list as a file?', body: 'It holds every patient’s name, mobile number and address. The download is recorded in the activity log.', yes: 'Download the list' }))) return
     setExporting(true)
     try {
       const res = await api.get<{ columns: string[]; rows: (string | number | null)[][] }>('/patients/export')
       downloadCsv(`patients-${today()}.csv`, res.data.columns, res.data.rows)
     } catch {
-      window.alert('The list could not be prepared. Please try again.')
+      void tell({ title: 'The list could not be prepared', body: 'Please try again.' })
     } finally {
       setExporting(false)
     }

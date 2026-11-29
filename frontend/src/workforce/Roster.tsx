@@ -5,6 +5,7 @@ import { useLoadOnChange } from '../loading'
 import { useChoiceInAddress } from '../rangeInAddress'
 import { dutyLabel, shortTime, weekStart, type RosterData } from './dutyWords'
 import { PersonLink } from './PersonLink'
+import { ask } from '../questions'
 
 const addDays = (date: string, by: number) => {
   const d = new Date(`${date}T00:00:00`)
@@ -50,7 +51,7 @@ export function RosterView({ department }: { department: string }) {
     }
   }
   const copyLastWeek = async () => {
-    if (!window.confirm('Copy last week’s duties onto this week? Any duties already set for this week are replaced.')) return
+    if (!(await ask({ title: 'Copy last week’s duties onto this week?', body: 'Any duties already set for this week are replaced.', yes: 'Copy the duties' }))) return
     setBusy('copy')
     setNotice(null)
     try {

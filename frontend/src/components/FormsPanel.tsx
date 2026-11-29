@@ -3,6 +3,7 @@ import { api, fieldErrors } from '../api'
 import { longDate } from '../format'
 import { usePartLoading } from '../loading'
 import type { FormRecord, FormTemplate } from '../types'
+import { ask } from '../questions'
 
 type Values = Record<string, string | boolean>
 
@@ -57,7 +58,7 @@ export function FormsPanel({ url, use, canEdit }: Props) {
     }
   }
   const remove = async (r: FormRecord) => {
-    if (!window.confirm(`Delete this "${r.name}" form?`)) return
+    if (!(await ask({ title: `Delete this "${r.name}" form?`, yes: 'Delete the form', danger: true }))) return
     await api.delete(`/forms/${r.id}`)
     load()
   }

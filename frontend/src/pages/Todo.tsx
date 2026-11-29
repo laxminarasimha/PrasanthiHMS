@@ -5,6 +5,7 @@ import { useAuth } from '../auth'
 import { longDate } from '../format'
 import { useNotice } from '../notices'
 import { todoChanged } from '../todoCount'
+import { ask } from '../questions'
 
 type Person = { id: number; name: string }
 type Task = {
@@ -171,7 +172,7 @@ export function Todo() {
             <button type="button" className="link" onClick={() => edit(t)}>
               Change
             </button>
-            <button type="button" className="link danger" disabled={busy} onClick={() => window.confirm(`Remove "${t.title}" from the list?${t.repeats !== 'none' ? ' It will stop repeating.' : ''}`) && void run(api.delete(`/tasks/${t.id}`))}>
+            <button type="button" className="link danger" disabled={busy} onClick={async () => (await ask({ title: `Remove "${t.title}" from the list?`, body: t.repeats !== 'none' ? 'It will stop repeating.' : undefined, yes: 'Remove it', danger: true })) && void run(api.delete(`/tasks/${t.id}`))}>
               Remove
             </button>
           </span>
@@ -412,7 +413,7 @@ export function Todo() {
                             <button type="button" className="link" onClick={() => edit(t)}>
                               Change
                             </button>
-                            <button type="button" className="link danger" disabled={busy} onClick={() => window.confirm(`Withdraw "${t.title}" from ${t.assignee?.name ?? 'this person'}?`) && void run(api.delete(`/tasks/${t.id}`))}>
+                            <button type="button" className="link danger" disabled={busy} onClick={async () => (await ask({ title: `Withdraw "${t.title}" from ${t.assignee?.name ?? 'this person'}?`, yes: 'Withdraw the task', danger: true })) && void run(api.delete(`/tasks/${t.id}`))}>
                               Withdraw
                             </button>
                           </span>

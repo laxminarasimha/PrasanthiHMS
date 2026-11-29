@@ -14,6 +14,7 @@ import { FormDesigner } from './FormDesigner'
 import { ConsentWordingSetup } from './ConsentWordingSetup'
 import { canLeave } from '../unsaved'
 import type { BillingPreferences, Clinic, PatientMerge, ReferralDoctor } from '../types'
+import { ask } from '../questions'
 
 type Tab = 'clinic' | 'billing' | 'forms' | 'wording' | 'department' | 'payer' | 'vendor' | 'by' | 'to' | 'merge' | 'reading' | 'backups'
 const TABS: [Tab, string][] = [
@@ -414,7 +415,7 @@ function ReferralDoctors({ direction }: { direction: 'by' | 'to' }) {
     }
   }
   const remove = async (d: ReferralDoctor) => {
-    if (!window.confirm(`Remove ${d.name} from the list?`)) return
+    if (!(await ask({ title: `Remove ${d.name} from the list?`, yes: 'Remove the doctor', danger: true }))) return
     await api.delete(`/referral-doctors/${d.id}`)
     load()
   }
@@ -512,7 +513,7 @@ function MergePatients() {
   const merge = async (e: FormEvent) => {
     e.preventDefault()
     setNotice('')
-    if (!window.confirm(`Move everything from patient ${from.trim()} into patient ${to.trim()}? This cannot be undone here.`)) return
+    if (!(await ask({ title: `Merge patient ${from.trim()} into patient ${to.trim()}?`, body: `Everything recorded under ${from.trim()} moves to ${to.trim()}. This cannot be undone here.`, yes: 'Merge the patients', danger: true }))) return
     try {
       const res = await api.post<PatientMerge>('/patient-merges', { from: from.trim(), to: to.trim() })
       setNotice(`${res.data.from_name} (${res.data.from_uhid}) was merged into ${res.data.to_name} (${res.data.to_uhid}): ${moved(res.data)}.`)
@@ -595,13 +596,13 @@ function ReadingSetup() {
   }, [])
 
   const makeKey = async () => {
-    if (state?.marker.set_up && !window.confirm('Make a new key? The reading computer stops working until the new key is put into it.')) return
+    if (state?.marker.set_up && !(await ask({ title: 'Make a new key?', body: 'The reading computer stops working until the new key is put into it.', yes: 'Make a new key', danger: true }))) return
     const res = await api.post<ReadingState>('/past-records/setup/reader-key', {})
     setState(res.data)
     setKey(res.data.key ?? '')
   }
   const switchOff = async () => {
-    if (!window.confirm('Switch the reading computer off? Its key stops working, and papers waiting to be read go back to being typed by hand.')) return
+    if (!(await ask({ title: 'Switch the reading computer off?', body: 'Its key stops working, and papers waiting to be read go back to being typed by hand.', yes: 'Switch it off', danger: true }))) return
     const res = await api.delete<ReadingState>('/past-records/setup/reader-key')
     setState(res.data)
     setKey('')
