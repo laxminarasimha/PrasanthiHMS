@@ -25,6 +25,7 @@ use App\Http\Controllers\Api\IpdBookletController;
 use App\Http\Controllers\Api\IpdChartController;
 use App\Http\Controllers\Api\IpdController;
 use App\Http\Controllers\Api\IpdRecordsController;
+use App\Http\Controllers\Api\IpdWardController;
 use App\Http\Controllers\Api\LabController;
 use App\Http\Controllers\Api\MedicalRepController;
 use App\Http\Controllers\Api\RepCatalogueController;
@@ -490,14 +491,24 @@ Route::middleware(['auth:sanctum', 'actor:staff', 'limits', 'activity', 'money']
 
     Route::prefix('ipd/admissions/{admission}/chart')->controller(IpdChartController::class)->group(function () {
         Route::get('/', 'show');
+        // The medicine chart of any days of the stay, the whole stay when none are asked for. Writes nothing.
+        Route::get('/mar', 'mar');
         Route::post('/vitals', 'storeVitals');
         Route::delete('/vitals/{vital}', 'destroyVitals');
         Route::post('/orders', 'storeOrder');
         Route::post('/orders/{order}/stop', 'stopOrder');
+        Route::post('/orders/{order}/confirm', 'confirmOrder');
         Route::post('/orders/{order}/doses', 'storeDose');
         Route::delete('/doses/{dose}', 'destroyDose');
         Route::post('/fluids', 'storeFluid');
         Route::delete('/fluids/{fluid}', 'destroyFluid');
+    });
+
+    // The ward's medicines due now, and the times on the medicine chart (set by a doctor in Setup). No money here.
+    Route::controller(IpdWardController::class)->group(function () {
+        Route::get('/ipd/ward', 'show');
+        Route::get('/ipd/medicine-times', 'times');
+        Route::put('/ipd/medicine-times', 'saveTimes')->middleware('ability:canManageSetup');
     });
 
     Route::prefix('ipd')->controller(IpdController::class)->group(function () {

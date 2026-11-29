@@ -83,7 +83,12 @@ class RecordActivity
         'POST ipd/admissions/{admission}/chart/orders' => 'Wrote an inpatient order',
         'POST ipd/admissions/{admission}/chart/orders/{order}/stop' => 'Stopped an inpatient order',
         'POST ipd/admissions/{admission}/chart/orders/{order}/doses' => 'Recorded a medicine dose',
+        // Confirming a telephone order, removing a medicine entry and changing the chart times each write their own line,
+        // naming what was done; these labels stand in only when that line could not be written.
+        'POST ipd/admissions/{admission}/chart/orders/{order}/confirm' => 'Confirmed a telephone order',
+        'DELETE ipd/admissions/{admission}/chart/doses/{dose}' => 'Removed a medicine entry',
         'POST ipd/admissions/{admission}/chart/fluids' => 'Charted intake or output',
+        'PUT ipd/medicine-times' => 'Changed the medicine chart times',
         'POST staff' => 'Added a staff login',
         'PUT staff/{staff}' => 'Changed a staff login',
         'POST me/password' => 'Changed their own password',

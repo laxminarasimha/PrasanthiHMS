@@ -34,7 +34,7 @@ class RxQuantity
     /** The most tablets or capsules taken at one time. A bigger number is more likely a strength than a count. */
     private const MOST_AT_ONCE = 4;
 
-    /** How many times a day, for the words the ward chart reads (frontend/src/pages/ipd/doseTiming.ts), and HS. */
+    /** How many times a day, for the words the ward's medicine chart reads (App\Support\DoseSlots), and HS. */
     private const TIMES_A_DAY = [
         'od' => 1, 'once daily' => 1, 'once a day' => 1, 'daily' => 1, 'hs' => 1,
         'bd' => 2, 'bid' => 2, 'twice daily' => 2, 'twice a day' => 2,

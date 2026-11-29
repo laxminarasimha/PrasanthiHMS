@@ -240,6 +240,8 @@ class AuthController extends Controller
             'can_front_desk' => $user->allows('canWorkFrontDesk'),
             'can_file_past_records' => $user->allows('canFilePastRecords'),
             'can_ipd' => $user->allows('canWorkIpd'),
+            // Writes the bedside chart: the permission, or the visit pad unless the chart was taken away by name.
+            'can_chart_ipd' => $user->chartsIpd(),
             'can_approve_ipd' => $user->allows('canApproveIpd'),
             'can_view_reports' => $user->allows('canViewReports'),
             'can_delete_bills' => $user->allows('canDeleteBills'),
