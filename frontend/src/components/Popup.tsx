@@ -31,6 +31,17 @@ type Props = {
   alert?: boolean
   /** The id of the words that say what the window is about, read out with its title. */
   describedBy?: string
+  /**
+   * A save sent from this window is on its way: Close, Escape and a click outside do nothing until it has answered, so
+   * its answer (or the reason it did not go) is seen in this window, and nothing typed is lost meanwhile.
+   */
+  busy?: boolean
+  /**
+   * Work in the window that is not saved yet, as the window itself knows it (a half-written order, ticks as well as
+   * words): Escape, Close and a click outside then ask or nudge as they do for typing, also after a Save that was
+   * refused, which sends nothing.
+   */
+  unsaved?: boolean
 }
 
 /**
@@ -39,14 +50,15 @@ type Props = {
  * click outside closes it. Once something has been typed into it and not yet sent, a click outside no longer does
  * (the window gives a small nudge instead), and Escape or its Close button asks first, so a stray click or key
  * cannot lose the typing; a Cancel button in its foot is a plain answer and closes at once. Letters typed in a search
- * box are not typing that would be lost.
+ * box are not typing that would be lost. A window can also say itself that it holds work not saved (`unsaved`), and
+ * that a save is on its way (`busy`), when nothing at all closes it until the answer has come.
  *
  * While it is open the keyboard stays in it (Tab goes round its own buttons and boxes), the page behind cannot be
  * clicked or read out, and on closing the keyboard goes back to the button that opened it.
  *
  * A longer piece of work done beside a list (a bill, a registration) stays in a side panel (sidePanel.ts).
  */
-export function Popup({ title, sub, onClose, onSubmit, size, children, foot, actions, focus, noClose, alert, describedBy }: Props) {
+export function Popup({ title, sub, onClose, onSubmit, size, children, foot, actions, focus, noClose, alert, describedBy, busy, unsaved }: Props) {
   const box = useRef<HTMLDivElement & HTMLFormElement>(null)
   const titleId = useId()
   const typed = useRef(false)
@@ -59,9 +71,10 @@ export function Popup({ title, sub, onClose, onSubmit, size, children, foot, act
   const whereFirst = useRef(focus)
   // The button that opened the window, noted while the window is first drawn, before the window takes the keyboard.
   const [opener] = useState(() => (document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null))
-  // Closing, once something typed would be lost, asks first.
+  // Closing, once something typed would be lost, asks first. While a save is on its way, nothing closes the window.
   const leave = () => {
-    if (!typed.current) return close.current()
+    if (busy) return
+    if (!typed.current && !unsaved) return close.current()
     void ask({ title: 'Close without saving?', body: 'What you typed in this window is lost.', yes: 'Close without saving', no: 'Keep typing', danger: true }).then((yes) => yes && close.current())
   }
   const leaving = useRef(leave)
@@ -110,7 +123,7 @@ export function Popup({ title, sub, onClose, onSubmit, size, children, foot, act
         </div>
         {actions && <div className="popup-actions">{actions}</div>}
         {!noClose && (
-          <button type="button" className="btn ghost" onClick={leave} aria-label="Close">
+          <button type="button" className="btn ghost" onClick={leave} disabled={busy} aria-label="Close">
             Close
           </button>
         )}
@@ -138,8 +151,8 @@ export function Popup({ title, sub, onClose, onSubmit, size, children, foot, act
     <div
       className="modal-back"
       onMouseDown={(e) => {
-        if (e.target !== e.currentTarget) return
-        if (typed.current) setNudge(true)
+        if (e.target !== e.currentTarget || busy) return
+        if (typed.current || unsaved) setNudge(true)
         else onClose()
       }}
     >

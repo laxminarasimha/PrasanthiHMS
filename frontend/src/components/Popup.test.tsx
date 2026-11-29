@@ -169,4 +169,55 @@ describe('a window over the page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(close).toHaveBeenCalledTimes(2)
   })
+
+  it('asks while the window says its work is not saved, also after a send it refused', async () => {
+    const close = vi.fn()
+    render(
+      <>
+        <Popup title="New order" onClose={close} onSubmit={(e) => e.preventDefault()} unsaved foot={<button type="submit">Save order</button>}>
+          <label>
+            Medicine <input />
+          </label>
+        </Popup>
+        <AskHost />
+      </>,
+    )
+    fireEvent.input(screen.getByLabelText('Medicine'), { target: { value: 'Inj Sample 1 g' } })
+    // Sent, and refused by the form: the window still holds the work.
+    fireEvent.click(screen.getByRole('button', { name: 'Save order' }))
+    fireEvent.mouseDown(back())
+    expect(screen.getByRole('dialog', { name: 'New order' }).className).toContain('nudge')
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep typing' }))
+    await waitFor(() => expect(screen.queryByText('Close without saving?')).toBeNull())
+    expect(close).not.toHaveBeenCalled()
+  })
+
+  it('cannot be closed while a save from it is on its way', async () => {
+    const close = vi.fn()
+    const { rerender } = render(
+      <Popup title="New order" onClose={close} busy>
+        <label>
+          Medicine <input />
+        </label>
+      </Popup>,
+    )
+    const closeButton = screen.getByRole('button', { name: 'Close' }) as HTMLButtonElement
+    expect(closeButton.disabled).toBe(true)
+    fireEvent.click(closeButton)
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    fireEvent.mouseDown(back())
+    expect(close).not.toHaveBeenCalled()
+
+    // Answered: it closes as before.
+    rerender(
+      <Popup title="New order" onClose={close}>
+        <label>
+          Medicine <input />
+        </label>
+      </Popup>,
+    )
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(close).toHaveBeenCalledTimes(1)
+  })
 })

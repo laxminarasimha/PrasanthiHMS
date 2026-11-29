@@ -74,7 +74,8 @@ function Where() {
   return <p data-testid="where">{at.pathname + at.search}</p>
 }
 
-const openCase = (address: string, cases: Record<string, Promise<{ data: Admission }>>) => {
+/** The case at this address, with the server's answers by address: the case itself, and what its tabs read. */
+const openCase = (address: string, cases: Record<string, Promise<{ data: unknown }>>) => {
   get.mockImplementation((url: string) => cases[url] ?? Promise.resolve({ data: [] }))
   return render(
     <MemoryRouter initialEntries={[address]}>
@@ -170,5 +171,52 @@ describe('moving between the case’s tabs', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Charts' }))
     expect(screen.getByRole('button', { name: 'Charts' }).className).toBe('active')
     expect(screen.queryByText('Leave without saving it?')).toBeNull()
+  })
+
+  const aMoment = () => new Promise((done) => setTimeout(done, 50))
+
+  it('leaves the tab already open as it is: no question, and the note being written is still guarded', async () => {
+    user = nurse
+    openCase('/ipd/7?tab=notes', {
+      '/ipd/admissions/7': Promise.resolve({ data: stay(7, 'Seven Sample') }),
+      '/patients/107/health': Promise.resolve({ data: { allergies: null, sections: [] } }),
+    })
+    fireEvent.click(await screen.findByRole('button', { name: '+ Clinical note' }))
+    const note = screen.getByLabelText('Note') as HTMLTextAreaElement
+    fireEvent.change(note, { target: { value: 'Patient febrile overnight, started paracetamol' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Notes' }))
+    await aMoment()
+    expect(screen.queryByText('Leave without saving it?')).toBeNull()
+    expect(screen.getByTestId('where').textContent).toBe('/ipd/7?tab=notes')
+
+    // Another tab still asks, and staying keeps the note.
+    fireEvent.click(screen.getByRole('button', { name: 'Bill' }))
+    expect(await screen.findByText('This note is not saved yet.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Stay here' }))
+    await waitFor(() => expect(screen.queryByText('Leave without saving it?')).toBeNull())
+    expect(note.value).toBe('Patient febrile overnight, started paracetamol')
+    expect(screen.getByRole('button', { name: 'Notes' }).className).toBe('active')
+  })
+
+  it('does the same for the case’s link to the discharge summary while the summary is open', async () => {
+    user = nurse
+    const summary = { id: 3, diagnosis: 'Sample fever', course: null, condition_at_discharge: null, advice: null, medicines: null, follow_up_on: null, approved_at: null, ready_at: null, ready_by: null, preparer: null, doctor_hears: true }
+    openCase('/ipd/7?tab=summary', {
+      '/ipd/admissions/7': Promise.resolve({ data: stay(7, 'Seven Sample') }),
+      '/ipd/admissions/7/summary': Promise.resolve({ data: summary }),
+      '/ipd/admissions/7/summary/from-stay': Promise.resolve({ data: { investigations: '', treatment_given: '', procedures: '', operative_findings: '', medicines: [] } }),
+    })
+    fireEvent.change(await screen.findByLabelText('Final diagnosis'), { target: { value: 'Sample fever, settled' } })
+    const link = screen.getAllByRole('button', { name: 'Discharge summary' }).find((b) => b.className === 'link')!
+    fireEvent.click(link)
+    await aMoment()
+    expect(screen.queryByText('Leave without saving them?')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Bill' }))
+    expect(await screen.findByText('Leave without saving them?')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Stay here' }))
+    await waitFor(() => expect(screen.queryByText('Leave without saving them?')).toBeNull())
+    expect((screen.getByLabelText('Final diagnosis') as HTMLTextAreaElement).value).toBe('Sample fever, settled')
   })
 })

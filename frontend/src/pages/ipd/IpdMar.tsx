@@ -86,7 +86,9 @@ export function IpdMar({ chart, url, offset, write, canOrder, canTelephone, user
   const [day, setDay] = useState<string | null>(null)
   const [older, setOlder] = useState<Record<string, Mar | 'loading' | 'failed'>>({})
   const [target, setTarget] = useState<Target | null>(null)
-  const [ordering, setOrdering] = useState(false)
+  // The order form open, numbered as it was opened, so a save's answer closes only the form that sent it.
+  const [ordering, setOrdering] = useState<number | null>(null)
+  const forms = useRef(0)
   const [notice, setNotice] = useState('')
   // A confirm, stop or removal that was refused: shown by the order it was about, not only at the top.
   const [failure, setFailure] = useState<{ orderId: number; message: string } | null>(null)
@@ -106,7 +108,7 @@ export function IpdMar({ chart, url, offset, write, canOrder, canTelephone, user
   }, [])
 
   // A window open on the chart holds back the timed look, so nothing changes under the nurse's finger.
-  const windowOpen = target !== null || ordering
+  const windowOpen = target !== null || ordering !== null
   const held = useRef(windowOpen)
   const marNow = useRef(mar?.now ?? null)
   useEffect(() => {
@@ -169,9 +171,12 @@ export function IpdMar({ chart, url, offset, write, canOrder, canTelephone, user
     return () => window.clearTimeout(timer)
   }, [mar, day, older, loadDay])
 
-  /** The window closed: what it wrote is already shown; otherwise the chart is read again, as it was held back meanwhile. */
-  const closed = (wrote: boolean, writtenDay?: string) => {
-    setTarget(null)
+  /**
+   * The window opened for `from` closed: what it wrote is already shown; otherwise the chart is read again, as it was
+   * held back meanwhile. Only that window closes: a late answer never shuts another one opened since.
+   */
+  const closed = (from: Target, wrote: boolean, writtenDay?: string) => {
+    setTarget((open) => (open === from ? null : open))
     if (writtenDay && mar && !mar.days.some((d) => d.date === writtenDay)) loadDay(writtenDay)
     if (!wrote) void look()
   }
@@ -246,7 +251,8 @@ export function IpdMar({ chart, url, offset, write, canOrder, canTelephone, user
             onClick={() => {
               setNotice('')
               setFailure(null)
-              setOrdering(true)
+              forms.current += 1
+              setOrdering(forms.current)
             }}
           >
             {canOrder ? '+ New order' : '+ Telephone order (T.O.)'}
@@ -318,10 +324,10 @@ export function IpdMar({ chart, url, offset, write, canOrder, canTelephone, user
           write={write}
           url={url}
           send={send}
-          onClose={closed}
+          onClose={(wrote, writtenDay) => closed(target, wrote, writtenDay)}
         />
       )}
-      {ordering && (
+      {ordering !== null && (
         <OrderForm
           mar={mar}
           telephone={!canOrder}
@@ -330,11 +336,11 @@ export function IpdMar({ chart, url, offset, write, canOrder, canTelephone, user
           before={chart.orders.map((o) => o.id)}
           send={send}
           onClose={() => {
-            setOrdering(false)
+            setOrdering(null)
             void look()
           }}
           onSaved={(message) => {
-            setOrdering(false)
+            setOrdering((open) => (open === ordering ? null : open))
             setNotice(message)
           }}
         />
@@ -679,6 +685,8 @@ type WindowProps = {
 function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose }: WindowProps) {
   const [step, setStepState] = useState<Step>({ name: 'choose' })
   const [time, setTime] = useState('')
+  // The time the window itself put in the box (now, for a dose at no set time): a time left as it was is nothing typed.
+  const [filledTime, setFilledTime] = useState('')
   const [amount, setAmount] = useState('')
   const [unit, setUnit] = useState('')
   const [why, setWhy] = useState('')
@@ -702,14 +710,16 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
   }, [step])
 
   // At each new step the cursor goes to its first box, or to its first button that Enter may press (Close, after a
-  // refusal). On opening, the window itself has it, so Enter does only what the cell's state allows (see below). The
+  // refusal). On opening, the window itself has it, so Enter does only what the cell's state allows (see below), and
+  // so it has again on going Back to the choices: never Given now, which a key held down from Back would press. The
   // opening step is told by the step itself, not by a count of runs, so a development build puts the cursor where the
   // live app does.
   const windowBox = useRef<HTMLDivElement>(null)
   const firstStep = useRef(step)
   useEffect(() => {
     if (step === firstStep.current) return
-    windowBox.current?.querySelector<HTMLElement>('input:not([disabled]), .mar-actions .btn.primary:not([disabled])')?.focus()
+    if (step.name === 'choose') windowBox.current?.closest<HTMLElement>('[role="dialog"]')?.focus()
+    else windowBox.current?.querySelector<HTMLElement>('input:not([disabled]), .mar-actions .btn.primary:not([disabled])')?.focus()
   }, [step])
 
   const order = target.kind === 'plain' ? null : (mar?.orders.find((o) => o.id === target.orderId) ?? null)
@@ -731,6 +741,11 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
     setErrors({})
     setReady(false)
     setStepState(next)
+  }
+  /** The window puts a time in the box itself (or empties it): what the person types over it is theirs. */
+  const fillTime = (value: string) => {
+    setTime(value)
+    setFilledTime(value)
   }
 
   // What this tap offers: a cell by its state; the as-needed doses and the doses at no set time by the day.
@@ -808,12 +823,12 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
     if (action === 'give_now' || action === 'give_early') {
       // Given now goes at once when nothing more is needed; the server writes the time. At no set time, the time is shown and sent.
       if (eachTime || needsWhy || slotless) {
-        setTime(slotless ? inputValue(serverStamp(nowMs)) : '')
+        fillTime(slotless ? inputValue(serverStamp(nowMs)) : '')
         return setStep({ name: 'given', now: !slotless })
       }
       return void post(bodyFor('given', null, null, false), action)
     }
-    setTime('')
+    fillTime('')
     if (action === 'give_at') return setStep({ name: 'given', now: false })
     if (action === 'not_given') return setStep({ name: 'not_given' })
     if (action === 'record_anyway') return setStep({ name: 'given', now: false, anyway: true })
@@ -862,13 +877,18 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
 
   // A browser sends a form on Enter only from a box to type in, and the window opens with the cursor on itself, with
   // no box. So Enter pressed on the window itself is taken here. A key held down repeats, and the repeats are never
-  // taken: the press that opened the window must not also record in it. Enter on a box or a button inside is left to
-  // the form as before.
+  // taken, wherever the cursor is in the window: the press that opened the window, or went Back, must not also record
+  // in it. Enter on a box or a button inside is left to the form as before.
   useEffect(() => {
     const dialog = windowBox.current?.closest<HTMLElement>('[role="dialog"]')
     if (!dialog) return
     const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Enter' || e.repeat || e.target !== e.currentTarget) return
+      if (e.key !== 'Enter') return
+      if (e.repeat) {
+        e.preventDefault()
+        return
+      }
+      if (e.target !== e.currentTarget) return
       e.preventDefault()
       enter()
     }
@@ -929,11 +949,19 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
   const leftOver = Object.entries(errors)
     .filter(([key]) => inline.indexOf(key) === -1)
     .map(([, message]) => message)
+  // What the person has put into the step shown and not yet sent: Escape, Close or a click outside ask before it is
+  // lost, also after a Save that was refused. The choices hold nothing to lose, nor does a time the window filled in.
+  const filled =
+    !gone &&
+    ((timeShown && time !== filledTime) ||
+      (askingMore && ((eachTime && (amount.trim() !== '' || unit !== '')) || (needsWhy && why.trim() !== ''))) ||
+      (step.name === 'not_given' && (reason !== '' || otherReason.trim() !== '')))
 
   return (
     // Opens with the keyboard on the window itself, never on a button or a box: Enter there does only what the cell's
-    // state gives it (Given now on a due cell), and a key held down from the tap that opened it does nothing.
-    <Popup title={title} sub={sub} size="slim" focus="window" onClose={() => onClose(false)} onSubmit={submit}>
+    // state gives it (Given now on a due cell), and a key held down from the tap that opened it does nothing. While a
+    // dose is on its way nothing closes it: its answer does, or shows here why it did not go.
+    <Popup title={title} sub={sub} size="slim" focus="window" busy={saving} unsaved={filled} onClose={() => onClose(false)} onSubmit={submit}>
       <div className="mar-window" ref={windowBox}>
         {gone && <p className="muted">This dose is no longer on the chart as it was. Close this and look again.</p>}
         {!gone && step.name === 'choose' && (

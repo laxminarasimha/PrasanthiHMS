@@ -35,6 +35,9 @@ const QUICK_ML = [50, 100, 200, 250, 500]
 
 const statusOf = (err: unknown) => (err as AxiosError).response?.status ?? null
 
+/** How a read of the chart went: shown, refused to this login, or not reached. */
+type Look = 'ok' | 'denied' | 'failed'
+
 type Props = {
   admissionId: number
   userId?: number
@@ -70,6 +73,11 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
     taken.current = ticket
     return true
   }
+  // No read is asked while a write is on its way: the server could read the chart before the write is in, and that
+  // answer, asked later, would then stand over the write's own. A read wanted meanwhile (a window closing, the timed
+  // look, the page shown again, a STAT notice) is noted, and done once when the last write has answered, gone or not.
+  const writing = useRef(0)
+  const wanted = useRef<{ whole: boolean; done: ((result: Look) => void)[] } | null>(null)
   const shown = useRef<BedsideChart | null>(null)
   const offsetNow = useRef(0)
   useEffect(() => {
@@ -83,17 +91,20 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
   }, [])
 
   /** Reads the whole chart again. A refusal means the chart is no longer this login's; a lost connection keeps what is shown. */
-  const reload = useCallback(async () => {
+  const readChart = useCallback(async (): Promise<Look> => {
     const ticket = ++asked.current
     try {
       const res = await api.get<BedsideChart>(url)
       if (fresh(ticket)) take(res.data)
       setFailed(null)
-      return true
+      return 'ok'
     } catch (err) {
-      if (statusOf(err) === 403) setFailed('denied')
-      else if (!shown.current) setFailed('lost')
-      return false
+      if (statusOf(err) === 403) {
+        setFailed('denied')
+        return 'denied'
+      }
+      if (!shown.current) setFailed('lost')
+      return 'failed'
     }
   }, [url, take])
 
@@ -119,7 +130,7 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
    * server's dates. A closed case's: the days its answer already holds (the discharge day and the day before), so a
    * look never takes them off the screen.
    */
-  const refreshMar = useCallback(async (): Promise<'ok' | 'denied' | 'failed'> => {
+  const readMar = useCallback(async (): Promise<Look> => {
     const held = shown.current?.mar
     const day = serverDay(Date.now() + offsetNow.current)
     const days = held && !held.open ? { from: held.from, to: held.to } : { from: addDays(day, -1), to: day }
@@ -138,23 +149,60 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
     }
   }, [url])
 
+  /** A read wanted while a write is on its way: noted, and answered by the one read done when the last write has answered. */
+  const later = useCallback(
+    (whole: boolean) =>
+      new Promise<Look>((resolve) => {
+        const note = wanted.current ?? { whole: false, done: [] }
+        note.whole = note.whole || whole
+        note.done.push(resolve)
+        wanted.current = note
+      }),
+    [],
+  )
+  /** No write is on its way any more: the reads wanted meanwhile, done once. The whole chart if `whole` or any of them asks for it. */
+  const readWanted = useCallback(
+    (whole: boolean): Promise<Look> | null => {
+      const note = wanted.current
+      wanted.current = null
+      if (!note && !whole) return null
+      const read = whole || note?.whole ? readChart() : readMar()
+      void read.then((result) => note?.done.forEach((answer) => answer(result)))
+      return read
+    },
+    [readChart, readMar],
+  )
+  const reload = useCallback((): Promise<Look> => (writing.current > 0 ? later(true) : readChart()), [later, readChart])
+  const refreshMar = useCallback((): Promise<Look> => (writing.current > 0 ? later(false) : readMar()), [later, readMar])
+
   /**
    * Sends one write and takes the whole chart it answers with. After a refusal, a server failure or no answer at all
-   * the chart is read again at once, so what is offered next is what is really there.
+   * the chart is read again, so what is offered next is what is really there: at once, or (with another write still on
+   * its way) when that one has answered.
    */
   const send = useCallback(
     async (request: () => Promise<{ data: BedsideChart }>): Promise<Sent> => {
       const ticket = ++asked.current
+      writing.current += 1
+      // Counted off once, as soon as its answer (or its failure) is in.
+      let going = true
+      const arrived = () => {
+        if (going) writing.current -= 1
+        going = false
+      }
       try {
         const res = await request()
+        arrived()
         if (fresh(ticket)) take(res.data)
+        if (writing.current === 0) void readWanted(false)
         return { ok: true, chart: res.data }
       } catch (err) {
-        await reload()
+        arrived()
+        await (writing.current > 0 ? later(true) : readWanted(true))
         return { ok: false, errors: fieldErrors(err), status: statusOf(err) }
       }
     },
-    [take, reload],
+    [take, later, readWanted],
   )
 
   if (failed === 'denied') return <p className="muted">The bedside chart is for doctors and nurses.</p>

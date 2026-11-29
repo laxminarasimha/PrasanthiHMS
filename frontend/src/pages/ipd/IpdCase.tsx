@@ -70,6 +70,14 @@ export function IpdCase() {
   // The open tab is kept in the address, so a link can open the case at it: a notice that a discharge summary is
   // ready opens it at the summary. With none named, the ward's nurses open at the chart and everyone else at the bill.
   const [tab, setTab] = useChoiceInAddress<CaseTab>('tab', usualCaseTab(user), caseTabsFor(user))
+  /**
+   * Another tab, from the tabs or a link on the case: asked first if something typed would be lost. The tab already
+   * open is left as it is, with no question: nothing would be lost, and a "leave" there would let go of the warning
+   * while the typing stays on the screen.
+   */
+  const choose = (next: CaseTab) => {
+    if (next !== tab) leaveThen(() => setTab(next))
+  }
   const charts = chartsIpd(user)
   const [templates, setTemplates] = useState<IpdBillTemplate[]>([])
   const [bedId, setBedId] = useState('')
@@ -266,30 +274,30 @@ export function IpdCase() {
         </dl>
 
         <div className="tabs flush gap-bottom">
-          <button className={tab === 'bill' ? 'active' : ''} onClick={() => leaveThen(() => setTab('bill'))}>
+          <button className={tab === 'bill' ? 'active' : ''} onClick={() => choose('bill')}>
             Bill
           </button>
-          <button className={tab === 'notes' ? 'active' : ''} onClick={() => leaveThen(() => setTab('notes'))}>
+          <button className={tab === 'notes' ? 'active' : ''} onClick={() => choose('notes')}>
             Notes
           </button>
           {charts && (
-            <button className={tab === 'charts' ? 'active' : ''} onClick={() => leaveThen(() => setTab('charts'))}>
+            <button className={tab === 'charts' ? 'active' : ''} onClick={() => choose('charts')}>
               Charts
             </button>
           )}
-          <button className={tab === 'consultants' ? 'active' : ''} onClick={() => leaveThen(() => setTab('consultants'))} title="The consultants who came to see this patient">
+          <button className={tab === 'consultants' ? 'active' : ''} onClick={() => choose('consultants')} title="The consultants who came to see this patient">
             Consultants
           </button>
-          <button className={tab === 'summary' ? 'active' : ''} onClick={() => leaveThen(() => setTab('summary'))}>
+          <button className={tab === 'summary' ? 'active' : ''} onClick={() => choose('summary')}>
             Discharge summary
           </button>
-          <button className={tab === 'results' ? 'active' : ''} onClick={() => leaveThen(() => setTab('results'))}>
+          <button className={tab === 'results' ? 'active' : ''} onClick={() => choose('results')}>
             Investigations
           </button>
-          <button className={tab === 'files' ? 'active' : ''} onClick={() => leaveThen(() => setTab('files'))}>
+          <button className={tab === 'files' ? 'active' : ''} onClick={() => choose('files')}>
             Papers
           </button>
-          <button className={tab === 'forms' ? 'active' : ''} onClick={() => leaveThen(() => setTab('forms'))}>
+          <button className={tab === 'forms' ? 'active' : ''} onClick={() => choose('forms')}>
             Forms
           </button>
         </div>
@@ -875,7 +883,7 @@ export function IpdCase() {
               </div>
               <p className="muted small">
                 Write the discharge summary on the{' '}
-                <button type="button" className="link" onClick={() => leaveThen(() => setTab('summary'))}>
+                <button type="button" className="link" onClick={() => choose('summary')}>
                   Discharge summary
                 </button>{' '}
                 tab, before or after closing the case.
@@ -928,7 +936,7 @@ export function IpdCase() {
                   <TextField label="Why it is being corrected" required value={leftAt.reason} onChange={(v) => setLeftAt((f) => f && { ...f, reason: v })} placeholder="Typed wrongly at discharge" />
                 </Popup>
               )}
-              <button type="button" className="btn ghost" onClick={() => leaveThen(() => setTab('summary'))}>
+              <button type="button" className="btn ghost" onClick={() => choose('summary')}>
                 Open the discharge summary
               </button>
               {user?.can_approve_ipd && (

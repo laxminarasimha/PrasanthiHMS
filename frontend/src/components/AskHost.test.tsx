@@ -127,6 +127,31 @@ describe('the app’s own question box', () => {
     expect(screen.queryByText('Remove this entry?')).toBeNull()
   })
 
+  it('takes a click or tap on a red answer only a moment after it opens, and Enter or Space on it at once', async () => {
+    render(<AskHost />)
+    let answer = ask({ title: 'Remove this entry?', yes: 'Remove the entry', no: 'Keep it', danger: true })
+    const red = await screen.findByRole('button', { name: 'Remove the entry' })
+    // The second press of a double click or a double tap, landing where the button that asked was: not taken.
+    fireEvent.click(red, { detail: 2 })
+    fireEvent.click(red, { detail: 1 })
+    expect(screen.getByText('Remove this entry?')).toBeTruthy()
+    // A key on it (a press with no count) goes ahead at once.
+    fireEvent.click(red, { detail: 0 })
+    expect(await answer).toBe(true)
+
+    // A step that takes nothing away is never held.
+    answer = ask({ title: 'Check out now?', yes: 'Check out' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Check out' }), { detail: 1 })
+    expect(await answer).toBe(true)
+
+    // A moment after it opened, a click of its own is taken.
+    answer = ask({ title: 'Remove this entry?', yes: 'Remove the entry', no: 'Keep it', danger: true })
+    const again = await screen.findByRole('button', { name: 'Remove the entry' })
+    await new Promise((done) => setTimeout(done, 900))
+    fireEvent.click(again, { detail: 1 })
+    expect(await answer).toBe(true)
+  })
+
   it('falls back to the browser’s box if the app’s window is not on the page', async () => {
     const browser = vi.spyOn(window, 'confirm').mockReturnValue(true)
     await act(async () => {

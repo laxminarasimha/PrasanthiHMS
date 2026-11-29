@@ -59,7 +59,8 @@ export function OrderForm({ mar, telephone, caseDoctor, url, before, send, onClo
   const [saving, once] = useSendOnce()
 
   // A half-written order is not lost by leaving the page (Back, a notice tapped, closing the tab) without being asked,
-  // as with any half-filled form; the window itself asks before Close, Escape or a click outside lose it.
+  // as with any half-filled form. The window is told too, so Close, Escape or a click outside ask before losing it, also
+  // after a Save that was refused; while the order is on its way they do nothing, and Cancel waits for its answer.
   const started = [title, dose, route, frequency, days, lastDay, note, doctorId].some((v) => v.trim() !== '') || ticks.length > 0 || timing !== '' || eachTime
   useUnsaved(started, telephone ? 'This telephone order is not saved yet. Leave without saving it?' : 'This order is not saved yet. Leave without saving it?')
 
@@ -178,9 +179,11 @@ export function OrderForm({ mar, telephone, caseDoctor, url, before, send, onClo
       size="wide"
       onClose={onClose}
       onSubmit={save}
+      busy={saving}
+      unsaved={started}
       foot={
         <>
-          <button type="button" className="btn ghost" onClick={onClose}>
+          <button type="button" className="btn ghost" disabled={saving} onClick={onClose}>
             Cancel
           </button>
           <button className="btn primary" disabled={saving}>

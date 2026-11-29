@@ -1,7 +1,14 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type MouseEvent } from 'react'
 import { answered, attachHost, type Asking } from '../questions'
 import { TextField } from './Field'
 import { Popup } from './Popup'
+
+/**
+ * How long a red answer waits after its question opens before a click or tap on it counts. The question opens over the
+ * button that asked, and its red answer can lie right where that button was, so the second press of a double click or
+ * double tap would otherwise answer it unread.
+ */
+const HOLD_MS = 800
 
 /**
  * Where the app's questions appear (see questions.ts). Drawn once, at the root of the app, so a question asked from
@@ -27,6 +34,18 @@ function AskWindow({ asking }: { asking: Asking }) {
   const [before] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null))
 
   const dangerous = asking.kind !== 'tell' && Boolean(asking.q.danger)
+  // When the question came on the screen (none yet: it is only now being drawn).
+  const openedAt = useRef<number | null>(null)
+  useEffect(() => {
+    openedAt.current = performance.now()
+  }, [])
+  /**
+   * A mouse click or a tap on the red answer (a click with a count; Enter and Space give none) in the moment after the
+   * question opened is the second half of the press that asked: it is not taken, and a press of its own a moment later is.
+   */
+  const tooSoon = (e: MouseEvent<HTMLButtonElement>) => {
+    if (dangerous && e.detail > 0 && (openedAt.current === null || performance.now() - openedAt.current < HOLD_MS)) e.preventDefault()
+  }
 
   const finish = (yes: boolean) => {
     if (settled.current) return
@@ -85,7 +104,7 @@ function AskWindow({ asking }: { asking: Asking }) {
               {asking.q.no ?? 'Go back'}
             </button>
           )}
-          <button ref={yesButton} type="submit" className={`btn primary${dangerous ? ' danger' : ''}`} disabled={!ok}>
+          <button ref={yesButton} type="submit" className={`btn primary${dangerous ? ' danger' : ''}`} disabled={!ok} onClick={tooSoon}>
             {yes}
           </button>
         </>
