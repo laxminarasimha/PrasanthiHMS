@@ -38,6 +38,20 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 const sexOf = (gender?: string | null) => (gender ? gender.charAt(0).toUpperCase() + gender.slice(1) : '')
+
+/**
+ * The patient's age and sex, each a line to write on when the record does not know it. A temporary registration has
+ * neither yet: its sex is only a placeholder. An age the record cannot work out comes as a dash.
+ */
+function AgeSex({ p }: { p: Admission['patient'] }) {
+  const age = words(p.age_label)
+  return (
+    <>
+      <Written text={p.is_temporary || age === '—' ? '' : age} short /> / <Written text={p.is_temporary ? '' : sexOf(p.gender)} short />
+    </>
+  )
+}
+
 const addressOf = (p: Admission['patient']) => [p.address, p.city, p.pincode].map(words).filter(Boolean).join(', ')
 /** "24 Nov 2026, 9:05 AM" for a time, "24 Nov 2026" for a day. */
 const whenOf = (at?: string | null) => (!at ? '' : at.length > 10 ? `${longDate(at)}, ${clock(at)}` : longDate(at))
@@ -143,7 +157,7 @@ function CoverSheet({ a }: { a: Admission }) {
       <dl className="form-lines">
         <Row label="Patient Name">{fullName(p)}</Row>
         <Row label="Age / Sex">
-          {p.age_label} / {sexOf(p.gender)}
+          <AgeSex p={p} />
         </Row>
         <Row label="Phone No.">
           <Written text={p.mobile} />
@@ -201,6 +215,9 @@ function RecordSheet({ a }: { a: Admission }) {
   const lives = addressOf(p)
   const attendant = words(a.attendant_name)
   const relation = words(a.attendant_relation)
+  // The patient's address only when the desk said the attendant lives there. A stay from before that was asked prints
+  // a line to write on, never the patient's address as a guess.
+  const attendantLives = words(a.attendant_address) || (a.attendant_same_address === true ? lives : '')
   const department = words(a.department) || words(a.doctor.department)
   const papers = a.papers ?? null
   const declaration = papers ? (papers.declaration?.details ?? papers.blank.declaration ?? null) : null
@@ -225,11 +242,9 @@ function RecordSheet({ a }: { a: Admission }) {
         <Row label="Attendant / Next of Kin: Name & Address">
           {attendant ? (
             <>
-              {attendant}
-              {relation ? ` (${relation})` : ''}
+              {attendant} (<Written text={relation} short />)
               <br />
-              {/* No address of their own: they live at the patient's. */}
-              <Written text={words(a.attendant_address) || lives} wide />
+              <Written text={attendantLives} wide />
             </>
           ) : (
             <>
@@ -277,7 +292,7 @@ function GeneralSheet({ a }: { a: Admission }) {
       <dl className="form-lines">
         <Row label="Patient Name">{fullName(p)}</Row>
         <Row label="Age / Sex">
-          {p.age_label} / {sexOf(p.gender)}
+          <AgeSex p={p} />
         </Row>
         <Row label="M.R. No.">{p.uhid}</Row>
         <Row label="S/o, W/o, D/o">
@@ -286,7 +301,7 @@ function GeneralSheet({ a }: { a: Admission }) {
         <Row label="Representative’s Name">{self ? fullName(p) : <Written text={rep?.name} />}</Row>
         <Row label="Representative’s Age / Sex">
           {self ? (
-            `${p.age_label} / ${sexOf(p.gender)}`
+            <AgeSex p={p} />
           ) : (
             <>
               <Written text={rep?.age ? String(rep.age) : ''} short /> / <Written text={sexOf(rep?.gender)} short />

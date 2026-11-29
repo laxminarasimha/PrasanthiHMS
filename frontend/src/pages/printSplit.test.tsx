@@ -2,6 +2,7 @@ import { act, cleanup, render } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { api } from '../api'
 import { ClinicFooter, ClinicHeader } from '../components/ClinicHeader'
 import { keepPrintPrefsFresh } from '../printPaper'
 import type { Admission, DischargeSummary, FormRecord, LabOrder, LabOrderItem, LabSettings } from '../types'
@@ -220,6 +221,68 @@ describe('the certificate and letter print', () => {
     await settle()
     await neverPrints()
     expect(container.textContent).toBe('Admission pages of case 5')
+  })
+
+  // A cancelled admission paper is no longer on the admission pages of its stay, which print only the live papers.
+  const cancelledPaper = (kind: 'declaration' | 'general', over: Record<string, unknown> = {}) => ({
+    ...certificate,
+    id: 12,
+    kind,
+    doc_no: kind === 'declaration' ? 'DC00012' : 'GC00012',
+    title: kind === 'declaration' ? 'Declaration by patient / attendant' : 'General consent',
+    addressed_to: null,
+    body:
+      kind === 'declaration'
+        ? '[x] 1. I hold a sample health policy issued by Sample Old Insurer.\n[x] 2. I undertake to pay the bill in full if the sample TPA does not.\n[ ] 3. I am on credit with ____________.\n[ ] 4. I pay the bill myself.\n\nSample closing of the declaration.'
+        : '1. Sample opening of the consent:\n a. Sample investigations.\n2. Sample rules of the hospital.\n\nSample closing of the consent.\n\nSigned by Sample Son (Son) for the patient · explained by Sample Explainer',
+    issued_on: '2026-11-24',
+    cancelled_at: '2026-11-25 10:00',
+    cancel_reason: 'Sample wrong insurer',
+    doctor: null,
+    admission_id: 5,
+    language: 'en',
+    issuer: { id: 9, name: 'Sample Desk' },
+    ...over,
+  })
+  /** The document print, with the admission pages it may send a paper on to. */
+  async function paperPrint() {
+    const AdmissionPages = () => <p>Admission pages of case {useParams().id}</p>
+    const { container } = render(
+      <MemoryRouter initialEntries={['/documents/12/print']}>
+        <Routes>
+          <Route path="/documents/:id/print" element={<DocumentPrint />} />
+          <Route path="/ipd/:id/admission-pages/print" element={<AdmissionPages />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await settle()
+    return container
+  }
+
+  it('shows a cancelled admission paper for the record, with its stamp, its own words and who issued it, and never prints it', async () => {
+    const post = vi.spyOn(api, 'post')
+    answers = { ...shared, '/documents/12': cancelledPaper('declaration') }
+    const root = await paperPrint()
+    await neverPrints()
+    window.dispatchEvent(new Event('beforeprint'))
+    expect(root.firstElementChild?.className).toBe('receipt prescription letter cancelled')
+    for (const text of ['CANCELLED on 25 Nov 2026: Sample wrong insurer', 'Declaration by patient / attendant', 'Patient: Mr Sample Ravi Kumar', 'No: DC00012', 'Date: 24 Nov 2026']) expect(root.textContent).toContain(text)
+    expect(root.querySelector('.letter-body')?.textContent).toBe(cancelledPaper('declaration').body)
+    // No doctor signs an admission paper: no empty signature, and no signature picture is asked for.
+    expect(root.querySelector('.signature')?.textContent).toBe('Issued by Sample Desk')
+    expect(get.mock.calls.filter(([url]) => url.startsWith('/users/'))).toEqual([])
+    expect(post).not.toHaveBeenCalled()
+    expect(fingerprint(root.innerHTML)).toBe('4ffe988f')
+  })
+
+  it('shows a cancelled general consent the same way, and leaves out who issued it when that is not known', async () => {
+    answers = { ...shared, '/documents/12': cancelledPaper('general', { issuer: null }) }
+    const root = await paperPrint()
+    await neverPrints()
+    expect(root.firstElementChild?.className).toBe('receipt prescription letter cancelled')
+    expect(root.textContent).toContain('No: GC00012')
+    expect(root.querySelector('.letter-body')?.textContent).toContain('explained by Sample Explainer')
+    expect(root.querySelector('.signature')).toBeNull()
   })
 })
 

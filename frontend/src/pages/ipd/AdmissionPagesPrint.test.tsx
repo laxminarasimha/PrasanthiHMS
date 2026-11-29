@@ -6,6 +6,7 @@ import { useEffect, type ReactElement } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Admission, AdmissionPaper, AdmissionPapersState, DeclarationDetails, DeclarationPayment, GeneralDetails, Representative, User } from '../../types'
+import { DocumentPrint } from '../DocumentPrint'
 import { AdmissionSheet, IpdAdmissionPagesPrint } from './AdmissionPagesPrint'
 import { sheetLanguage } from './bookletParts'
 import { IpdBookletPrint } from './IpdBookletPrint'
@@ -210,11 +211,32 @@ describe('the patient information record', () => {
     expect(record.textContent).not.toMatch(/—|Not known/)
   })
 
-  it('gives the attendant’s relation, and the patient’s address for an attendant with none of their own', () => {
-    const record = sheet('record', admission())
+  it('gives the attendant’s relation, and the patient’s address for an attendant the desk said lives there', () => {
+    const record = sheet('record', admission({ attendant_same_address: true }))
     expect(answerTo(record, 'Attendant / Next of Kin: Name & Address').textContent).toBe('Sample Son (Son)12 Sample Street, Sampletown, 520002')
     cleanup()
     expect(answerTo(sheet('record', admission({ attendant_address: '4 Sample Lane, Othertown' })), 'Attendant / Next of Kin: Name & Address').textContent).toBe('Sample Son (Son)4 Sample Lane, Othertown')
+    cleanup()
+    // They live at the patient's, but the patient's address is not recorded either: a line to write it on.
+    const nowhere = answerTo(sheet('record', admission({ attendant_same_address: true }, { address: null, city: null, pincode: null })), 'Attendant / Next of Kin: Name & Address')
+    expect(nowhere.textContent).toBe('Sample Son (Son)')
+    expect(nowhere.querySelectorAll('.fill.wide')).toHaveLength(1)
+  })
+
+  it('leaves the attendant’s address to write when nobody said they live at the patient’s, as on a stay admitted before that was asked', () => {
+    // Not asked (a stay from before the question), or the desk said they live somewhere else but typed no address.
+    for (const answer of [undefined, null, false]) {
+      const row = answerTo(sheet('record', admission({ attendant_same_address: answer })), 'Attendant / Next of Kin: Name & Address')
+      expect(row.textContent).toBe('Sample Son (Son)')
+      expect(row.querySelectorAll('.fill.wide')).toHaveLength(1)
+      cleanup()
+    }
+  })
+
+  it('leaves a short line for the attendant’s relation when it is not recorded', () => {
+    const row = answerTo(sheet('record', admission({ attendant_relation: null, attendant_same_address: true })), 'Attendant / Next of Kin: Name & Address')
+    expect(row.textContent).toBe('Sample Son ()12 Sample Street, Sampletown, 520002')
+    expect(row.querySelectorAll('.fill.short')).toHaveLength(1)
   })
 
   it('prints the stay’s own referral, and leaves it to write when only the patient’s record has one', () => {
@@ -306,6 +328,47 @@ describe('the general consent', () => {
     expect(answerTo(consent, 'Patient Name').closest('[lang]')).toBeNull()
     expect(sheetLanguage('general', { papers: papersOf({ general: issued('general', 13, telugu, 'te') }) })).toBe('te')
     expect(sheetLanguage('record', { papers: papersOf({ general: issued('general', 13, telugu, 'te') }) })).toBe('en')
+  })
+})
+
+describe('the patient’s age and sex', () => {
+  // A temporary registration, as the server sends it: a placeholder sex, and no birth date, so the age is a dash.
+  const temporary: Partial<Admission['patient']> = { is_temporary: true, gender: 'other', age: 0, age_label: '—' }
+  const selfSigned = () => papersOf({ general: issued('general', 13, generalOf({ signer: 'patient', representative: null, explained_by: 'Sample Explainer', explained_by_id: null })) })
+
+  it('prints the age and sex the record has, on the cover and on the general consent', () => {
+    expect(answerTo(sheet('cover', admission()), 'Age / Sex').textContent).toBe('45y / Male')
+    cleanup()
+    const consent = sheet('general', admission({ papers: selfSigned() }))
+    expect(answerTo(consent, 'Age / Sex').textContent).toBe('45y / Male')
+    expect(answerTo(consent, 'Representative’s Age / Sex').textContent).toBe('45y / Male')
+  })
+
+  it('leaves a temporary patient’s age and sex as lines to write on, never a dash or the placeholder sex', () => {
+    const cover = sheet('cover', admission({}, temporary))
+    expect(answerTo(cover, 'Age / Sex').textContent).toBe(' / ')
+    expect(answerTo(cover, 'Age / Sex').querySelectorAll('.fill.short')).toHaveLength(2)
+    expect(cover.textContent).not.toContain('—')
+    cleanup()
+    // The patient signing for themself: the same lines for the representative's age and sex.
+    const consent = sheet('general', admission({ papers: selfSigned() }, temporary))
+    for (const question of ['Age / Sex', 'Representative’s Age / Sex']) {
+      expect(answerTo(consent, question).textContent).toBe(' / ')
+      expect(answerTo(consent, question).querySelectorAll('.fill.short')).toHaveLength(2)
+    }
+    expect(consent.textContent).not.toContain('—')
+    cleanup()
+    // The consent not issued yet: the same lines.
+    expect(answerTo(sheet('general', admission({ papers: papersOf() }, temporary)), 'Age / Sex').querySelectorAll('.fill.short')).toHaveLength(2)
+  })
+
+  it('leaves an age the record cannot work out to write by hand, and keeps the sex it has', () => {
+    for (const age_label of ['—', '']) {
+      const row = answerTo(sheet('cover', admission({}, { age_label, gender: 'female' })), 'Age / Sex')
+      expect(row.textContent).toBe(' / Female')
+      expect(row.querySelectorAll('.fill.short')).toHaveLength(1)
+      cleanup()
+    }
   })
 })
 
@@ -444,6 +507,52 @@ describe('the admission pages print', () => {
     await pages()
     printed()
     expect(post.mock.calls).toHaveLength(1)
+  })
+})
+
+describe('a cancelled admission paper', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    vi.useFakeTimers()
+    vi.spyOn(window, 'print').mockImplementation(() => undefined)
+  })
+
+  it('opens from its own print link for the record: never the stay’s live papers, the print dialog, or the printed mark', async () => {
+    const cancelled = {
+      id: 11,
+      kind: 'declaration',
+      doc_no: 'DC00011',
+      title: 'Declaration by patient / attendant',
+      addressed_to: null,
+      body: '[x] 1. I hold a sample health policy issued by Sample Old Insurer.',
+      issued_on: '2026-11-24',
+      cancelled_at: '2026-11-24 10:00',
+      cancel_reason: 'Sample wrong insurer',
+      doctor: null,
+      admission_id: 5,
+      language: 'en',
+      issuer: { id: 9, name: 'Sample Desk' },
+      patient: { uhid: 'PH00012', name: 'Sample Ravi Kumar', title: 'Mr', gender: 'male', age_label: '45y', mobile: '9000000001' },
+    }
+    // The stay's live papers are DC00012 and GC00013, so its admission pages would print by themselves.
+    answers = { ...shared, '/documents/11': cancelled, '/ipd/admissions/5': admission() }
+    const root = render(
+      <MemoryRouter initialEntries={['/documents/11/print']}>
+        <Routes>
+          <Route path="/documents/:id/print" element={<DocumentPrint />} />
+          <Route path="/ipd/:id/admission-pages/print" element={<IpdAdmissionPagesPrint />} />
+        </Routes>
+      </MemoryRouter>,
+    ).container
+    await settle()
+    await wait(5000)
+    printed()
+    expect(asked()).toEqual(['/documents/11'])
+    expect(window.print).not.toHaveBeenCalled()
+    expect(post).not.toHaveBeenCalled()
+    expect(root.textContent).toContain('CANCELLED on 24 Nov 2026: Sample wrong insurer')
+    expect(root.textContent).toContain('issued by Sample Old Insurer')
+    expect(root.textContent).not.toContain('DC00012')
   })
 })
 
