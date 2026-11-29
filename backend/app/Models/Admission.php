@@ -15,7 +15,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 #[Fillable([
     'branch_id', 'patient_id', 'doctor_id', 'payer_id', 'bed_id', 'admitted_at', 'discharged_at', 'status', 'reason',
     'auto_bed_charge', 'is_day_care', 'attendant_name', 'attendant_phone', 'aadhaar_no', 'gst_no', 'discharge_summary', 'discount', 'created_by', 'bill_approved_at', 'bill_approved_by', 'consultation_id',
-    'attendant_relation', 'attendant_address', 'department', 'referred_by', 'referral_doctor_id', 'is_mlc',
+    'attendant_relation', 'attendant_address', 'attendant_same_address', 'department', 'referred_by', 'referral_doctor_id', 'is_mlc',
 ])]
 class Admission extends Model
 {
@@ -39,6 +39,8 @@ class Admission extends Model
             'total' => 'float', 'discount' => 'float', 'paid' => 'float', 'bill_approved_at' => 'datetime:Y-m-d H:i', 'auto_bed_charge' => 'boolean', 'is_day_care' => 'boolean', 'bed_days_done' => 'integer',
             // A medico-legal case. Null until it is answered, and never read as "no".
             'is_mlc' => 'boolean', 'mlc_changed_at' => 'datetime:Y-m-d H:i',
+            // Whether the attendant lives at the patient's address, as the desk answered it. Null until it is asked, never read as "yes".
+            'attendant_same_address' => 'boolean',
             'papers_printed_at' => 'datetime:Y-m-d H:i', 'papers_signed_at' => 'datetime:Y-m-d H:i', 'papers_signed_hashes' => 'array',
         ];
     }

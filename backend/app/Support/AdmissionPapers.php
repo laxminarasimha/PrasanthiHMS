@@ -36,16 +36,21 @@ final class AdmissionPapers
     /** The declaration lines each answer ticks. The TPA undertaking goes with an insurance policy. */
     public const TICKS = ['insurance' => ['insurance', 'undertaking'], 'company' => ['company'], 'direct' => ['direct']];
 
-    /** The patient as the case page and the admission pages read them. Every loader uses this list, so marks compare like with like. */
+    /**
+     * The patient as the case page and the admission pages read them. Every loader uses this list, so marks compare like
+     * with like. A temporary patient (is_temporary) has no age or sex of their own on record yet.
+     */
     public const PATIENT_COLUMNS = [
         'id', 'uhid', 'title', 'name', 'gender', 'date_of_birth', 'mobile', 'mobile_alt', 'address', 'city', 'pincode', 'blood_group', 'allergies',
         'care_of', 'care_of_relation', 'mother_name', 'marital_status', 'occupation', 'religion', 'nationality', 'referred_by', 'preferred_language',
+        'is_temporary',
     ];
 
     /** The stay's own facts on the pages, as they are called in the activity log. */
     public const STAY_LABELS = [
         'attendant_name' => 'Attendant name', 'attendant_phone' => 'Attendant phone', 'attendant_relation' => 'Attendant relation',
-        'attendant_address' => 'Attendant address', 'department' => 'Department', 'referred_by' => 'Referred by',
+        'attendant_address' => 'Attendant address', 'attendant_same_address' => 'Attendant at the patient’s address',
+        'department' => 'Department', 'referred_by' => 'Referred by',
     ];
 
     /** The parts of the pages, as a change after signing is named. */
@@ -66,7 +71,7 @@ final class AdmissionPapers
         'occupation' => 'Occupation', 'religion' => 'Religion', 'nationality' => 'Nationality', 'address' => 'Address',
     ];
 
-    private const ASKED_OF_STAY = ['attendant_name' => 'Attendant', 'attendant_relation' => 'Attendant’s relation', 'attendant_phone' => 'Attendant’s phone'];
+    private const ASKED_OF_STAY = ['attendant_name' => 'Attendant', 'attendant_relation' => 'Attendant’s relation', 'attendant_address' => 'Attendant’s address', 'attendant_phone' => 'Attendant’s phone'];
 
     /**
      * What a stay is loaded with for the pages, wherever they are read: the case page, To do and Signed and filed alike.
@@ -163,6 +168,24 @@ final class AdmissionPapers
         return array_key_exists('referred_by', $data) ? array_merge($data, Referral::fields($data['referred_by'])) : $data;
     }
 
+    /**
+     * The stay's facts on the pages as a change to them is told apart for the activity log. The attendant's yes-or-no
+     * answer is compared as a word, so "not asked" and "no" are two different answers.
+     *
+     * @return array<string, mixed>
+     */
+    public static function stayFacts(Admission $admission): array
+    {
+        $facts = $admission->only(array_keys(self::STAY_LABELS));
+        $facts['attendant_same_address'] = match ($admission->attendant_same_address) {
+            true => 'yes',
+            false => 'no',
+            default => null,
+        };
+
+        return $facts;
+    }
+
     // ---- The papers ----
 
     /**
@@ -251,9 +274,9 @@ final class AdmissionPapers
             }
             $stay = array_intersect_key($stay, self::STAY_LABELS);
             if ($stay !== []) {
-                $before = $locked->only(array_keys(self::STAY_LABELS));
+                $before = self::stayFacts($locked);
                 $locked->update(self::stayFields($stay));
-                if ($summary = AuditLog::changed(self::STAY_LABELS, $before, $locked->only(array_keys(self::STAY_LABELS)))) {
+                if ($summary = AuditLog::changed(self::STAY_LABELS, $before, self::stayFacts($locked))) {
                     AuditLog::record('ipd.updated', $locked->patient_id, $locked, "IPD {$locked->ipd_no}: {$summary}", $by);
                 }
             }
@@ -340,7 +363,7 @@ final class AdmissionPapers
             'patient' => $mark(array_map(fn (string $column) => $patient?->getAttribute($column), self::PRINTED_PATIENT)),
             'doctor' => $mark([$admission->doctor_id, $admission->doctor?->name, $admission->department ?: $admission->doctor?->department]),
             'referral' => $mark([$admission->referred_by, $admission->referralDoctor?->phone]),
-            'attendant' => $mark([$admission->attendant_name, $admission->attendant_relation, $admission->attendant_address, $admission->attendant_phone]),
+            'attendant' => $mark([$admission->attendant_name, $admission->attendant_relation, $admission->attendant_address, $admission->attendant_same_address, $admission->attendant_phone]),
             'mlc' => $mark([$admission->is_mlc]),
             'declaration' => $mark([self::live($admission, 'declaration')?->id]),
             'general' => $mark([self::live($admission, 'general')?->id]),
@@ -370,7 +393,10 @@ final class AdmissionPapers
 
     /**
      * What is still blank on the pages, and where it is filled in. The relation to the care-of person is asked only
-     * once there is a name, and the attendant's relation and phone only once there is an attendant.
+     * once there is a name, and the attendant's relation, address and phone only once there is an attendant. The
+     * attendant's own address is not asked when the desk has said they live at the patient's address; a stay where
+     * nobody has said so, an older one included, asks for it. A temporary patient's age and sex are asked through the
+     * registration, which the case cannot change.
      *
      * @return list<array{key: string, label: string, where: string}>
      */
@@ -378,6 +404,9 @@ final class AdmissionPapers
     {
         $patient = $admission->patient;
         $missing = [];
+        if ($patient?->is_temporary) {
+            $missing[] = ['key' => 'age_sex', 'label' => 'Age / Sex (complete the registration)', 'where' => 'patient'];
+        }
         foreach (self::ASKED_OF_PATIENT as $key => $label) {
             if ($key === 'care_of_relation' && blank($patient?->care_of)) {
                 continue;
@@ -388,6 +417,9 @@ final class AdmissionPapers
         }
         foreach (self::ASKED_OF_STAY as $key => $label) {
             if ($key !== 'attendant_name' && blank($admission->attendant_name)) {
+                continue;
+            }
+            if ($key === 'attendant_address' && $admission->attendant_same_address === true) {
                 continue;
             }
             if (blank($admission->getAttribute($key))) {

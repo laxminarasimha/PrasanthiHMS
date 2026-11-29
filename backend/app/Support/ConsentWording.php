@@ -236,6 +236,8 @@ final class ConsentWording
             '*.clauses.max' => 'Up to 10 clauses.',
             'en.items.*.required' => 'Write this line, or remove it.',
             'en.clauses.*.required' => 'Write this clause, or remove it.',
+            // Any part that is too long, in either language. The lists' own "Up to 10" above are found first.
+            'max' => 'Keep this part to :max characters or fewer.',
         ];
     }
 

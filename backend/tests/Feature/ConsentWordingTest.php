@@ -150,4 +150,24 @@ class ConsentWordingTest extends TestCase
         $this->putJson('/api/consent-wording/declaration', $this->wording('declaration'))->assertOk()->assertJsonPath('declaration.checked_by', 'Dr Sample');
         $this->assertSame('Declaration by patient / attendant: read and marked as checked', AuditLog::where('action', 'setup.consent_wording')->latest('id')->value('summary'));
     }
+
+    public function test_a_part_that_is_too_long_is_refused_in_plain_words_and_one_at_the_limit_saves(): void
+    {
+        Sanctum::actingAs(User::factory()->create(['role' => 'manager']));
+        $plain = fn (int $max) => "Keep this part to {$max} characters or fewer.";
+
+        // One character over: refused under the box, saying how long it may be, in English or in the hospital's Telugu.
+        $this->putJson('/api/consent-wording/general', $this->wording('general', ['closing' => str_repeat('a', 501)]))->assertStatus(422)
+            ->assertJsonValidationErrors(['en.closing' => $plain(500)])->assertJsonMissingValidationErrors(['en.intro', 'en.title']);
+        $teGeneral = ['title' => 'Sample te heading', 'intro' => 'Sample te opening', 'items' => ['Sample te item {hospital}'], 'clauses' => ['Sample te clause {explained_by}'], 'closing' => str_repeat('b', 501)];
+        $this->putJson('/api/consent-wording/general', $this->wording('general', [], $teGeneral))->assertStatus(422)->assertJsonValidationErrors(['te.closing' => $plain(500)]);
+        $this->putJson('/api/consent-wording/declaration', $this->wording('declaration', ['title' => str_repeat('c', 151)]))->assertStatus(422)->assertJsonValidationErrors(['en.title' => $plain(150)]);
+        $this->putJson('/api/consent-wording/general', $this->wording('general', ['items' => [str_repeat('d', 1001)]]))->assertStatus(422)->assertJsonValidationErrors(['en.items.0' => $plain(1000)]);
+        // A list with too many lines keeps its own words.
+        $this->putJson('/api/consent-wording/general', $this->wording('general', ['items' => array_fill(0, 11, 'A line of {hospital}.')]))->assertStatus(422)->assertJsonValidationErrors(['en.items' => 'Up to 10 lines.']);
+        $this->assertNull(Setting::find(ConsentWording::SETTING));
+
+        // At the limit, it saves.
+        $this->putJson('/api/consent-wording/general', $this->wording('general', ['closing' => str_repeat('a', 500)]))->assertOk()->assertJsonPath('general.en.closing', str_repeat('a', 500));
+    }
 }

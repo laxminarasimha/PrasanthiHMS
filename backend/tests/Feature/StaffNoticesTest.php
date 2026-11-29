@@ -499,6 +499,22 @@ class StaffNoticesTest extends TestCase
         $this->postJson('/api/ipd/admissions', ['patient_id' => Patient::factory()->create()->id, 'doctor_id' => $consultant->id, 'admitted_at' => now()->format('Y-m-d H:i')])->assertCreated();
         Http::assertSentCount(1);
         $this->assertCount(1, $this->told($doctor));
+
+        // A doctor who does not work in the IPD screens is told too, and the notice opens the patient's page, which they
+        // can open, rather than the case, which the screens would turn them away from.
+        $outside = $this->withPhone($this->user('doctor', ['permissions' => ['canWorkIpd' => false]]));
+        $patient = Patient::factory()->create(['name' => 'Sample Second Patient']);
+        Sanctum::actingAs($this->user('frontdesk'));
+        $second = $this->postJson('/api/ipd/admissions', ['patient_id' => $patient->id, 'doctor_id' => $outside->id, 'admitted_at' => now()->format('Y-m-d H:i')])->assertCreated()->json();
+        $this->assertSame([[
+            'title' => 'Admitted under you',
+            'body' => "Sample Second Patient · {$second['ipd_no']} · No bed yet",
+            'url' => "/patients/{$patient->id}",
+            'tag' => "admitted-{$second['id']}",
+            'kind' => 'admitted',
+        ]], $this->told($outside));
+        Http::assertSentCount(2);
+        $this->assertCount(1, $this->told($doctor));
     }
 
     public function test_a_summary_for_a_doctor_who_cannot_be_told_reaches_the_approvers_who_are_not_doctors(): void

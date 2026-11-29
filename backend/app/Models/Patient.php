@@ -35,7 +35,7 @@ class Patient extends Model
         'email' => 'Email', 'blood_group' => 'Blood group', 'allergies' => 'Allergies', 'address' => 'Address', 'city' => 'City', 'pincode' => 'PIN code',
         'care_of' => 'Care of', 'care_of_relation' => 'Care-of relation', 'mother_name' => 'Mother’s name', 'marital_status' => 'Marital status',
         'occupation' => 'Occupation', 'religion' => 'Religion', 'nationality' => 'Nationality', 'referred_by' => 'Referred by',
-        'preferred_language' => 'Language', 'existing_id' => 'Old file ID',
+        'channel' => 'How they found us', 'tag' => 'Tag', 'preferred_language' => 'Language', 'existing_id' => 'Old file ID',
     ];
 
     /** The booklet's patient information record and address: what the IPD case may fill in without the whole registration form. */

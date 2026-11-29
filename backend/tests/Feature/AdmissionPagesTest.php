@@ -22,9 +22,9 @@ use Tests\TestCase;
 
 /**
  * The admission pages of the booklet, filled at the admission desk: the payment declaration and the general consent
- * as papers issued once and cancelled with a reason, the patient's particulars and the stay's facts, the referring
- * doctor, the MLC mark, the room of each bed, and the marks that the pages were printed and signed and filed. Made-up
- * patients, staff and names throughout.
+ * as papers issued once and cancelled with a reason, the patient's particulars and the stay's facts (whether the
+ * attendant lives at the patient's address among them), the referring doctor, the MLC mark, the room of each bed, and
+ * the marks that the pages were printed and signed and filed. Made-up patients, staff and names throughout.
  */
 class AdmissionPagesTest extends TestCase
 {
@@ -481,14 +481,14 @@ class AdmissionPagesTest extends TestCase
         foreach (['date_of_birth', 'age_label', 'mobile_alt', 'pincode', 'care_of', 'care_of_relation', 'mother_name', 'marital_status', 'occupation', 'religion', 'nationality', 'referred_by'] as $key) {
             $this->assertArrayHasKey($key, $case['patient']);
         }
-        // Blank on the pages, and where it is filled in. The attendant's relation and phone are asked once there is an attendant.
+        // Blank on the pages, and where it is filled in. The attendant's relation, address and phone are asked once there is an attendant.
         $missing = $case['papers']['missing'];
         $this->assertSame(['care_of', 'mother_name', 'marital_status', 'occupation', 'religion', 'nationality', 'address', 'attendant_name'], array_column($missing, 'key'));
         $this->assertSame(['key' => 'mother_name', 'label' => 'Mother’s name', 'where' => 'patient'], $missing[1]);
         $this->assertSame(['key' => 'attendant_name', 'label' => 'Attendant', 'where' => 'stay'], $missing[7]);
         $this->assertSame(['declaration' => ['checked' => false, 'te_ready' => false], 'general' => ['checked' => false, 'te_ready' => false]], $case['papers']['wording']);
 
-        // A care-of name asks for its relation; an attendant asks for theirs and their phone.
+        // A care-of name asks for its relation; an attendant asks for theirs, their address and their phone.
         $missing = $this->putJson($url, [
             'patient' => ['care_of' => 'Sample Guardian', 'mother_name' => 'Sample Mother', 'marital_status' => 'Single', 'occupation' => 'Teacher', 'religion' => 'Hindu', 'nationality' => 'Indian', 'address' => '1 Main Road'],
             'stay' => ['attendant_name' => 'Sample Friend'],
@@ -496,9 +496,80 @@ class AdmissionPagesTest extends TestCase
         $this->assertSame([
             ['key' => 'care_of_relation', 'label' => 'S/o, W/o or D/o', 'where' => 'patient'],
             ['key' => 'attendant_relation', 'label' => 'Attendant’s relation', 'where' => 'stay'],
+            ['key' => 'attendant_address', 'label' => 'Attendant’s address', 'where' => 'stay'],
             ['key' => 'attendant_phone', 'label' => 'Attendant’s phone', 'where' => 'stay'],
         ], $missing);
-        $this->putJson($url, ['patient' => ['care_of_relation' => 'C/o'], 'stay' => ['attendant_relation' => 'Friend', 'attendant_phone' => '9000000005']])->assertOk()->assertJsonPath('papers.missing', []);
+        $this->putJson($url, ['patient' => ['care_of_relation' => 'C/o'], 'stay' => ['attendant_relation' => 'Friend', 'attendant_phone' => '9000000005', 'attendant_same_address' => true]])->assertOk()->assertJsonPath('papers.missing', []);
+    }
+
+    public function test_whether_the_attendant_lives_at_the_patients_address_is_an_answer_and_a_stay_never_asked_is_asked_for_the_address(): void
+    {
+        // Admitted with "Lives at the patient's address" ticked: an answer kept on the stay, and the address is not asked for.
+        $ticked = $this->admit(['is_mlc' => false, 'attendant_name' => 'Sample Son', 'attendant_relation' => 'Son', 'attendant_phone' => '9000000003', 'attendant_same_address' => true]);
+        $this->assertTrue($ticked['attendant_same_address']);
+        $this->assertNull($ticked['attendant_address']);
+        $this->assertTrue(Admission::find($ticked['id'])->attendant_same_address);
+        $this->assertNotContains('attendant_address', array_column($ticked['papers']['missing'], 'key'));
+
+        // A stay where nobody was asked, as every stay admitted before the question was: the address is asked for, never
+        // taken to be the patient's.
+        $asked = $this->admit(['bed_id' => null, 'attendant_name' => 'Sample Neighbour', 'attendant_phone' => '9000000004']);
+        $this->assertNull($asked['attendant_same_address']);
+        $this->assertNull(Admission::find($asked['id'])->attendant_same_address);
+        $this->assertSame([
+            ['key' => 'attendant_relation', 'label' => 'Attendant’s relation', 'where' => 'stay'],
+            ['key' => 'attendant_address', 'label' => 'Attendant’s address', 'where' => 'stay'],
+        ], array_values(array_filter($asked['papers']['missing'], fn (array $m) => $m['where'] === 'stay')));
+
+        // Not at the patient's address and none written yet: still asked. "Not asked" and "no" are two answers in the record.
+        $url = "/api/ipd/admissions/{$asked['id']}";
+        $missing = $this->putJson("{$url}/particulars", ['stay' => ['attendant_same_address' => false]])->assertOk()->assertJsonPath('attendant_same_address', false)->json('papers.missing');
+        $this->assertContains('attendant_address', array_column($missing, 'key'));
+        $this->assertSame("IPD {$asked['ipd_no']}: Changed: Attendant at the patient’s address", AuditLog::where('action', 'ipd.updated')->latest('id')->value('summary'));
+        $this->assertSame(0, AuditLog::where('action', 'change')->count());
+        // Their own address written: nothing more is asked.
+        $this->putJson("{$url}/particulars", ['stay' => ['attendant_relation' => 'Neighbour', 'attendant_address' => '4 Sample Lane, Sampletown']])->assertOk()
+            ->assertJsonPath('attendant_address', '4 Sample Lane, Sampletown')->assertJsonPath('papers.missing', fn (array $m) => ! in_array('attendant_address', array_column($m, 'key'), true));
+        // Taken back to "not asked" from the case's own edit: named as well.
+        $this->putJson($url, ['attendant_address' => null, 'attendant_same_address' => null])->assertOk()->assertJsonPath('attendant_same_address', null);
+        $this->assertSame("IPD {$asked['ipd_no']}: Changed: Attendant address, Attendant at the patient’s address", AuditLog::where('action', 'ipd.updated')->latest('id')->value('summary'));
+        $this->assertContains('attendant_address', array_column($this->getJson($url)->json('papers.missing'), 'key'));
+
+        // Changed after the pages were signed: the attendant's part has changed.
+        $signed = "/api/ipd/admissions/{$ticked['id']}";
+        $this->postJson("{$signed}/papers/signed", ['signed' => true])->assertOk()->assertJsonPath('papers.changed_since_signing', []);
+        $this->putJson("{$signed}/particulars", ['stay' => ['attendant_same_address' => false]])->assertOk()->assertJsonPath('papers.changed_since_signing', ['Attendant']);
+
+        // Only yes, no or empty, at admission and on the case.
+        $this->putJson("{$url}/particulars", ['stay' => ['attendant_same_address' => 'perhaps']])->assertStatus(422)->assertJsonValidationErrors('stay.attendant_same_address');
+        $this->postJson('/api/ipd/admissions', [
+            'patient_id' => Patient::factory()->create()->id, 'doctor_id' => $this->doctor->id, 'admitted_at' => '2026-11-24 09:30', 'attendant_same_address' => 'perhaps',
+        ])->assertStatus(422)->assertJsonValidationErrors('attendant_same_address');
+    }
+
+    public function test_a_temporary_patients_age_and_sex_are_asked_for_through_the_registration(): void
+    {
+        // Booked in a rush with only a name and a mobile number, then admitted.
+        $patient = $this->postJson('/api/patients/temporary', ['name' => 'Sample Rush Patient', 'mobile' => '9000000011'])->assertCreated()->json();
+        $case = $this->admit(['patient_id' => $patient['id']]);
+        $url = "/api/ipd/admissions/{$case['id']}";
+        $this->assertTrue($case['patient']['is_temporary']);
+        $this->assertSame(['key' => 'age_sex', 'label' => 'Age / Sex (complete the registration)', 'where' => 'patient'], $case['papers']['missing'][0]);
+
+        // The case cannot fill it in: its particulars never change who the patient is or their age.
+        $this->putJson("{$url}/particulars", ['patient' => ['occupation' => 'Farmer', 'gender' => 'female', 'date_of_birth' => '1990-01-01', 'is_temporary' => false]])->assertOk()
+            ->assertJsonPath('patient.is_temporary', true)->assertJsonPath('papers.missing.0.key', 'age_sex');
+
+        // Completing the registration does, and then it is no longer asked.
+        $this->putJson("/api/patients/{$patient['id']}", ['name' => 'Sample Rush Patient', 'gender' => 'female', 'age' => 34, 'mobile' => '9000000011'])->assertOk()->assertJsonPath('is_temporary', false);
+        $after = $this->getJson($url)->assertOk()->json();
+        $this->assertFalse($after['patient']['is_temporary']);
+        $this->assertNotContains('age_sex', array_column($after['papers']['missing'], 'key'));
+
+        // A registered patient is never asked it.
+        $registered = $this->admit(['bed_id' => null]);
+        $this->assertFalse($registered['patient']['is_temporary']);
+        $this->assertNotContains('age_sex', array_column($registered['papers']['missing'], 'key'));
     }
 
     public function test_a_room_is_kept_with_the_bed_and_with_each_bed_of_the_stay(): void
@@ -529,6 +600,59 @@ class AdmissionPagesTest extends TestCase
         // Beds are part of the setup: not for the desk.
         Sanctum::actingAs($this->desk);
         $this->postJson('/api/ipd/beds', ['ward' => 'General Ward', 'room' => '15', 'bed_no' => '9'])->assertForbidden();
+    }
+
+    public function test_a_room_given_to_a_bed_in_setup_is_written_on_the_bed_history_of_the_patient_in_it_now_and_nowhere_else(): void
+    {
+        // Beds with no room yet, as on the day rooms are first typed in.
+        $five = Bed::create(['ward' => 'General Ward', 'bed_no' => '5', 'daily_charge' => 800]);
+        $six = Bed::create(['ward' => 'General Ward', 'bed_no' => '6', 'daily_charge' => 800]);
+        $seven = Bed::create(['ward' => 'General Ward', 'bed_no' => '7', 'daily_charge' => 800]);
+        // One patient was in bed 5 and has moved to bed 7; another is in bed 5 now; a third is in bed 6.
+        $moved = $this->admit(['bed_id' => $five->id, 'admitted_at' => '2026-11-23 09:00']);
+        $this->putJson("/api/ipd/admissions/{$moved['id']}", ['bed_id' => $seven->id])->assertOk();
+        $now = $this->admit(['bed_id' => $five->id, 'admitted_at' => '2026-11-24 10:00']);
+        $beside = $this->admit(['bed_id' => $six->id]);
+        $this->assertNull($now['bed_stays'][0]['room']);
+        $room = fn (array $case, int $stay) => $this->getJson("/api/ipd/admissions/{$case['id']}")->assertOk()->json("bed_stays.{$stay}.room");
+        $roomLines = fn () => AuditLog::where('action', 'ipd.updated')->where('summary', 'like', '%to the bed history%');
+
+        // Bed 5 is given room 12: the patient lying in it now has it on their bed history, and their admission pages print it.
+        $admin = User::factory()->create(['role' => 'admin', 'name' => 'Sample Admin']);
+        Sanctum::actingAs($admin);
+        $this->putJson("/api/ipd/beds/{$five->id}", ['ward' => 'General Ward', 'room' => '12', 'bed_no' => '5', 'daily_charge' => 800])->assertOk()->assertJsonPath('room', '12');
+        $this->assertSame('12', $room($now, 0));
+        $this->getJson("/api/ipd/admissions/{$now['id']}")->assertJsonPath('bed.room', '12');
+        // The bed a patient has left keeps its history as it was, and other beds are not touched.
+        $this->assertSame([null, null], [$room($moved, 0), $room($moved, 1)]);
+        $this->assertNull($room($beside, 0));
+
+        // Written down on the patient's record, by whoever saved the bed, and the bed's own change is written down as before.
+        $line = $roomLines()->sole();
+        $this->assertSame([$now['patient_id'], 'Admission', $now['id'], $admin->id], [$line->patient_id, $line->subject_type, $line->subject_id, $line->user_id]);
+        $this->assertSame("IPD {$now['ipd_no']}: Room 12 added to the bed history: General Ward · Bed 5 was given that room in Setup", $line->summary);
+        $this->assertSame('Changed an IPD case', AuditLog::words($line)['action']);
+        $this->assertSame('Changed: ipd / beds · 5', AuditLog::where('action', 'change')->latest('id')->value('summary'));
+
+        // A room recorded there stays as it was: renumbered, cleared, or saved again, nothing more is written.
+        $this->putJson("/api/ipd/beds/{$five->id}", ['ward' => 'General Ward', 'room' => '14', 'bed_no' => '5', 'daily_charge' => 800])->assertOk();
+        $this->putJson("/api/ipd/beds/{$five->id}", ['ward' => 'General Ward', 'room' => null, 'bed_no' => '5', 'daily_charge' => 800])->assertOk()->assertJsonPath('room', null);
+        $this->assertSame('12', $room($now, 0));
+        // A save that leaves the room out writes nothing either.
+        $this->putJson("/api/ipd/beds/{$six->id}", ['ward' => 'General Ward', 'bed_no' => '6', 'daily_charge' => 900])->assertOk();
+        $this->assertNull($room($beside, 0));
+        $this->assertSame(1, $roomLines()->count());
+
+        // A stay that has ended keeps its history as it was, even for the bed it ended in.
+        Sanctum::actingAs($this->desk);
+        $this->postJson("/api/ipd/admissions/{$moved['id']}/discharge", ['status' => 'discharged', 'discharged_at' => '2026-11-24 10:00'])->assertOk();
+        Sanctum::actingAs($admin);
+        $this->putJson("/api/ipd/beds/{$seven->id}", ['ward' => 'General Ward', 'room' => '16', 'bed_no' => '7', 'daily_charge' => 800])->assertOk();
+        $this->assertSame([null, null], [$room($moved, 0), $room($moved, 1)]);
+        // The patient in bed 6 is given its room when bed 6 is.
+        $this->putJson("/api/ipd/beds/{$six->id}", ['ward' => 'General Ward', 'room' => '15', 'bed_no' => '6', 'daily_charge' => 900])->assertOk();
+        $this->assertSame('15', $room($beside, 0));
+        $this->assertSame(2, $roomLines()->count());
     }
 
     public function test_telugu_is_issued_only_once_the_hospital_has_entered_all_of_it(): void
