@@ -5,6 +5,7 @@ import { HospitalGstin, PaperBar, PaperFooter, PaperHeader } from '../components
 import { paperClass, useAutoPrint, usePrintPaper } from '../printPaper'
 import { modeLabel, rupees, fullName, stampDate } from '../format'
 import type { Bill } from '../types'
+import { BillSummary } from '../components/BillSummary'
 
 /** A plain receipt page meant for the printer; opens the print dialog once loaded. */
 export function BillPrint() {
@@ -74,28 +75,18 @@ export function BillPrint() {
         </tbody>
       </table>
 
-      <dl className="totals">
-        <dt>Subtotal</dt>
-        <dd>{rupees(bill.subtotal)}</dd>
-        {bill.tax > 0 && (
-          <>
-            <dt>GST</dt>
-            <dd>{rupees(bill.tax)}</dd>
-          </>
-        )}
-        {bill.discount > 0 && (
-          <>
-            <dt>Discount</dt>
-            <dd>−{rupees(bill.discount)}</dd>
-          </>
-        )}
-        <dt className="strong">Total</dt>
-        <dd className="strong">{rupees(bill.total)}</dd>
-        <dt>Paid</dt>
-        <dd>{rupees(bill.paid)}</dd>
-        <dt className="strong">Balance due</dt>
-        <dd className="strong">{rupees(bill.due)}</dd>
-      </dl>
+      <BillSummary
+        money={{
+          charges: bill.subtotal,
+          tax: bill.tax,
+          discount: bill.discount,
+          total: bill.total,
+          paid: bill.paid,
+          refunded: bill.payments.filter((p) => p.type === 'refund').reduce((sum, p) => sum + p.amount, 0),
+          fromDeposit: bill.payments.filter((p) => p.type === 'payment' && p.mode === 'deposit').reduce((sum, p) => sum + p.amount, 0),
+          due: bill.due,
+        }}
+      />
 
       {bill.payments.length > 0 && (
         <p className="receipt-payments">

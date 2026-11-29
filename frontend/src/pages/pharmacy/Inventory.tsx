@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useLoadOnChange } from '../../loading'
-import { api } from '../../api'
+import { api, shownOnScreen } from '../../api'
 import { useAuth } from '../../auth'
 import { PharmacyTabs } from '../../components/PharmacyTabs'
 import { daysUntil, downloadCsv, expiryLabel, placeLabel, rupees, today } from '../../format'
@@ -9,6 +9,8 @@ import type { StockBatch } from '../../types'
 import { AddStockPopup, DetailsPopup, QuantityPopup } from './StockEdits'
 import { MedicineLink } from '../../components/MedicineLink'
 import { useListCards } from '../../listCards'
+import { useFreshness } from '../../freshness'
+import { FreshnessNote } from '../../components/FreshnessNote'
 
 type SortBy = 'medicine' | 'batch' | 'expiry' | 'units'
 const text = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
@@ -53,9 +55,12 @@ export function PharmacyInventory() {
     api.get<{ counts: { zero: number } }>('/pharmacy/inventory').then((res) => setZero(res.data.counts.zero))
   }, [])
 
+  // How current the stock list is, for the search chosen: a failed load says so over the list.
+  const fresh = useFreshness(`${query.trim()}|${showEmpty}`)
+  const { track } = fresh
   const load = useCallback(() => {
-    api.get<StockBatch[]>('/pharmacy/stock', { params: { q: query.trim() || undefined, show_empty: showEmpty ? 1 : undefined } }).then((res) => setBatches(res.data))
-  }, [query, showEmpty])
+    void track(api.get<StockBatch[]>('/pharmacy/stock', { params: { q: query.trim() || undefined, show_empty: showEmpty ? 1 : undefined }, ...shownOnScreen }).then((res) => setBatches(res.data)))
+  }, [query, showEmpty, track])
 
   // At once when the screen opens; after a short pause when a search or filter changes.
   useLoadOnChange(load)
@@ -162,6 +167,7 @@ export function PharmacyInventory() {
           </div>
           {cut && <p className="form-error">Only the first 3,000 batches are shown, so this total and the export are not the whole stock. Type a medicine name to narrow the list.</p>}
           {notice && <p className="notice">{notice}</p>}
+          <FreshnessNote fresh={fresh} what="the stock list" onRetry={load} />
           <div ref={listBox} className={`table-wrap ${cards ? 'as-cards' : 'sticky-head'}`}>
             {/* Names and what they contain wrap, and the type is a size smaller, so the whole row fits the screen. */}
             <table className="inventory-table">
@@ -177,8 +183,9 @@ export function PharmacyInventory() {
                   {canEdit && <th className="stock-actions">Change</th>}
                 </tr>
               </thead>
-              <tbody>
-                {rows.map((b) => {
+              {/* A list loaded for another search is dimmed while this one loads, and not shown if it fails. */}
+              <tbody className={fresh.showingOther ? 'stale' : ''} aria-busy={fresh.showingOther}>
+                {(fresh.hideRows ? [] : rows).map((b) => {
                   const days = daysUntil(b.expiry)
                   return (
                     <tr key={b.id} className={`static ${b.units_in_stock === 0 ? 'faded' : ''} ${editing?.batch.id === b.id ? 'selected' : ''}`}>
@@ -229,10 +236,24 @@ export function PharmacyInventory() {
                     </tr>
                   )
                 })}
-                {batches && rows.length === 0 && (
+                {batches && !fresh.hideRows && rows.length === 0 && (
                   <tr className="empty">
                     <td colSpan={canEdit ? 8 : 7}>
-                      {batches.length === 0 ? 'No stock found. Stock comes in through purchase invoices or with “Add stock”.' : tab === 'low' ? 'Nothing is running low.' : 'Nothing expires in the next 90 days.'}
+                      {/* Nothing matching what was typed is not the same as nothing in stock. */}
+                      {query.trim() ? (
+                        <>
+                          No medicine or batch matches “{query.trim()}”{tab !== 'all' ? ' under this tab' : ''}.{' '}
+                          <button type="button" className="link" onClick={() => setQuery('')}>
+                            Clear the search
+                          </button>
+                        </>
+                      ) : batches.length === 0 ? (
+                        'No stock found. Stock comes in through purchase invoices or with “Add stock”.'
+                      ) : tab === 'low' ? (
+                        'Nothing is running low.'
+                      ) : (
+                        'Nothing expires in the next 90 days.'
+                      )}
                     </td>
                   </tr>
                 )}

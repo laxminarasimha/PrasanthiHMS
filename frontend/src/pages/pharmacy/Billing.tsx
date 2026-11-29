@@ -16,6 +16,7 @@ import { EarlierDate } from '../../components/EarlierDate'
 import { BillLink, IpdLink } from '../../components/RecordLinks'
 import { fillFromBatches, shortOf, visitOf, type CardTag } from './rxFill'
 import { ask } from '../../questions'
+import { BillSummary } from '../../components/BillSummary'
 
 type Line = {
   batchId: number
@@ -450,14 +451,9 @@ export function PharmacyBilling() {
   const setLine = (batchId: number, key: 'quantity' | 'discount', value: string) =>
     setLines((rows) => rows.map((r) => (r.batchId === batchId ? { ...r, [key]: value } : r)))
 
-  // Reprints the last bill made today, for the customer who comes back to the counter for a copy.
-  const printPrevious = async () => {
-    setError('')
-    const res = await api.get<PharmacySale[]>('/pharmacy/sales')
-    const last = [...res.data].sort((a, b) => b.id - a.id)[0]
-    if (last) window.open(`/pharmacy/bills/${last.id}/print`, '_blank')
-    else setError('No pharmacy bill has been made today yet. Older bills can be printed from All bills.')
-  }
+  // The last bill made today, for the customer who comes back to the counter for a copy. Its link names it (number,
+  // customer, amount) before it is pressed, so the copy printed is the one meant, never the bill being typed.
+  const previous = todays?.find((s) => !s.voided_at) ?? null
 
   // The day the medicines were given, when a bill that was missed is entered later. Money taken with it counts on that
   // day too. Only a day chosen on purpose is kept: otherwise it is today, read from the clock each time, so a counter
@@ -835,19 +831,25 @@ export function PharmacyBilling() {
 
         <aside className="card panel narrow">
           <h2>Bill summary</h2>
-          <dl className="totals">
-            <dt>Items</dt>
-            <dd>{lines.length}</dd>
-            <dt>Amount</dt>
-            <dd>{rupees(Math.round(subtotal * 100) / 100)}</dd>
-            <dt>Discount</dt>
-            <dd>
-              <BillDiscountBox value={discount} onChange={setDiscount} subtotal={subtotal} />
-            </dd>
-            <dt className="strong">Bill amount</dt>
-            <dd className="strong bill-total">{rupees(total)}</dd>
-          </dl>
-          <p className="muted small">Prices include GST. The bill is rounded to the nearest rupee.</p>
+          <p className="muted small">
+            {lines.length} {lines.length === 1 ? 'medicine' : 'medicines'} · prices include GST · rounded to the nearest rupee
+          </p>
+          {/* The discount is typed here, apart from the figures, which only add up what is on the bill. */}
+          <div className="discount-row">
+            <span className="field-label">Bill discount</span>
+            <BillDiscountBox value={discount} onChange={setDiscount} subtotal={subtotal} />
+          </div>
+          <BillSummary
+            draft
+            money={{
+              charges: Math.round(subtotal * 100) / 100,
+              discount: discountAmount,
+              roundOff: Math.round((total - (subtotal - discountAmount)) * 100) / 100,
+              total,
+              paid: 0,
+              due: total,
+            }}
+          />
 
           {toIpd && (
             <div className="tile gap-top ipd-tile">
@@ -916,9 +918,15 @@ export function PharmacyBilling() {
             <button type="button" className="link" onClick={async () => (lines.length === 0 || (await ask({ title: 'Clear this bill?', body: 'The medicines on it will be taken off.', yes: 'Clear the bill', danger: true }))) && reset()}>
               Clear bill
             </button>
-            <button type="button" className="link" onClick={printPrevious}>
-              Print previous bill
-            </button>
+            {previous ? (
+              <a className="link" href={`/pharmacy/bills/${previous.id}/print`} target="_blank" rel="noreferrer" title="Prints a copy of that bill as it was saved. The bill being typed is not saved or printed.">
+                Print previous bill: {previous.bill_no} · {previous.customer_name} · {rupees(previous.total)}
+              </a>
+            ) : (
+              <span className="muted small" title="Older bills are printed from All bills.">
+                No bill made today yet to print again
+              </span>
+            )}
           </div>
         </aside>
       </form>

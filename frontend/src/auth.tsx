@@ -77,7 +77,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const onShow = () => {
       if (document.visibilityState !== 'visible' || !getToken() || Date.now() - asked < 120000) return
       asked = Date.now()
-      api.get<User>('/me').then((res) => setUser(res.data)).catch(() => undefined)
+      api.get<User>('/me', { quiet: true }).then((res) => setUser(res.data)).catch(() => undefined)
     }
     document.addEventListener('visibilitychange', onShow)
     window.addEventListener('focus', onShow)
@@ -94,7 +94,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const ask = () => {
       if (!getToken() || Date.now() - last < 5000) return
       last = Date.now()
-      api.get<User>('/me').then((res) => setUser(res.data)).catch(() => undefined)
+      api.get<User>('/me', { quiet: true }).then((res) => setUser(res.data)).catch(() => undefined)
     }
     const stop = onRefused(ask)
     const timer = window.setInterval(() => document.visibilityState === 'visible' && ask(), 60000)

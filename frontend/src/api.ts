@@ -55,17 +55,48 @@ api.defaults.adapter = (config) => {
   return sent
 }
 
-// Most screens simply stay empty when the list they asked for does not arrive, which looks the same as "nothing here".
-// So every failed load is also reported here, and the app says so in one place until a load works again.
-type TroubleListener = (failing: boolean) => void
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /**
+     * The screen says itself when this load fails (a note over its list, with the time it is from and Try again, see
+     * freshness.ts), so the app-wide notice leaves it out.
+     */
+    shownOnScreen?: boolean
+    /** A check made in the background (who is signed in, the To do count): a failed one is not news on any screen. */
+    quiet?: boolean
+  }
+}
+
+/** For a load whose failure the screen shows itself: `api.get(url, { params, ...shownOnScreen })`. */
+export const shownOnScreen = { shownOnScreen: true } as const
+
+// Many screens simply stay empty when the list they asked for does not arrive, which looks the same as "nothing
+// here". So a failed load is also reported here, and the app says so in one place. Each address that failed is
+// remembered until a load of that same address works again (or the person moves to another screen), so a
+// background check that worked can never hide a list that did not arrive, nor one that failed leave the notice up
+// beside a list that did.
+type TroubleListener = (since: number | null) => void
 const troubleListeners = new Set<TroubleListener>()
+const failing = new Map<string, number>()
+const tellTrouble = () => {
+  const since = failing.size ? Math.min(...failing.values()) : null
+  troubleListeners.forEach((tell) => tell(since))
+}
 export const onLoadTrouble = (listener: TroubleListener) => {
   troubleListeners.add(listener)
+  listener(failing.size ? Math.min(...failing.values()) : null)
   return () => {
     troubleListeners.delete(listener)
   }
 }
+/** A new screen starts with a clean slate: what failed on the last one is not this one's business. */
+export const clearLoadTrouble = () => {
+  if (!failing.size) return
+  failing.clear()
+  tellTrouble()
+}
 const isRead = (method?: string) => (method ?? 'get').toLowerCase() === 'get'
+const addressOf = (url?: string) => (url ?? '').split('?')[0]
 
 // The server refusing something as "not allowed" usually means this person's permissions were changed while they
 // were signed in. Whoever keeps the signed-in person's details listens here and asks the server afresh, so the
@@ -80,7 +111,7 @@ export const onRefused = (listener: () => void) => {
 
 api.interceptors.response.use(
   (response) => {
-    if (isRead(response.config.method)) troubleListeners.forEach((tell) => tell(false))
+    if (isRead(response.config.method) && failing.delete(addressOf(response.config.url))) tellTrouble()
     return response
   },
   (error: AxiosError) => {
@@ -95,8 +126,10 @@ api.interceptors.response.use(
     }
     if (error.response?.status === 403) refusedListeners.forEach((tell) => tell())
     // No answer at all, or the server itself failing. A refusal (not allowed, not found) is the screen's own business.
-    if (!axios.isCancel(error) && isRead(error.config?.method) && (!error.response || error.response.status >= 500)) {
-      troubleListeners.forEach((tell) => tell(true))
+    const config = error.config
+    if (!axios.isCancel(error) && isRead(config?.method) && (!error.response || error.response.status >= 500) && !config?.quiet && !config?.shownOnScreen) {
+      failing.set(addressOf(config?.url), Date.now())
+      tellTrouble()
     }
     return Promise.reject(error)
   },

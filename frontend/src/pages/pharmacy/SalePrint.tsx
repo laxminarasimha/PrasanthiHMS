@@ -5,6 +5,7 @@ import { HospitalGstin, PaperBar, PaperFooter, PaperHeader } from '../../compone
 import { paperClass, useAutoPrint, usePrintPaper } from '../../printPaper'
 import { clock, expiryLabel, longDate, modeLabel, rupees } from '../../format'
 import type { PharmacySale } from '../../types'
+import { BillSummary } from '../../components/BillSummary'
 
 /** The pharmacy bill handed to the customer; opens the print dialog once loaded. */
 export function PharmacySalePrint() {
@@ -90,38 +91,20 @@ export function PharmacySalePrint() {
         </tbody>
       </table>
 
-      <dl className="totals">
-        <dt>Amount</dt>
-        <dd>{rupees(sale.subtotal)}</dd>
-        {sale.discount > 0 && (
-          <>
-            <dt>Discount</dt>
-            <dd>−{rupees(sale.discount)}</dd>
-          </>
-        )}
-        {sale.round_off !== 0 && (
-          <>
-            <dt>Round off</dt>
-            <dd>{sale.round_off > 0 ? '+' : '−'}{rupees(Math.abs(sale.round_off))}</dd>
-          </>
-        )}
-        <dt className="strong">Bill amount</dt>
-        <dd className="strong">{rupees(sale.total)}</dd>
-        {sale.returned > 0 && (
-          <>
-            <dt>Returned</dt>
-            <dd>−{rupees(sale.returned)}</dd>
-          </>
-        )}
-        <dt>Paid ({modeLabel(sale.payment_mode)})</dt>
-        <dd>{rupees(sale.paid)}</dd>
-        {sale.due > 0 && (
-          <>
-            <dt className="strong">Balance due</dt>
-            <dd className="strong">{rupees(sale.due)}</dd>
-          </>
-        )}
-      </dl>
+      <BillSummary
+        paidBy={sale.paid > 0 ? modeLabel(sale.payment_mode) : undefined}
+        money={{
+          charges: sale.subtotal,
+          discount: sale.discount,
+          roundOff: sale.round_off,
+          total: sale.total,
+          returned: sale.returned,
+          paid: sale.paid,
+          refunded: (sale.payments ?? []).filter((p) => p.type === 'refund').reduce((sum, p) => sum + p.amount, 0),
+          onIpd: sale.ipd_transfer,
+          due: sale.due,
+        }}
+      />
       <p className="receipt-payments">
         Includes GST of {rupees(sale.tax)} (CGST {rupees(Math.round(sale.tax * 50) / 100)} + SGST {rupees(Math.round(sale.tax * 50) / 100)}).
       </p>

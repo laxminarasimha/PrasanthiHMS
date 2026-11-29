@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { api } from '../api'
+import { api, shownOnScreen } from '../api'
 import { useAuth } from '../auth'
 import { DoctorTabs } from '../components/DoctorTabs'
 import { PatientSearch } from '../components/PatientSearch'
@@ -12,6 +12,8 @@ import { DoctorLink } from '../components/DoctorLink'
 import { FromApp } from '../components/FromApp'
 import { dayIn, useKeptInAddress } from '../rangeInAddress'
 import { useListCards } from '../listCards'
+import { useFreshness } from '../freshness'
+import { FreshnessNote } from '../components/FreshnessNote'
 
 /** Minutes since the patient arrived, shown only while they are still waiting. */
 function waiting(entry: QueueEntry, now: number) {
@@ -38,14 +40,19 @@ export function DoctorQueue() {
   const [reps, setReps] = useState<string[]>([])
   const navigate = useNavigate()
 
+  // How current the queue is, for the day and doctor chosen: a failed load says so over the list.
+  const fresh = useFreshness(`${date}|${doctorId}`)
+  const { track } = fresh
   const load = useCallback(() => {
-    api.get<QueueEntry[]>('/doctor/queue', { params: { date, doctor_id: doctorId || undefined } }).then((res) => {
-      setQueue(res.data)
-      setNow(Date.now())
-    })
+    void track(
+      api.get<QueueEntry[]>('/doctor/queue', { params: { date, doctor_id: doctorId || undefined }, ...shownOnScreen }).then((res) => {
+        setQueue(res.data)
+        setNow(Date.now())
+      }),
+    )
     // Medical representatives who came to meet this doctor and are still waiting.
     if (isDoctor) api.get<{ id: number; rep?: { name: string; company?: { name: string } } }[]>('/reps/waiting').then((res) => setReps(res.data.map((v) => [v.rep?.name, v.rep?.company?.name].filter(Boolean).join(' of ')))).catch(() => undefined)
-  }, [date, doctorId, isDoctor])
+  }, [date, doctorId, isDoctor, track])
 
   // Refresh every half minute so new arrivals from the front desk show up on their own.
   useEffect(() => {
@@ -123,6 +130,7 @@ export function DoctorQueue() {
           {reps.join(', ')}. <Link to="/reps">See them, or ask them to come another day</Link>
         </p>
       )}
+      <FreshnessNote fresh={fresh} what="the queue" onRetry={load} />
       <div ref={listBox} className={`table-wrap ${cards ? 'as-cards' : 'sticky-head'}`}>
         <table className="queue-table">
           <thead>
@@ -138,8 +146,9 @@ export function DoctorQueue() {
               <th />
             </tr>
           </thead>
-          <tbody>
-            {shown?.map((q) => (
+          {/* A queue loaded for another day or doctor is dimmed while this one loads, and not shown if it fails. */}
+          <tbody className={fresh.showingOther ? 'stale' : ''} aria-busy={fresh.showingOther}>
+            {(fresh.hideRows ? [] : shown)?.map((q) => (
               <tr key={q.id} className={`static ${q.status === 'booked' ? 'not-here' : ''} ${q.status === 'reviewed' ? 'done' : ''}`}>
                 <td className="mono time">
                   {clock(q.scheduled_at)}
@@ -180,12 +189,17 @@ export function DoctorQueue() {
                 </td>
               </tr>
             ))}
-            {queue && queue.length > 0 && shown?.length === 0 && (
+            {queue && !fresh.hideRows && queue.length > 0 && shown?.length === 0 && (
               <tr className="empty">
-                <td colSpan={isDoctor ? 8 : 9}>No patient matches that search.</td>
+                <td colSpan={isDoctor ? 8 : 9}>
+                  No patient matches “{search.trim()}”.{' '}
+                  <button type="button" className="link" onClick={() => setSearch('')}>
+                    Clear the search
+                  </button>
+                </td>
               </tr>
             )}
-            {queue && queue.length === 0 && (
+            {queue && !fresh.hideRows && queue.length === 0 && (
               <tr className="empty">
                 <td colSpan={isDoctor ? 8 : 9}>No patients for this day yet. Appointments booked at the front desk appear here, or start one with “New visit”.</td>
               </tr>

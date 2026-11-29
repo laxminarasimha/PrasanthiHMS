@@ -206,6 +206,9 @@ a.tile { color: inherit; text-decoration: none; }
 @media print { .place-progress { display: none; } }
 /* Rows that answer the previous search, while the new one is on its way: greyed, and not clickable. */
 tbody.stale { opacity: 0.4; pointer-events: none; transition: opacity 0.15s; }
+/* A list whose last update failed (components/FreshnessNote.tsx): kept on screen, with the time it is from. Calm,
+   not an alarm: the list is still worth reading, it is just not new. */
+.stale-note { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--accent-line); border-left: 4px solid var(--accent); border-radius: 8px; background: var(--accent-soft); color: var(--text); }
 .searching { white-space: nowrap; font-size: 0.9rem; }
 .searching::before { content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; border: 2px solid var(--brand-line); border-top-color: var(--brand); border-radius: 50%; animation: turn 0.8s linear infinite; }
 .first-load tbody tr.empty td { font-size: 0; }
@@ -464,6 +467,16 @@ table.compact th, table.compact td { padding: 6px 6px; white-space: normal; }
 .totals dt.strong, .totals dd.strong { color: var(--text); font-size: 1.05rem; }
 .totals dd.due { color: var(--danger); }
 .totals dd.settled { color: var(--ok); }
+/* A bill's money (components/BillSummary.tsx): a line above the total and above what is due, so the two figures a
+   person looks for stand apart from the lines that make them up. */
+.bill-summary { column-gap: 0; }
+.bill-summary dd { padding-left: 16px; }
+.bill-summary dt.sum-line, .bill-summary dd.sum-line { border-top: 1px solid var(--border); padding-top: 8px; }
+.bill-summary dd small.block { font-size: 0.78rem; font-weight: 400; }
+.receipt .bill-summary dt.sum-line, .receipt .bill-summary dd.sum-line { border-top-color: #999; padding-top: 4px; }
+/* The box a bill discount is typed in, apart from the figures it changes. */
+.discount-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 16px 0 0; }
+.discount-row .field-label { margin: 0; }
 .panel-foot.between { justify-content: space-between; align-items: center; }
 .history { list-style: none; margin: 0; padding: 0; }
 .history li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--border); }
