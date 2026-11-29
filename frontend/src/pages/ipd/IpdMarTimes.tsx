@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { api, fieldErrors, type FieldErrors } from '../../api'
 import { useAuth } from '../../auth'
 import { today } from '../../format'
+import { useUnsaved } from '../../unsaved'
 import { addDays, shortDate, slotWord } from './chartClock'
 import type { MedicineTimes, MedicineTimesSave } from './marTypes'
 
@@ -47,9 +48,12 @@ export function IpdMarTimes() {
       .catch(() => undefined)
   }, [])
 
+  // Times ticked and not saved are asked about before the page is left, as any half-filled form is.
+  const changed = Boolean(saved && times && !sameAs(times, saved))
+  useUnsaved(changed, 'The medicine chart times are not saved yet. Leave without saving them?')
+
   if (!saved || !times) return null
 
-  const changed = !sameAs(times, saved)
   // The next chart day by this computer's date: the server answers with the day itself once saved.
   const from = saved.from ?? addDays(today(), 1)
   const toggle = (key: 'od' | 'bd' | 'tds' | 'qid', column: string) => {

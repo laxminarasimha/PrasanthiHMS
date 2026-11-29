@@ -2,6 +2,9 @@ import { useState, type FormEvent } from 'react'
 import { api, type FieldErrors } from '../../api'
 import { ChoiceChips } from '../../components/ChoiceChips'
 import { Popup } from '../../components/Popup'
+import { ask } from '../../questions'
+import { useSendOnce } from '../../sendOnce'
+import { useUnsaved } from '../../unsaved'
 import { addDays, roundClock, shortDate, slotWord } from './chartClock'
 import { asking, cellOf, type BedsideChart, type Sent } from './marGrid'
 import type { Mar, OrderBody } from './marTypes'
@@ -52,7 +55,13 @@ export function OrderForm({ mar, telephone, caseDoctor, url, before, send, onClo
   const [note, setNote] = useState('')
   const [doctorId, setDoctorId] = useState('')
   const [errors, setErrors] = useState<FieldErrors>({})
-  const [saving, setSaving] = useState(false)
+  // Sent once, however quickly Save is pressed twice (or Enter in a box).
+  const [saving, once] = useSendOnce()
+
+  // A half-written order is not lost by leaving the page (Back, a notice tapped, closing the tab) without being asked,
+  // as with any half-filled form; the window itself asks before Close, Escape or a click outside lose it.
+  const started = [title, dose, route, frequency, days, lastDay, note, doctorId].some((v) => v.trim() !== '') || ticks.length > 0 || timing !== '' || eachTime
+  useUnsaved(started, telephone ? 'This telephone order is not saved yet. Leave without saving it?' : 'This order is not saved yet. Leave without saving it?')
 
   const medicine = telephone || kind === 'medicine'
   const columns = mar?.columns ?? []
@@ -122,7 +131,19 @@ export function OrderForm({ mar, telephone, caseDoctor, url, before, send, onClo
     }
     if (telephone && !doctorId) missing.telephone_doctor_id = 'Choose the doctor who gave this order by telephone.'
     if (Object.keys(missing).length) return setErrors(missing)
-    if (medicine && timing === 'none' && !window.confirm('Nothing will ever be shown as due for this medicine. Save it without set times?')) return
+    // Asked in the app's own box: an order with no set times is never chased by the chart, To do or the Ward view.
+    if (
+      medicine &&
+      timing === 'none' &&
+      !(await ask({
+        title: 'Save it without set times?',
+        sub: title.trim(),
+        body: 'Nothing will ever be shown as due for this medicine: the nurses record each dose by hand.',
+        yes: 'Save without set times',
+        no: 'Go back',
+      }))
+    )
+      return
 
     const body: OrderBody = { kind: medicine ? 'medicine' : 'instruction', title: title.trim(), instructions: note.trim() || null }
     if (medicine) {
@@ -138,10 +159,10 @@ export function OrderForm({ mar, telephone, caseDoctor, url, before, send, onClo
       }
       if (telephone) body.telephone_doctor_id = Number(doctorId)
     }
-    setSaving(true)
     setErrors({})
-    const sent = await send(() => api.post(`${url}/orders`, body))
-    setSaving(false)
+    const sent = await once(() => send(() => api.post(`${url}/orders`, body)))
+    // One already on its way: this press writes nothing more.
+    if (!sent) return
     if (!sent.ok) return setErrors(sent.errors)
     onSaved(savedWords(sent.chart))
   }

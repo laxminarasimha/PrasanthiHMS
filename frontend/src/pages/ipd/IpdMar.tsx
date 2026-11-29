@@ -4,6 +4,8 @@ import { ChoiceChips } from '../../components/ChoiceChips'
 import { Popup } from '../../components/Popup'
 import { clock, nowLocal } from '../../format'
 import { useNotice } from '../../notices'
+import { ask, type Question } from '../../questions'
+import { useSendOnce } from '../../sendOnce'
 import { addDays, at, inputValue, serverMs, serverStamp, shortDate, slotWord, stamp, whenAt } from './chartClock'
 import { OrderForm } from './OrderForm'
 import {
@@ -43,6 +45,19 @@ const UNITS = ['units', 'ml', 'mg', 'mcg', 'g'].map((u) => ({ value: u, label: u
 /** How often the chart is read again while it is open and in view. */
 const LOOK_EVERY_MS = 2 * 60 * 1000
 
+/**
+ * Asked, in the app's own box, before one's own entry is taken off the chart: the medicine and the entry as the chart
+ * says it, so the right one is removed. It starts on the button that keeps it.
+ */
+const removeQuestion = (d: MarDose, title: string, day: string): Question => ({
+  title: 'Remove this entry?',
+  sub: `${title} · ${entryLine(d, day)}`,
+  body: 'Only do this if it was entered by mistake.',
+  yes: 'Remove the entry',
+  no: 'Keep it',
+  danger: true,
+})
+
 /** What a tap opened: a cell of a day, the as-needed doses of a day, a dose at no set time, or one written by hand when the chart could not be worked out. */
 type Target = { kind: 'cell'; orderId: number; day: string; slot: string } | { kind: 'prn'; orderId: number; day: string } | { kind: 'free'; orderId: number; day: string } | { kind: 'plain'; orderId: number }
 
@@ -75,7 +90,8 @@ export function IpdMar({ chart, url, offset, write, canOrder, canTelephone, user
   const [notice, setNotice] = useState('')
   // A confirm, stop or removal that was refused: shown by the order it was about, not only at the top.
   const [failure, setFailure] = useState<{ orderId: number; message: string } | null>(null)
-  const [busy, setBusy] = useState(0)
+  // The confirm, stop or removal on its way ("confirm-3", "stop-3", "entry-50"), drawn on its button; null when none is.
+  const [busy, setBusy] = useState<string | null>(null)
   // The server's time of the answer shown when a later look failed: "Not updated since …" until a look works again.
   const [staleAt, setStaleAt] = useState<string | null>(null)
 
@@ -160,28 +176,52 @@ export function IpdMar({ chart, url, offset, write, canOrder, canTelephone, user
     if (!wrote) void look()
   }
 
-  /** Confirming a telephone order, or stopping an order: the whole chart comes back, or the reason it did not. */
-  const act = async (orderId: number, request: () => Promise<{ data: BedsideChart }>, done: string) => {
+  // One confirm, stop or removal on its way at a time: a second press, however quick, sends nothing more, even in the
+  // moment before the buttons are drawn as busy.
+  const sending = useRef(false)
+  /** Sends one of them, with `which` drawn as busy on its button meanwhile; null if one was already on its way. */
+  const sendOne = async (which: string, request: () => Promise<{ data: BedsideChart }>): Promise<Sent | null> => {
+    if (sending.current) return null
+    sending.current = true
     setFailure(null)
     setNotice('')
-    setBusy(orderId)
-    const sent = await send(request)
-    setBusy(0)
+    setBusy(which)
+    try {
+      return await send(request)
+    } finally {
+      sending.current = false
+      setBusy(null)
+    }
+  }
+
+  /** Confirming a telephone order, or stopping an order: the whole chart comes back, or the reason it did not. */
+  const act = async (orderId: number, which: string, request: () => Promise<{ data: BedsideChart }>, done: string) => {
+    const sent = await sendOne(which, request)
+    if (!sent) return
     if (sent.ok) setNotice(done)
     else setFailure({ orderId, message: sent.errors.order ?? Object.values(sent.errors)[0] ?? 'Could not save.' })
   }
-  const confirmOrder = (o: MarOrder) => act(o.id, () => api.post(`${url}/orders/${o.id}/confirm`), `Telephone order confirmed: ${o.title}.`)
-  const stopOrder = (o: { id: number; title: string }) => window.confirm(`Stop "${o.title}"? It stays on the chart as stopped.`) && act(o.id, () => api.post(`${url}/orders/${o.id}/stop`), `${o.title} stopped.`)
+  const confirmOrder = (o: MarOrder) => act(o.id, `confirm-${o.id}`, () => api.post(`${url}/orders/${o.id}/confirm`), `Telephone order confirmed: ${o.title}.`)
+  /** Stopping cannot be taken back (to go on, the order is written again), so it is asked first, in the app's own box. */
+  const stopOrder = async (o: { id: number; title: string; kind?: string; dose?: string | null; route?: string | null; frequency?: string | null; dose_each_time?: boolean | null }) => {
+    const medicine = o.kind !== 'instruction'
+    const stop = await ask({
+      title: `Stop "${o.title}"?`,
+      sub: medicine ? orderLine({ dose: o.dose ?? null, route: o.route ?? null, frequency: o.frequency ?? null, dose_each_time: Boolean(o.dose_each_time) }) || undefined : undefined,
+      body: medicine ? 'It stays on the chart as stopped, and no more of its doses are asked for. To give it again, write a new order.' : 'It stays on the chart as stopped.',
+      yes: medicine ? 'Stop the medicine' : 'Stop the instruction',
+      no: 'Keep it',
+      danger: true,
+    })
+    if (stop) await act(o.id, `stop-${o.id}`, () => api.post(`${url}/orders/${o.id}/stop`), `${o.title} stopped.`)
+  }
 
   /** Takes back one's own entry made today, entered by mistake. An older day shown is read again afterwards. */
-  const removeEntry = async (d: MarDose, orderId: number, date: string) => {
-    if (!window.confirm('Remove this entry? Only do this if it was entered by mistake.')) return
-    setFailure(null)
-    setNotice('')
-    setBusy(-d.id)
-    const sent = await send(() => api.delete(`${url}/doses/${d.id}`))
-    setBusy(0)
-    if (!sent.ok) setFailure({ orderId, message: sent.errors.entry ?? Object.values(sent.errors)[0] ?? 'Could not remove it.' })
+  const removeEntry = async (d: MarDose, order: { id: number; title: string }, date: string) => {
+    if (!(await ask(removeQuestion(d, order.title, date)))) return
+    const sent = await sendOne(`entry-${d.id}`, () => api.delete(`${url}/doses/${d.id}`))
+    if (!sent) return
+    if (!sent.ok) setFailure({ orderId: order.id, message: sent.errors.entry ?? Object.values(sent.errors)[0] ?? 'Could not remove it.' })
     else if (mar && !mar.days.some((x) => x.date === date)) loadDay(date)
   }
   const failed = (orderId: number) =>
@@ -235,8 +275,8 @@ export function IpdMar({ chart, url, offset, write, canOrder, canTelephone, user
                   </span>
                 </span>
                 {canOrder && chart.open && (
-                  <button className="link danger" disabled={busy === o.id} onClick={() => stopOrder(o)}>
-                    Stop
+                  <button className="link danger" disabled={busy !== null} onClick={() => void stopOrder(o)}>
+                    {busy === `stop-${o.id}` ? 'Stopping…' : 'Stop'}
                   </button>
                 )}
               </div>
@@ -346,7 +386,7 @@ export function IpdMar({ chart, url, offset, write, canOrder, canTelephone, user
   }
   const waiting = unconfirmed(mar)
   const rows = dayMar ? rowsOf(dayMar, shownDay) : []
-  const canTap = write && busy === 0
+  const canTap = write && busy === null
 
   return (
     <div className="mar">
@@ -368,8 +408,8 @@ export function IpdMar({ chart, url, offset, write, canOrder, canTelephone, user
                   </small>
                 </span>
                 {mayConfirm(o, userId, canOrder) && (
-                  <button type="button" className="btn primary small-btn" disabled={busy === o.id} onClick={() => confirmOrder(o)}>
-                    {busy === o.id ? 'Confirming…' : 'Confirm'}
+                  <button type="button" className="btn primary small-btn" disabled={busy !== null} onClick={() => void confirmOrder(o)}>
+                    {busy === `confirm-${o.id}` ? 'Confirming…' : 'Confirm'}
                   </button>
                 )}
                 {failed(o.id)}
@@ -437,13 +477,13 @@ export function IpdMar({ chart, url, offset, write, canOrder, canTelephone, user
             today={today}
             canTap={canTap}
             canStop={canOrder && chart.open && !order.stopped_at}
-            confirming={busy === order.id}
+            busy={busy}
             mayConfirmIt={mayConfirm(order, userId, canOrder)}
             failure={failed(order.id)}
             onTap={setTarget}
-            onConfirm={() => confirmOrder(order)}
-            onStop={() => stopOrder(order)}
-            onRemove={(d) => void removeEntry(d, order.id, shownDay)}
+            onConfirm={() => void confirmOrder(order)}
+            onStop={() => void stopOrder(order)}
+            onRemove={(d) => void removeEntry(d, order, shownDay)}
           />
         ))}
 
@@ -462,7 +502,8 @@ type RowProps = {
   today: string
   canTap: boolean
   canStop: boolean
-  confirming: boolean
+  /** The confirm, stop or removal on its way on this chart, if any: its button says so, and the others wait. */
+  busy: string | null
   mayConfirmIt: boolean
   /** A confirm, stop or removal for this medicine that was refused, in the server's words. */
   failure: ReactNode
@@ -473,7 +514,7 @@ type RowProps = {
 }
 
 /** One medicine on one day: what the doctor wrote, when it was last given, and the day's cells. */
-function MedicineRow({ order, row, day, mar, nowMs, today, canTap, canStop, confirming, mayConfirmIt, failure, onTap, onConfirm, onStop, onRemove }: RowProps) {
+function MedicineRow({ order, row, day, mar, nowMs, today, canTap, canStop, busy, mayConfirmIt, failure, onTap, onConfirm, onStop, onRemove }: RowProps) {
   const entry = (d: MarDose) => (
     <span key={d.id} className={`mar-entry ${d.status}`}>
       {entryLine(d, day)}
@@ -532,8 +573,8 @@ function MedicineRow({ order, row, day, mar, nowMs, today, canTap, canStop, conf
             <span className={`block small ${order.telephone?.confirmed_at ? 'muted' : 'mar-to-line'}`}>
               {phone}
               {mayConfirmIt && !order.telephone?.confirmed_at && (
-                <button type="button" className="link mar-inline-btn" disabled={confirming} onClick={onConfirm}>
-                  Confirm
+                <button type="button" className="link mar-inline-btn" disabled={busy !== null} onClick={onConfirm}>
+                  {busy === `confirm-${order.id}` ? 'Confirming…' : 'Confirm'}
                 </button>
               )}
             </span>
@@ -546,8 +587,8 @@ function MedicineRow({ order, row, day, mar, nowMs, today, canTap, canStop, conf
           </span>
         </div>
         {canStop && (
-          <button type="button" className="link danger" onClick={onStop}>
-            Stop
+          <button type="button" className="link danger" disabled={busy !== null} onClick={onStop}>
+            {busy === `stop-${order.id}` ? 'Stopping…' : 'Stop'}
           </button>
         )}
       </div>
@@ -644,7 +685,11 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
   const [reason, setReason] = useState('')
   const [otherReason, setOtherReason] = useState('')
   const [errors, setErrors] = useState<FieldErrors>({})
-  const [saving, setSaving] = useState(false)
+  // One dose (or removal) on its way at a time: a double tap or Enter pressed twice records once, even in the moment
+  // before the buttons are drawn as busy. `pressed` is the button whose press is on its way, which says "Saving…".
+  const [saving, once] = useSendOnce()
+  const [pressed, setPressed] = useState<MarAction | null>(null)
+  const [removing, setRemoving] = useState<number | null>(null)
   // "Yes, a second dose was given" waits a second after it appears, so a tap meant for the button before cannot press it.
   const [ready, setReady] = useState(false)
   // The plain list has no chart to say a reason is needed: once the server asks why, the box for it stays.
@@ -718,11 +763,16 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
   }
 
   /** Sends one dose. A refusal a deliberate second press can pass turns this window into that question. */
-  const post = async (body: DoseBody) => {
-    setSaving(true)
-    setErrors({})
-    const sent = await send(() => api.post(`${url}/orders/${target.orderId}/doses`, body))
-    setSaving(false)
+  const post = async (body: DoseBody, by: MarAction | null = null) => {
+    if (saving) return
+    const sent = await once(() => {
+      // Only the press that is sent clears the window's words and names its button.
+      setErrors({})
+      setPressed(by)
+      return send(() => api.post(`${url}/orders/${target.orderId}/doses`, body))
+    })
+    // One already on its way: this press records nothing more.
+    if (!sent) return
     if (sent.ok) return onClose(true, day ?? undefined)
     // The plain list could not know the medicine needs a reason: the server's words now show under the box for it.
     if (target.kind === 'plain' && body.status === 'given' && sent.errors.remarks) {
@@ -735,10 +785,12 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
   }
 
   const remove = async (d: MarDose) => {
-    if (!window.confirm('Remove this entry? Only do this if it was entered by mistake.')) return
-    setSaving(true)
-    const sent = await send(() => api.delete(`${url}/doses/${d.id}`))
-    setSaving(false)
+    if (!(await ask(removeQuestion(d, title, day ?? today)))) return
+    const sent = await once(() => {
+      setRemoving(d.id)
+      return send(() => api.delete(`${url}/doses/${d.id}`))
+    })
+    if (!sent) return
     if (sent.ok) return onClose(true, day ?? undefined)
     setErrors({ _: sent.errors.entry ?? Object.values(sent.errors)[0] ?? 'Could not remove it.' })
   }
@@ -759,7 +811,7 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
         setTime(slotless ? inputValue(serverStamp(nowMs)) : '')
         return setStep({ name: 'given', now: !slotless })
       }
-      return void post(bodyFor('given', null, null, false))
+      return void post(bodyFor('given', null, null, false), action)
     }
     setTime('')
     if (action === 'give_at') return setStep({ name: 'given', now: false })
@@ -879,7 +931,9 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
     .map(([, message]) => message)
 
   return (
-    <Popup title={title} sub={sub} size="slim" onClose={() => onClose(false)} onSubmit={submit}>
+    // Opens with the keyboard on the window itself, never on a button or a box: Enter there does only what the cell's
+    // state gives it (Given now on a due cell), and a key held down from the tap that opened it does nothing.
+    <Popup title={title} sub={sub} size="slim" focus="window" onClose={() => onClose(false)} onSubmit={submit}>
       <div className="mar-window" ref={windowBox}>
         {gone && <p className="muted">This dose is no longer on the chart as it was. Close this and look again.</p>}
         {!gone && step.name === 'choose' && (
@@ -897,7 +951,7 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
                     </span>
                     {write && d.removable && (
                       <button type="button" className="link danger" disabled={saving} onClick={() => void remove(d)}>
-                        Remove
+                        {saving && removing === d.id ? 'Removing…' : 'Remove'}
                       </button>
                     )}
                   </li>
@@ -912,7 +966,7 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
                   .filter((a) => a !== 'remove')
                   .map((a, i) => (
                     <button key={a} type="button" className={`btn ${i === 0 && offered.enter === a ? 'primary' : ''}`} disabled={saving} onClick={() => choose(a)}>
-                      {saving && i === 0 && offered.enter === a ? 'Saving…' : label[a]}
+                      {saving && pressed === a ? 'Saving…' : label[a]}
                     </button>
                   ))}
               </div>

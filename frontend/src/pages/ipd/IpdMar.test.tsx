@@ -5,7 +5,9 @@ import { StrictMode } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AskHost } from '../../components/AskHost'
 import { ARRIVED } from '../../notices'
+import { leaveThen } from '../../unsaved'
 import { serverMs, serverStamp } from './chartClock'
 import { IpdCharts } from './IpdCharts'
 import type { BedsideChart, ChartOrder } from './marGrid'
@@ -142,9 +144,11 @@ const answerByDays = (chart: BedsideChart, full: Mar) =>
 
 const showChart = (chart: BedsideChart, props: { canOrder?: boolean; userId?: number; strict?: boolean } = {}) => {
   answer(chart)
+  // With the app's own question box, as the app has it at its root: every "are you sure?" opens there.
   const page = (
     <MemoryRouter initialEntries={['/ipd/5?tab=charts&part=medicines']}>
       <IpdCharts admissionId={5} userId={props.userId ?? 9} canChart canOrder={props.canOrder ?? false} canTelephone={!props.canOrder} usualPart="medicines" caseDoctor={{ id: 2, name: 'Dr Sample Rao' }} />
+      <AskHost />
     </MemoryRouter>
   )
   // A development build runs every effect twice on opening; the live app once. Both must behave the same.
@@ -211,6 +215,69 @@ describe('recording a dose in a cell of the medicine chart', () => {
     await aMoment()
     expect(post).not.toHaveBeenCalled()
     expect(within(dialog()).getByText('Nothing recorded since 9 AM. Check whether it was given before giving it.')).toBeTruthy()
+  })
+
+  it('records once, however quickly Given now is tapped twice or Enter pressed again, saying "Saving…" meanwhile', async () => {
+    showChart(bedside(bdMar('2026-11-29 09:30')))
+    fireEvent.click(await cellButton(/^10 AM: Due/))
+    let answerIt: (value: unknown) => void = () => undefined
+    post.mockReturnValue(new Promise((done) => (answerIt = done)))
+    const given = inDialog('Given now')
+    fireEvent.click(given)
+    fireEvent.click(given)
+    pressEnter()
+    expect(given.textContent).toBe('Saving…')
+    expect((inDialog('Not given…') as HTMLButtonElement).disabled).toBe(true)
+    answerIt({ data: bedside(bdMar('2026-11-29 09:31', { state: 'done', chase_until: null, doses: [dose()] })) })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it('says "Saving…" on the button pressed, also when it is not the one Enter gives', async () => {
+    showChart(bedside(bdMar('2026-11-29 11:30', { state: 'overdue' })))
+    fireEvent.click(await cellButton(/^10 AM: Overdue/))
+    post.mockReturnValue(new Promise(() => undefined))
+    const given = inDialog('Given now')
+    fireEvent.click(given)
+    expect(given.textContent).toBe('Saving…')
+    expect(inDialog('It was given at…').textContent).toBe('It was given at…')
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks in the app’s own box before one’s own entry is removed, naming it, and starts on the button that keeps it', async () => {
+    const mine = dose({ removable: true })
+    showChart(bedside(bdMar('2026-11-29 10:30', { state: 'done', chase_until: null, doses: [mine] })))
+    fireEvent.click(await cellButton(/^10 AM: Given/))
+    const browser = vi.spyOn(window, 'confirm')
+    fireEvent.click(inDialog('Remove'))
+    const question = await screen.findByRole('alertdialog', { name: 'Remove this entry?' })
+    expect(within(question).getByText('Inj Sample 1 g · Given 10:05 AM by Sample Nurse')).toBeTruthy()
+    expect(document.activeElement).toBe(within(question).getByRole('button', { name: 'Keep it' }))
+    fireEvent.click(within(question).getByRole('button', { name: 'Keep it' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(del).not.toHaveBeenCalled()
+
+    del.mockResolvedValue({ data: bedside(bdMar('2026-11-29 10:31')) })
+    fireEvent.click(inDialog('Remove'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove the entry' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(del.mock.calls).toEqual([['/ipd/admissions/5/chart/doses/50']])
+    expect(browser).not.toHaveBeenCalled()
+  })
+
+  it('asks before a medicine is stopped, naming it and what stopping does, and stops it once', async () => {
+    showChart(bedside(bdMar('2026-11-29 09:30')), { canOrder: true, userId: 2 })
+    const browser = vi.spyOn(window, 'confirm')
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop' }))
+    const question = await screen.findByRole('alertdialog', { name: 'Stop "Inj Sample 1 g"?' })
+    expect(within(question).getByText('1 g · IV · BD')).toBeTruthy()
+    expect(within(question).getByText('It stays on the chart as stopped, and no more of its doses are asked for. To give it again, write a new order.')).toBeTruthy()
+    expect(document.activeElement).toBe(within(question).getByRole('button', { name: 'Keep it' }))
+    post.mockResolvedValue({ data: bedside(bdMar('2026-11-29 09:31', {}, { stopped_at: '2026-11-29 09:31', stopper: { id: 2, name: 'Dr Sample Rao' } })) })
+    fireEvent.click(within(question).getByRole('button', { name: 'Stop the medicine' }))
+    expect(await screen.findByText('Inj Sample 1 g stopped.')).toBeTruthy()
+    expect(post.mock.calls).toEqual([['/ipd/admissions/5/chart/orders/1/stop']])
+    expect(browser).not.toHaveBeenCalled()
   })
 
   it('opens with the cursor on the window in a development build too, never on Given now', async () => {
@@ -619,7 +686,7 @@ describe('writing an order', () => {
     expect(await screen.findByText('First dose: 10 AM today (due now).')).toBeTruthy()
   })
 
-  it('asks for the times, and asks again before an order with no set times', async () => {
+  it('asks for the times, and asks again, in the app’s own box, before an order with no set times', async () => {
     showChart(bedside(bdMar('2026-11-29 09:30', {}, {}, { words: WORDS })), { canOrder: true, userId: 2 })
     fireEvent.click(await screen.findByRole('button', { name: '+ New order' }))
     fireEvent.change(field(/^Medicine/), { target: { value: 'Inj New Sample' } })
@@ -627,10 +694,70 @@ describe('writing an order', () => {
     expect(within(dialog()).getByText('Tick the times it is given, or choose As needed, STAT or No set times.')).toBeTruthy()
     fireEvent.click(inDialog('No set times'))
     fireEvent.change(field(/How often, in words/), { target: { value: '6 hourly' } })
-    const ask = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const browser = vi.spyOn(window, 'confirm')
     fireEvent.click(inDialog('Save order'))
-    expect(ask).toHaveBeenCalledWith('Nothing will ever be shown as due for this medicine. Save it without set times?')
+    const question = (await screen.findByText('Save it without set times?')).closest('[role="dialog"]') as HTMLElement
+    expect(within(question).getByText('Inj New Sample')).toBeTruthy()
+    expect(within(question).getByText('Nothing will ever be shown as due for this medicine: the nurses record each dose by hand.')).toBeTruthy()
+    fireEvent.click(within(question).getByRole('button', { name: 'Go back' }))
+    await waitFor(() => expect(screen.queryByText('Save it without set times?')).toBeNull())
     expect(post).not.toHaveBeenCalled()
+
+    // Asked again and answered: the order goes, once, with no times.
+    post.mockResolvedValue({ data: bedside(bdMar('2026-11-29 09:31', {}, {}, { words: WORDS })) })
+    fireEvent.click(inDialog('Save order'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Save without set times' }))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0][1]).toMatchObject({ title: 'Inj New Sample', frequency: '6 hourly', slots: [], prn: false, stat: false })
+    expect(browser).not.toHaveBeenCalled()
+  })
+
+  it('writes the order once, however quickly Save is pressed twice', async () => {
+    showChart(bedside(bdMar('2026-11-29 09:30', {}, {}, { words: WORDS })), { canOrder: true, userId: 2 })
+    fireEvent.click(await screen.findByRole('button', { name: '+ New order' }))
+    fireEvent.change(field(/^Medicine/), { target: { value: 'Inj New Sample' } })
+    fireEvent.click(inDialog('OD: 10 AM'))
+    let answerIt: (value: unknown) => void = () => undefined
+    post.mockReturnValue(new Promise((done) => (answerIt = done)))
+    const save = inDialog('Save order') as HTMLButtonElement
+    fireEvent.click(save)
+    fireEvent.click(save)
+    fireEvent.submit(dialog())
+    expect(await within(dialog()).findByRole('button', { name: 'Saving…' })).toBeTruthy()
+    answerIt({ data: savedWith('2026-11-29 10:00', 'due') })
+    expect(await screen.findByText('First dose: 10 AM today (due now).')).toBeTruthy()
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks before a half-written order is lost: in the window on Escape, and on leaving the page', async () => {
+    showChart(bedside(bdMar('2026-11-29 09:30', {}, {}, { words: WORDS })), { canOrder: true, userId: 2 })
+    fireEvent.click(await screen.findByRole('button', { name: '+ New order' }))
+    const gone = vi.fn()
+    // Nothing written yet: leaving goes straight ahead.
+    leaveThen(gone)
+    expect(gone).toHaveBeenCalledTimes(1)
+
+    // Typed as a person types: the window then knows something would be lost.
+    fireEvent.input(field(/^Medicine/), { target: { value: 'Inj New Sample' } })
+    // Escape in the window asks first; "Keep typing" keeps the order as it was.
+    fireEvent.keyDown(field(/^Medicine/), { key: 'Escape' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep typing' }))
+    await waitFor(() => expect(screen.queryByText('Close without saving?')).toBeNull())
+    expect(field(/^Medicine/).value).toBe('Inj New Sample')
+
+    // Leaving the page (Back, a notice tapped) asks in the app's own box, naming what would be lost.
+    leaveThen(gone)
+    expect(await screen.findByText('Leave without saving it?')).toBeTruthy()
+    expect(screen.getByText('This order is not saved yet.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Stay here' }))
+    await waitFor(() => expect(screen.queryByText('Leave without saving it?')).toBeNull())
+    expect(gone).toHaveBeenCalledTimes(1)
+
+    // Cancel is a plain answer: the window closes at once, and nothing is held back any more.
+    fireEvent.click(inDialog('Cancel'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    leaveThen(gone)
+    expect(gone).toHaveBeenCalledTimes(2)
   })
 
   it('leaves the dose empty when it is decided at each time, and shows the server’s words by the box they are about', async () => {
