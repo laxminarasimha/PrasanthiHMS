@@ -354,8 +354,11 @@ class IpdController extends Controller
         $data = self::bedAsNumber(AdmissionPapers::stayFields($data));
         $labels = self::CASE_LABELS + AdmissionPapers::STAY_LABELS;
         $facts = fn (Admission $case) => $case->only(array_keys(self::CASE_LABELS)) + AdmissionPapers::stayFacts($case);
+        // What this request changes: the values that differ from the case as it was when the request came. A value sent as
+        // it already was is not written, so it never undoes what another screen saved a moment before (a bed move above all).
+        $changes = array_intersect_key($data, (clone $admission)->fill($data)->getDirty());
 
-        [$case, $before] = DB::transaction(function () use ($data, $admission, $request, $facts) {
+        [$case, $before] = DB::transaction(function () use ($data, $changes, $admission, $request, $facts) {
             // The case is held and read again before anything else is read (see Admission::hold), so a discount is weighed
             // against the charges as they stand, and a discharge saved in the meantime is seen.
             $case = Admission::hold($admission->id);
@@ -378,12 +381,11 @@ class IpdController extends Controller
                 $this->claimBed($data['bed_id']);
                 BedCharges::bringUpToDate($case);
             }
-            if ((array_key_exists('auto_bed_charge', $data) && (bool) $data['auto_bed_charge'] !== $case->auto_bed_charge)
-                || (array_key_exists('is_day_care', $data) && (bool) $data['is_day_care'] !== $case->is_day_care)) {
+            if (array_key_exists('auto_bed_charge', $changes) || array_key_exists('is_day_care', $changes)) {
                 // Days up to now are dealt with under the old choice; the new one applies from the next day of stay.
                 BedCharges::bringUpToDate($case);
             }
-            $case->update($data);
+            $case->update($changes);
             if ($moving) {
                 BedCharges::moveTo($case, $case->bed_id, now(), $request->user()->id);
             }
@@ -492,6 +494,11 @@ class IpdController extends Controller
             // The case as it is now, held until this is saved (see Admission::hold), and the line as it is now: one removed a
             // moment ago on another screen is not removed again.
             $admission = Admission::hold($admission->id);
+            // The bill the line stands for is held next, before anything is read, so what is handed back to it is counted
+            // with whatever was taken or given back on it at the counter a moment ago.
+            if (in_array($charge->source_type, ['bill', 'pharmacy'], true)) {
+                ($charge->source_type === 'bill' ? Bill::query() : PharmacySale::query())->whereKey($charge->source_id)->lockForUpdate()->first();
+            }
             $charge = AdmissionCharge::whereKey($charge->id)->firstOrFail();
             $this->refuseIfBillApproved($admission);
             $this->refuseIfBilled($charge);
@@ -555,6 +562,9 @@ class IpdController extends Controller
             // Held until this is saved (see Admission::hold), so the same bill sent twice (a double click) is moved once:
             // the second finds nothing left to move.
             $admission = Admission::hold($admission->id);
+            // The bill being moved is held next, before anything is read: money taken on it at the counter a moment ago is
+            // then counted, so only what is still owed comes onto the IPD bill and the bill's own totals stay right.
+            ($data['type'] === 'bill' ? Bill::query() : PharmacySale::query())->whereKey($data['id'])->lockForUpdate()->first();
             $this->refuseIfBillApproved($admission);
             $entry = collect($this->outstandingFor($admission))->first(fn ($e) => $e['type'] === $data['type'] && $e['id'] === (int) $data['id']);
             if (! $entry) {

@@ -366,7 +366,8 @@ class PharmacySalesController extends Controller
      */
     private function takeOffIpdBill(PharmacySale $sale, float $amount, Request $request): float
     {
-        $charge = AdmissionCharge::where('source_type', 'pharmacy')->where('source_id', $sale->id)->latest('id')->first();
+        // Read locked, as it is this instant, so a bill put on an IPD bill a moment ago is never missed (and then refused below).
+        $charge = AdmissionCharge::where('source_type', 'pharmacy')->where('source_id', $sale->id)->latest('id')->lockForUpdate()->first();
         if (! $charge) {
             return 0.0;
         }

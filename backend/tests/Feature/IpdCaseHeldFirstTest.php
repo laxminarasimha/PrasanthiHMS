@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Admission;
+use App\Models\AdmissionBed;
 use App\Models\AdmissionCharge;
 use App\Models\Bed;
 use App\Models\IpdService;
@@ -12,6 +13,7 @@ use App\Models\Patient;
 use App\Models\PharmacySale;
 use App\Models\StockBatch;
 use App\Models\User;
+use App\Support\BedCharges;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Database\Events\TransactionCommitted;
@@ -141,6 +143,33 @@ class IpdCaseHeldFirstTest extends TestCase
         return $response;
     }
 
+    /**
+     * Another screen's save, made right after the request was routed: after it read the row named in its address, before
+     * its step began. MySQL would show the request that save too, from the first read of its step on.
+     */
+    private function meanwhile(string $table, int $id, callable $save): void
+    {
+        $done = false;
+        DB::listen(function (QueryExecuted $query) use (&$done, $table, $id, $save) {
+            if (! $done && DB::transactionLevel() === $this->base && (int) ($query->bindings[0] ?? 0) === $id
+                && preg_match('#^select \* from "'.$table.'" where "('.$table.'"\.")?id" = \? limit 1$#', $query->sql)) {
+                $done = true;
+                $save();
+            }
+        });
+    }
+
+    /**
+     * In the first step of the last request that began with the case held, the first statement after the hold (a request
+     * under MoneyInOneStep holds it twice: there, and again as the writer reads it as it is now).
+     */
+    private function afterHold(): string
+    {
+        $step = collect($this->steps)->first(fn (array $s) => $s['in_step'] && preg_match(self::HOLD, $s['statements'][0][0]))['statements'];
+
+        return collect($step)->first(fn (array $s) => ! preg_match(self::HOLD, $s[0]))[0];
+    }
+
     private function show(array $step): string
     {
         return collect($step['statements'])->map(fn (array $s, int $i) => sprintf('%3d  %s', $i + 1, $s[0]))->take(12)->implode("\n");
@@ -202,11 +231,14 @@ class IpdCaseHeldFirstTest extends TestCase
         $test = LabTest::create(['name' => 'CBP', 'price' => 300]);
         $labBill = $this->postJson('/api/lab/orders', ['patient_id' => $this->patient->id, 'test_ids' => [$test->id]])->assertCreated()->json('bill_id');
         $this->heldFirst($case, fn () => $this->postJson("{$url}/transfer", ['type' => 'bill', 'id' => $labBill]))->assertCreated()->assertJsonPath('total', 1100);
+        // The bill being moved is held right after the case, before anything is read, so money taken on it at the counter is counted.
+        $this->assertMatchesRegularExpression('#^select \* from "bills" where "bills"\."id" = \? limit 1 /\* for update \*/$#', $this->afterHold());
         $sale = $this->postJson('/api/pharmacy/sales', [
             'patient_id' => $this->patient->id, 'customer_name' => $this->patient->name, 'paid' => 0, 'payment_mode' => 'cash',
             'items' => [['stock_batch_id' => $this->stock('Paracetamol 650mg Tablet')->id, 'quantity' => 10]],
         ])->assertCreated()->json('id');
         $this->heldFirst($case, fn () => $this->postJson("{$url}/transfer", ['type' => 'pharmacy', 'id' => $sale]))->assertCreated()->assertJsonPath('total', 1150);
+        $this->assertMatchesRegularExpression('#^select \* from "pharmacy_sales" where "pharmacy_sales"\."id" = \? limit 1 /\* for update \*/$#', $this->afterHold());
 
         // Money: an advance, its mode corrected, a refund, and an entry deleted.
         $advance = $this->heldFirst($case, fn () => $this->postJson("{$url}/payments", ['type' => 'advance', 'amount' => 1000, 'mode' => 'cash']))
@@ -223,7 +255,16 @@ class IpdCaseHeldFirstTest extends TestCase
         // A line taken off: the lab bill gets its amount back.
         $lab = collect($this->getJson($url)->json('charges'))->firstWhere('source_type', 'bill')['id'];
         $this->heldFirst($case, fn () => $this->deleteJson("{$url}/charges/{$lab}"))->assertOk()->assertJsonPath('total', 850);
+        $this->assertMatchesRegularExpression('#^select \* from "bills" where "bills"\."id" = \? limit 1 /\* for update \*/$#', $this->afterHold());
         $this->assertEquals(850, Admission::find($case)->total);
+
+        // The pharmacy line goes with the medicines taken back since; its pharmacy bill is held second.
+        $items = PharmacySale::find($sale)->items()->get();
+        $this->postJson("/api/pharmacy/sales/{$sale}/returns", ['refund_mode' => 'cash', 'items' => [['id' => $items[0]->id, 'quantity' => 2]]])->assertCreated();
+        $this->assertEquals(840, Admission::find($case)->total);
+        $pharmacy = collect($this->getJson($url)->json('charges'))->firstWhere('source_type', 'pharmacy')['id'];
+        $this->heldFirst($case, fn () => $this->deleteJson("{$url}/charges/{$pharmacy}"))->assertOk()->assertJsonPath('total', 800);
+        $this->assertMatchesRegularExpression('#^select \* from "pharmacy_sales" where "pharmacy_sales"\."id" = \? limit 1 /\* for update \*/$#', $this->afterHold());
     }
 
     public function test_the_case_screens_own_saves_hold_the_case_first(): void
@@ -240,6 +281,8 @@ class IpdCaseHeldFirstTest extends TestCase
         $this->heldFirst($case, fn () => $this->putJson($url, ['bed_id' => $icu->id]))->assertOk()->assertJsonPath('total', 1600);
         $this->heldFirst($case, fn () => $this->putJson($url, ['auto_bed_charge' => false]))->assertOk();
         $this->putJson($url, ['auto_bed_charge' => true])->assertOk();
+        $this->heldFirst($case, fn () => $this->putJson($url, ['is_day_care' => true]))->assertOk()->assertJsonPath('is_day_care', true);
+        $this->putJson($url, ['is_day_care' => false])->assertOk();
 
         $this->travel(24)->hours();
         $this->heldFirst($case, fn () => $this->postJson("{$url}/discharge", ['status' => 'discharged', 'discharged_at' => now()->format('Y-m-d H:i')]))
@@ -251,8 +294,7 @@ class IpdCaseHeldFirstTest extends TestCase
 
         // Reopening takes the case and then the bed, in the order a bed move does.
         $reopened = $this->heldFirst($case, fn () => $this->postJson("{$url}/reopen", ['reason' => 'Closed by mistake']))->assertOk()->assertJsonPath('status', 'admitted');
-        $step = collect($this->steps)->first(fn (array $s) => $s['in_step'] && str_contains($s['statements'][0][0], '"admissions"'))['statements'];
-        $this->assertMatchesRegularExpression('#^select \* from "beds" where "beds"\."id" = \? limit 1 /\* for update \*/$#', $step[1][0]);
+        $this->assertMatchesRegularExpression('#^select \* from "beds" where "beds"\."id" = \? limit 1 /\* for update \*/$#', $this->afterHold());
         $this->assertSame($icu->id, $reopened->json('bed_id'));
     }
 
@@ -281,14 +323,12 @@ class IpdCaseHeldFirstTest extends TestCase
 
         // The IPD desk moves the bill onto the case just after the return was sent: the bill was read before, off any IPD bill.
         $moved = false;
-        DB::listen(function (QueryExecuted $query) use (&$moved, $case, $sale) {
-            if (! $moved && DB::transactionLevel() === $this->base && preg_match('#^select \* from "pharmacy_sales" where "(pharmacy_sales"\.")?id" = \? limit 1$#', $query->sql) && (int) $query->bindings[0] === $sale['id']) {
-                $moved = true;
-                AdmissionCharge::forceCreate(['admission_id' => $case, 'description' => "Pharmacy bill {$sale['bill_no']}", 'category' => 'Pharmacy', 'charged_on' => today(), 'quantity' => 1,
-                    'unit_price' => 50, 'amount' => 50, 'source_type' => 'pharmacy', 'source_id' => $sale['id']]);
-                PharmacySale::whereKey($sale['id'])->increment('ipd_transfer', 50);
-                Admission::find($case)->recalculate();
-            }
+        $this->meanwhile('pharmacy_sales', $sale['id'], function () use (&$moved, $case, $sale) {
+            $moved = true;
+            AdmissionCharge::forceCreate(['admission_id' => $case, 'description' => "Pharmacy bill {$sale['bill_no']}", 'category' => 'Pharmacy', 'charged_on' => today(), 'quantity' => 1,
+                'unit_price' => 50, 'amount' => 50, 'source_type' => 'pharmacy', 'source_id' => $sale['id']]);
+            PharmacySale::whereKey($sale['id'])->increment('ipd_transfer', 50);
+            Admission::find($case)->recalculate();
         });
         $return()->assertStatus(422)->assertJsonValidationErrors('items');
         $this->assertTrue($moved);
@@ -298,5 +338,37 @@ class IpdCaseHeldFirstTest extends TestCase
         // Sent again, the case is held first and the medicines come off its bill.
         $this->heldFirst($case, $return)->assertCreated()->assertJsonPath('ipd_transfer', 30);
         $this->assertEquals(30, Admission::find($case)->total);
+    }
+
+    public function test_a_bed_sent_as_it_was_never_undoes_a_move_saved_a_moment_before(): void
+    {
+        $case = $this->admit();
+        $two = Bed::create(['ward' => 'General Ward', 'bed_no' => '2', 'daily_charge' => 800]);
+        $other = Patient::factory()->create();
+
+        // Another screen moves the patient to bed 2 just after this request was routed, and someone else is admitted into bed 1.
+        $this->meanwhile('admissions', $case, function () use ($case, $two, $other) {
+            $moved = Admission::find($case);
+            $moved->update(['bed_id' => $two->id]);
+            BedCharges::moveTo($moved, $two->id, now());
+            Admission::create(['patient_id' => $other->id, 'doctor_id' => $this->doctor->id, 'bed_id' => $this->bed->id, 'admitted_at' => now(), 'status' => 'admitted']);
+        });
+        // This request carries the bed the patient was in when it was sent: not a move, so nothing is written over the move.
+        $this->putJson("/api/ipd/admissions/{$case}", ['bed_id' => $this->bed->id])->assertOk()->assertJsonPath('bed_id', $two->id);
+        $this->assertSame(1, Admission::where('bed_id', $this->bed->id)->where('status', 'admitted')->count());
+        $this->assertSame([$this->bed->id, $two->id], AdmissionBed::where('admission_id', $case)->orderBy('id')->pluck('bed_id')->all());
+    }
+
+    public function test_a_discount_or_bed_choice_sent_as_it_was_never_undoes_one_saved_a_moment_before(): void
+    {
+        $case = $this->admit();
+        $url = "/api/ipd/admissions/{$case}";
+        $this->postJson("{$url}/charges", ['description' => 'Dressing', 'charged_on' => today()->toDateString(), 'quantity' => 1, 'unit_price' => 1000])->assertCreated();
+
+        $this->meanwhile('admissions', $case, fn () => Admission::whereKey($case)->update(['discount' => 200, 'auto_bed_charge' => false]));
+        $this->putJson($url, ['discount' => 0, 'auto_bed_charge' => true])->assertOk()->assertJsonPath('discount', 200)->assertJsonPath('auto_bed_charge', false);
+
+        // A value that does change is saved as before.
+        $this->putJson($url, ['discount' => 300])->assertOk()->assertJsonPath('discount', 300);
     }
 }
