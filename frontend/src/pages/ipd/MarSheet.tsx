@@ -101,7 +101,7 @@ export function MarBody({ a, mar }: { a: Admission; mar: Mar }) {
                     </td>
                     <td>
                       {o.stop}
-                      {o.planned && <small className="muted">{o.planned}</small>}
+                      {o.planned && <small className="mar-planned">{o.planned}</small>}
                     </td>
                   </tr>
                 ))}
@@ -157,11 +157,11 @@ export function MarBody({ a, mar }: { a: Admission; mar: Mar }) {
                       </td>
                       <td>{row.route}</td>
                       {row.boxes.map((box, i) => (
-                        <td key={plan.columns[i]} className={box.none ? 'mar-slot mar-none' : 'mar-slot'}>
+                        <td key={plan.columns[i]} className={box.none ? 'mar-slot mar-no-dose' : 'mar-slot'}>
                           <Box box={box} />
                         </td>
                       ))}
-                      <td className="mar-other">
+                      <td className="mar-prn">
                         <Box box={row.other} />
                       </td>
                     </tr>

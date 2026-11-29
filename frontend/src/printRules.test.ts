@@ -10,6 +10,27 @@ const queriesOf = (css: string) => [...css.matchAll(/@media ([^{]+)\{/g)].map((m
 const index = read('src/index.css')
 const sheets = read('src/printSheets.css').replace(/\/\*[\s\S]*?\*\//g, '')
 
+/** Every class name a page's source gives its elements: className="…", and each quoted name inside className={…}. */
+function classNamesIn(source: string): string[] {
+  const names: string[] = []
+  const add = (text: string) => names.push(...text.replace(/\$\{[^}]*\}/g, ' ').split(/\s+/).filter(Boolean))
+  for (const m of source.matchAll(/className="([^"]*)"/g)) add(m[1])
+  for (const m of source.matchAll(/className=\{((?:[^{}]|\{[^{}]*\})*)\}/g))
+    for (const q of m[1].matchAll(/'([^']*)'|"([^"]*)"|`([^`]*)`/g)) add(q[1] || q[2] || q[3] || '')
+  return [...new Set(names)].sort()
+}
+/**
+ * Each selector of each rule, from any block of a stylesheet, since a rule for a screen size still shows before
+ * printing. What ":not(…)" asks to be absent is taken out first, commas and all.
+ */
+const selectorsOf = (css: string) =>
+  [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{[^{}]*\}/g)]
+    .flatMap((m) => m[1].replace(/:not\([^)]*\)/g, '').split(','))
+    .map((s) => s.trim())
+    .filter((s) => s !== '' && s[0] !== '@')
+/** The classes an element, or one around it, must have for a selector to match. */
+const classesNeeded = (selector: string) => (selector.replace(/\[[^\]]*\]/g, '').match(/\.-?[_a-zA-Z][\w-]*/g) ?? []).map((c) => c.slice(1))
+
 /**
  * A printed page has to match what is shown before printing. To the browser a sheet of paper is as narrow as a
  * phone (an A5 sheet is about 480px across), so a rule written for phones also applies on paper unless it says
@@ -48,5 +69,53 @@ describe('the case sheet’s own rules', () => {
     // gap on a flex row needs Chrome 84: only grids may use it.
     const flexGaps = rules.filter((rule) => /(^|[;\s])gap\s*:/.test(rule.body) && !/grid/.test(rule.body)).map((rule) => rule.selectors)
     expect(flexGaps).toEqual([])
+  })
+})
+
+/**
+ * The other way round: the medication administration record takes nothing from the app's own rules. Its tables are
+ * drawn by printSheets.css alone. A rule index.css kept for the medicine chart screen (".mar-other", a lane of each
+ * medicine's card) once turned every box of the PRN / other column into a flex box floating at the top of its row, on
+ * paper and before printing, and jsdom loads no CSS, so only a test that reads the rules can see such a clash.
+ */
+describe('the medication administration record on paper', () => {
+  const used = classNamesIn(read('src/pages/ipd/MarSheet.tsx'))
+  // The heading of whose record it is, the block every printed page starts with: it keeps the receipt's own rules, so
+  // it reads the same as on the sheets around it.
+  const shared = ['receipt-meta', 'right']
+  const own = used.filter((name) => !shared.includes(name))
+  // The containers the case sheet prints it in (IpdBookletPrint.tsx): a rule kept under one of these reaches it too.
+  const around = ['receipt', 'prescription', 'booklet', 'on-letterhead-paper', 'mar-sheet', 'new-sheet']
+  const onPaper = [...used, ...around]
+  /** Rules that reach the record: they name one of its own classes, and nothing it never has, such as a screen's container. */
+  const reaching = (css: string) =>
+    selectorsOf(css).filter((selector) => {
+      const needs = classesNeeded(selector)
+      return needs.some((name) => own.includes(name)) && needs.every((name) => onPaper.includes(name))
+    })
+
+  it('is read by this test', () => {
+    expect(used).toEqual(expect.arrayContaining(['mar-log', 'mar-orders', 'mar-slot', 'mar-mark', 'receipt-meta', 'right']))
+    expect(selectorsOf(index).length).toBeGreaterThan(1000)
+    expect(selectorsOf(index)).toContain('.receipt-meta .right')
+    // What would count: an open rule, one under the case sheet's containers, one for a screen size; not one under a
+    // screen's own container.
+    expect(reaching('.mar-log { display: flex; }\n.mar-row .mar-log > * { margin: 0; }\n@media screen and (max-width: 700px) { .booklet .mar-mark, .tabs .mar-mark { display: none; } }')).toEqual(['.mar-log', '.booklet .mar-mark'])
+  })
+
+  it('takes no rule from index.css: every one naming a class it uses is kept under a screen’s own container', () => {
+    expect(reaching(index)).toEqual([])
+  })
+
+  it('names in printSheets.css only classes it uses, so a renamed box keeps its rule', () => {
+    const named = selectorsOf(read('src/printSheets.css')).flatMap(classesNeeded).filter((name) => /^mar-/.test(name))
+    expect(named.filter((name) => !onPaper.includes(name))).toEqual([])
+  })
+
+  it('leaves its tables a pixel at the right, or the paper loses the PRN / other column’s right edge', () => {
+    // Half of a table's outer rule lies outside the table, and Chrome cut that half off at the right edge of the
+    // printed area. Kept for paper and screen alike, outside any @media block.
+    const everywhere = sheets.replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '')
+    expect(everywhere).toMatch(/\.booklet \.mar-wrap \{[^}]*padding-right: 1px/)
   })
 })

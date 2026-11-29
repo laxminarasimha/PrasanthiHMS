@@ -770,7 +770,7 @@ describe('the case sheet print', () => {
       const record = sheetTitled(root, 'Medication administration record')!
       expect(record.querySelector('.receipt-meta')?.textContent).toContain('IPD no: IP00005')
       expect(record.querySelector('.mar-allergies')?.textContent).toBe('Allergies: Sample penicillin')
-      expect([...record.querySelectorAll('.mar-orders tbody td')].map((td) => td.textContent)).toEqual(['Inj Sample Ceftriaxone', '1 g', 'IV', 'BD · 10:00, 22:00', '24 Nov 10:30 AMby Dr Sample Rao', ''])
+      expect([...record.querySelectorAll('.mar-orders tbody td')].map((td) => td.textContent)).toEqual(['Inj Sample Ceftriaxone', '1 g', 'IV', 'BD', '24 Nov 10:30 AMby Dr Sample Rao', ''])
       expect(record.querySelector('.mar-log th.mar-whose')?.textContent).toBe('Mr Sample Ravi Kumar · IP00005')
       expect([...record.querySelectorAll('.mar-log thead tr:last-child th')].map((th) => th.textContent)).toEqual(['Date', 'Drug & dose', 'Route', '06:00', '10:00', '14:00', '18:00', '22:00', 'PRN / other'])
       // One body a day, oldest first, each row dated; a dose not given ringed and pointing to its reason.

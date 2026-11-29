@@ -215,10 +215,36 @@ describe('the medication administration record on paper', () => {
     // Not recorded: blank, as on paper.
     expect(plan.days[0].rows[2].other).toEqual({ none: false, marks: [], see: null })
     expect(plan.orders.map((o) => [o.drug, o.frequency, o.stop])).toEqual([
-      ['Inj Sample 1', 'BD · 10:00, 22:00', ''],
+      ['Inj Sample 1', 'BD', ''],
       ['Inj Sample Pantoprazole', 'STAT', 'Once, given 28 Nov 9:45 AM'],
       ['Inj Sample Ondansetron', 'STAT', 'Once, not recorded'],
     ])
+  })
+
+  it('prints only the doctor’s word for an order whose times follow it, since Setup can move them; an order’s own times print with it', () => {
+    // BD followed Setup's 10:00 and 22:00 until a change there took hold on 27 Nov: 06:00 and 18:00. The server sends
+    // the times in force on the day it is read, which were never those of 25 Nov.
+    const byWord = order(1, { started_at: '2026-11-25 08:30', ticks: ['06:00', '18:00'], ticks_from: 'word' })
+    const ownTimes = order(2, { title: 'Tab Sample Own Times', route: 'Oral', started_at: '2026-11-25 09:00', ticks: ['10:00', '22:00'], ticks_from: 'order' })
+    const given = (date: string, slot: string, at: string) => cell(date, slot, 'done', [tick(date, slot, `${date} ${at}`)])
+    const plan = marPrint(
+      record(
+        [byWord, ownTimes],
+        [
+          day('2026-11-25', [row(1, { cells: { '10:00': given('2026-11-25', '10:00', '10:05'), '22:00': given('2026-11-25', '22:00', '22:05') } }), row(2, { cells: { '10:00': given('2026-11-25', '10:00', '10:10'), '22:00': given('2026-11-25', '22:00', '22:10') } })]),
+          day('2026-11-27', [row(1, { cells: { '06:00': given('2026-11-27', '06:00', '06:05'), '18:00': cell('2026-11-27', '18:00', 'missed') } }), row(2, { cells: { '10:00': given('2026-11-27', '10:00', '10:10'), '22:00': cell('2026-11-27', '22:00', 'missed') } })]),
+        ],
+      ),
+    )
+    expect(plan.orders.map((o) => [o.drug, o.frequency])).toEqual([
+      ['Inj Sample 1', 'BD'],
+      ['Tab Sample Own Times', 'BD · 10:00, 22:00'],
+    ])
+    // The log keeps each day's times: 10:00 and 22:00 before the change, 06:00 and 18:00 from it.
+    expect(boxAt(plan, 0, '10:00').marks.map((m) => m.time)).toEqual(['10:05'])
+    expect(boxAt(plan, 0, '06:00').none).toBe(true)
+    expect(boxAt(plan, 1, '06:00').marks.map((m) => m.time)).toEqual(['06:05'])
+    expect(boxAt(plan, 1, '10:00').none).toBe(true)
   })
 
   it('prints as-needed doses in the PRN / other column with their time and reason; an older order written STAT is marked STAT', () => {
@@ -251,7 +277,7 @@ describe('the medication administration record on paper', () => {
     expect(plan.days[0].rows[0]).toMatchObject({ drug: 'Inj Sample Insulin', dose: 'dose decided at each time' })
     expect(boxAt(plan, 0, '06:00').marks[0]).toMatchObject({ initials: 'SN', amount: '8 units', time: '06:10' })
     expect(boxAt(plan, 0, '14:00')).toEqual({ none: false, marks: [], see: null })
-    expect(plan.orders[0]).toMatchObject({ dose: 'Decided at each time', frequency: 'TDS · 06:00, 14:00, 22:00' })
+    expect(plan.orders[0]).toMatchObject({ dose: 'Decided at each time', frequency: 'TDS' })
   })
 
   it('names the doctor a telephone order came from and whether they have confirmed it, never the nurse as the one who ordered it', () => {
