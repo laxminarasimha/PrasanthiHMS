@@ -10,6 +10,7 @@ import { SelectField, TextField } from './Field'
 import { OutsideHours } from './AppointmentForm'
 import { usePartLoading } from '../loading'
 import { FromApp } from './FromApp'
+import { ask } from '../questions'
 
 const Head = ({ title, sub, onClose }: { title: string; sub?: string; onClose: () => void }) => (
   <div className="panel-head">
@@ -140,7 +141,7 @@ export function AttachmentsPanel({ patient, appointmentId, onClose }: { patient:
               </small>
             </span>
             {user?.can_front_desk && (
-              <button type="button" className="link danger" onClick={() => api.delete(`/attachments/${a.id}`).then(load)}>
+              <button type="button" className="link danger" onClick={async () => (await ask({ title: `Remove “${a.title}”?`, sub: `${patient.name} · ${patient.uhid}`, body: 'The file is taken off the patient’s record. Use this only for a file added by mistake.', yes: 'Remove the file', no: 'Keep it', danger: true })) && api.delete(`/attachments/${a.id}`).then(load)}>
                 Remove
               </button>
             )}

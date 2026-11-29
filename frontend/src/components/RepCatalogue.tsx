@@ -121,7 +121,7 @@ export function RepCatalogue() {
   }
   const putBack = (id: number) => setBasket((now) => Object.fromEntries(Object.entries(now).filter(([key]) => Number(key) !== id)))
   const remove = async (p: Product) => {
-    if (!(await ask({ title: `Take ${p.name} out of ${p.company?.name ?? 'the'} catalogue?`, yes: 'Take it out', danger: true }))) return
+    if (!(await ask({ title: `Take ${p.name} out of ${p.company?.name ?? 'the'} catalogue?`, yes: 'Take it out of the catalogue', no: 'Keep it', danger: true }))) return
     await api.delete(`/reps/products/${p.id}`)
     // A brand out of the catalogue cannot be ordered from it either.
     putBack(p.id)

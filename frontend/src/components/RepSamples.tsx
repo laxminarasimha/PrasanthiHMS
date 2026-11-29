@@ -106,7 +106,7 @@ export function RepSamples({ doctors, start }: { doctors: Doctor[]; start?: Samp
     }
   }
   const remove = async (s: Sample) => {
-    if (!(await ask({ title: `Take the entry for ${s.name} off the register?`, body: 'Use this only for an entry made by mistake.', yes: 'Take it off', danger: true }))) return
+    if (!(await ask({ title: `Take the entry for ${s.name} off the register?`, body: 'Use this only for an entry made by mistake.', yes: 'Take the entry off', no: 'Keep it', danger: true }))) return
     try {
       await api.delete(`/reps/samples/${s.id}`)
       setDraft(null)
@@ -134,7 +134,7 @@ export function RepSamples({ doctors, start }: { doctors: Doctor[]; start?: Samp
     }
   }
   const takeBack = async (issue: Issue) => {
-    if (!(await ask({ title: 'Take this entry back?', body: 'The samples will count as on the shelf again.', yes: 'Take it back', danger: true }))) return
+    if (!(await ask({ title: 'Take this entry back?', body: 'The samples will count as on the shelf again.', yes: 'Take the entry back', no: 'Keep it', danger: true }))) return
     await api.delete(`/reps/samples/issues/${issue.id}`)
     void load()
   }

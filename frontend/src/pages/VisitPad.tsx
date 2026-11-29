@@ -901,7 +901,7 @@ export function VisitPad() {
               </p>
             ))}
             {h.medicines.length > 0 && canEdit && (
-              <button type="button" className="link" onClick={async () => (filled().length === 0 || (await ask({ title: 'Replace the medicines already written on this visit with these?', yes: 'Replace them' }))) && setMedicines(h.medicines.map(({ id: _id, ...rest }) => rest))}>
+              <button type="button" className="link" onClick={async () => (filled().length === 0 || (await ask({ title: 'Replace the medicines already written on this visit with these?', yes: 'Replace the medicines' }))) && setMedicines(h.medicines.map(({ id: _id, ...rest }) => rest))}>
                 Repeat these medicines
               </button>
             )}

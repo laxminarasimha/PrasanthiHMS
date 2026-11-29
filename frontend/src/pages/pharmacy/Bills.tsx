@@ -19,6 +19,8 @@ import { EarlierDate } from '../../components/EarlierDate'
 import { earlier } from '../../earlierDay'
 import { MedicineLink } from '../../components/MedicineLink'
 import { DoctorLink } from '../../components/DoctorLink'
+import { ask } from '../../questions'
+import { useSendOnce } from '../../sendOnce'
 
 type Action = 'view' | 'collect' | 'return' | 'delete' | 'edit' | 'mode'
 /** A medicine being added to a bill that is already saved. */
@@ -104,10 +106,13 @@ export function PharmacyBills() {
     })
   }
 
-  // Sends one change to a bill, then shows the updated bill or why it was refused.
-  const run = async (request: Promise<{ data: PharmacySale }>, done: string) => {
+  // Sends one change to a bill, then shows the updated bill or why it was refused. One at a time: while a change is
+  // on its way the buttons show it, and a second press sends nothing.
+  const [busy, once] = useSendOnce()
+  const run = (request: () => Promise<{ data: PharmacySale }>, done: string) => once(() => send(request, done))
+  const send = async (request: () => Promise<{ data: PharmacySale }>, done: string) => {
     try {
-      const changed = (await request).data
+      const changed = (await request()).data
       // The prescription a bill was made from never changes; an answer that leaves it out keeps the one shown.
       setOpen((shown) => (shown && shown.id === changed.id && changed.consultation === undefined ? { ...changed, consultation: shown.consultation } : changed))
       setNotice(done)
@@ -119,19 +124,25 @@ export function PharmacyBills() {
     }
   }
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!open) return
+    if (!open || busy) return
     const url = `/pharmacy/sales/${open.id}`
-    if (action === 'collect') run(api.post(`${url}/payments`, { amount, mode, paid_on: earlier(paidOn) }), 'Payment recorded.').then(() => setPaidOn(today()))
+    const whose = `${open.customer_name} · ${longDate(open.sold_at)}`
+    if (action === 'collect') run(() => api.post(`${url}/payments`, { amount, mode, paid_on: earlier(paidOn) }), 'Payment recorded.').then(() => setPaidOn(today()))
     if (action === 'return') {
       const items = Object.entries(quantities).filter(([, q]) => Number(q) > 0).map(([id, q]) => ({ id: Number(id), quantity: Number(q) }))
-      run(api.post(`${url}/returns`, { refund_mode: mode, items }), 'Medicines taken back and stock updated.')
+      const units = items.reduce((sum, i) => sum + i.quantity, 0)
+      if (!(await ask({ title: `Take back ${units} unit${units === 1 ? '' : 's'} on bill ${open.bill_no}?`, sub: whose, body: `They go back into stock. Any money paid beyond what the bill is then worth is given back by ${modeLabel(mode)}.`, yes: 'Take the medicines back', no: 'Go back', danger: true }))) return
+      run(() => api.post(`${url}/returns`, { refund_mode: mode, items }), 'Medicines taken back and stock updated.')
     }
     if (action === 'edit' && edit) {
       const items = Object.entries(edit.lines).map(([id, l]) => ({ id: Number(id), quantity: Number(l.quantity || 0), discount_percent: Number(l.discount_percent || 0) }))
+      const back = Math.round((open.paid - Math.max(0, editedTotal)) * 100) / 100
+      if (back > 0 && !(await ask({ title: `Save the changes and refund ${rupees(back)}?`, sub: `Bill ${open.bill_no} · ${whose}`, body: `The bill comes to ${rupees(Math.max(0, editedTotal))}, less than the ${rupees(open.paid)} paid, so ${rupees(back)} is given back by ${modeLabel(mode)}.`, yes: `Save and refund ${rupees(back)}`, no: 'Go back', danger: true }))) return
       run(
-        api.put(url, {
+        () =>
+          api.put(url, {
           customer_name: edit.customer_name,
           customer_phone: edit.customer_phone || null,
           referred_doctor: edit.referred_doctor || null,
@@ -145,8 +156,12 @@ export function PharmacyBills() {
         toAdd.length && !corrected ? 'Medicines added to the bill and stock updated.' : 'Bill changed. The change is recorded in the Bill modified report.',
       )
     }
-    if (action === 'delete') run(api.delete(url, { data: { reason, refund_mode: mode } }), 'Bill deleted and stock restored.')
-    if (action === 'mode' && fixing) run(api.put(`${url}/payments/${fixing.id}`, { mode, reference: reference.trim() || null, reason }), `Recorded as ${modeLabel(mode)} now. The change is in the Bill modified report.`)
+    if (action === 'delete') {
+      const refund = open.paid > 0 ? ` ${rupees(open.paid)} is given back by ${modeLabel(mode)}.` : ''
+      if (!(await ask({ title: `Delete bill ${open.bill_no}?`, sub: `${whose} · ${rupees(open.total)}`, body: `Everything on it goes back into stock.${refund} It stays on record as deleted. This cannot be undone.`, yes: open.paid > 0 ? `Delete bill and refund ${rupees(open.paid)}` : 'Delete bill', no: 'Keep the bill', danger: true }))) return
+      run(() => api.delete(url, { data: { reason, refund_mode: mode } }), 'Bill deleted and stock restored.')
+    }
+    if (action === 'mode' && fixing) run(() => api.put(`${url}/payments/${fixing.id}`, { mode, reference: reference.trim() || null, reason }), `Recorded as ${modeLabel(mode)} now. The change is in the Bill modified report.`)
   }
 
   // What the bill will come to with the quantities and discounts typed so far, and the medicines being added.
@@ -348,7 +363,11 @@ export function PharmacyBills() {
                 </button>
               </div>
             </div>
-            {notice && <p className="notice">{notice}</p>}
+            {notice && (
+              <p className="notice" role="status">
+                {notice}
+              </p>
+            )}
             {open.voided_at && <p className="form-error">Deleted on {longDate(open.voided_at)}: {open.void_reason}</p>}
 
             {action === 'edit' && edit && (
@@ -506,7 +525,11 @@ export function PharmacyBills() {
               </ul>
             )}
 
-            {error && <p className="form-error">{error}</p>}
+            {error && (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            )}
 
             {action === 'collect' && (
               <div className="action-box">
@@ -514,8 +537,8 @@ export function PharmacyBills() {
                 <div className="row">
                   <input type="number" min={0} step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Amount" />
                   <ModeSelect value={mode} onChange={setMode} />
-                  <button className="btn primary" disabled={!amount || Number(amount) <= 0}>
-                    Collect
+                  <button className="btn primary" disabled={busy || !amount || Number(amount) <= 0}>
+                    {busy ? 'Saving…' : 'Collect'}
                   </button>
                 </div>
                 <EarlierDate what="money" value={paidOn} onChange={setPaidOn} min={open.sold_at.slice(0, 10)} />
@@ -528,8 +551,8 @@ export function PharmacyBills() {
                 <div className="row">
                   <span className="grow">Refund by</span>
                   <ModeSelect value={mode} onChange={setMode} />
-                  <button className="btn primary" disabled={!Object.values(quantities).some((q) => Number(q) > 0)}>
-                    Take back
+                  <button className="btn primary danger" disabled={busy || !Object.values(quantities).some((q) => Number(q) > 0)}>
+                    {busy ? 'Saving…' : 'Take back'}
                   </button>
                 </div>
               </div>
@@ -575,8 +598,8 @@ export function PharmacyBills() {
                 <div className="row gap-top">
                   <span className="grow">{open.paid > editedTotal ? 'Refund by' : ''}</span>
                   {open.paid > editedTotal && <ModeSelect value={mode} onChange={setMode} />}
-                  <button className="btn primary" disabled={!edit.customer_name.trim() || (corrected ? reason.trim().length < 3 : toAdd.length === 0)}>
-                    {toAdd.length > 0 && !corrected ? 'Add to bill' : 'Save changes'}
+                  <button className="btn primary" disabled={busy || !edit.customer_name.trim() || (corrected ? reason.trim().length < 3 : toAdd.length === 0)}>
+                    {busy ? 'Saving…' : toAdd.length > 0 && !corrected ? 'Add to bill' : 'Save changes'}
                   </button>
                 </div>
               </div>
@@ -597,8 +620,8 @@ export function PharmacyBills() {
                   <button type="button" className="btn ghost" onClick={() => setAction('view')}>
                     Cancel
                   </button>
-                  <button className="btn primary" disabled={reason.trim().length < 3 || (mode === fixing.mode && reference.trim() === (fixing.reference ?? ''))}>
-                    Save as {modeLabel(mode)}
+                  <button className="btn primary" disabled={busy || reason.trim().length < 3 || (mode === fixing.mode && reference.trim() === (fixing.reference ?? ''))}>
+                    {busy ? 'Saving…' : `Save as ${modeLabel(mode)}`}
                   </button>
                 </div>
               </div>
@@ -611,8 +634,8 @@ export function PharmacyBills() {
                 <div className="row gap-top">
                   <span className="grow">Refund by</span>
                   <ModeSelect value={mode} onChange={setMode} />
-                  <button className="btn danger-btn" disabled={reason.trim().length < 3}>
-                    Delete bill
+                  <button className="btn danger-btn" disabled={busy || reason.trim().length < 3}>
+                    {busy ? 'Saving…' : open.paid > 0 ? `Delete bill and refund ${rupees(open.paid)}` : 'Delete bill'}
                   </button>
                 </div>
               </div>

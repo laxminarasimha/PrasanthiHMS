@@ -518,7 +518,7 @@ function LoginForm({ login, person, catalogue, isAdmin, seesPay, isSelf, mine, o
                     />
                   </label>
                   {hasSignature && (
-                    <button type="button" className="link danger" onClick={() => void saveSignature()}>
+                    <button type="button" className="link danger" onClick={async () => (await ask({ title: `Remove ${login.name}’s signature picture?`, body: 'Prescriptions and lab reports then print the signature text on its own.', yes: 'Remove the signature', no: 'Keep it', danger: true })) && void saveSignature()}>
                       Remove
                     </button>
                   )}

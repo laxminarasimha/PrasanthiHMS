@@ -23,6 +23,13 @@ type Props = {
   focus?: 'first' | 'window'
   /** No Close button at the top, for a question whose foot already has a button that goes back. */
   noClose?: boolean
+  /**
+   * A warning before a step that takes something away (the app's question box): read out at once by a screen reader
+   * as an alert, with the words given by `describedBy` read with its title.
+   */
+  alert?: boolean
+  /** The id of the words that say what the window is about, read out with its title. */
+  describedBy?: string
 }
 
 /** The windows open now, oldest first: Escape closes only the newest, the one on top. */
@@ -36,7 +43,7 @@ let opened = 0
  * small nudge instead) and Escape asks first, so a stray click or key cannot lose the typing; its Close button still
  * closes at once. A longer piece of work done beside a list (a bill, a registration) stays in a side panel.
  */
-export function Popup({ title, sub, onClose, onSubmit, size, children, foot, actions, focus, noClose }: Props) {
+export function Popup({ title, sub, onClose, onSubmit, size, children, foot, actions, focus, noClose, alert, describedBy }: Props) {
   const box = useRef<HTMLDivElement & HTMLFormElement>(null)
   const titleId = useId()
   const typed = useRef(false)
@@ -60,7 +67,7 @@ export function Popup({ title, sub, onClose, onSubmit, size, children, foot, act
       if (e.key !== 'Escape' || stack[stack.length - 1] !== me) return
       // Escape is quick to press without thinking: with something typed, it asks before the typing is lost.
       if (!typed.current) return close.current()
-      void ask({ title: 'Close without saving?', body: 'What you typed in this window is lost.', yes: 'Close it', no: 'Keep typing', danger: true }).then((yes) => yes && close.current())
+      void ask({ title: 'Close without saving?', body: 'What you typed in this window is lost.', yes: 'Close without saving', no: 'Keep typing', danger: true }).then((yes) => yes && close.current())
     }
     window.addEventListener('keydown', key)
     return () => {
@@ -95,9 +102,10 @@ export function Popup({ title, sub, onClose, onSubmit, size, children, foot, act
   const cls = `modal popup ${size ?? ''}${nudge ? ' nudge' : ''}`
   const common = {
     className: cls,
-    role: 'dialog',
+    role: alert ? 'alertdialog' : 'dialog',
     'aria-modal': true,
     'aria-labelledby': titleId,
+    'aria-describedby': describedBy,
     tabIndex: -1,
     ref: box,
     onInput: () => {

@@ -43,7 +43,7 @@ describe('a window over the page', () => {
     expect(close).not.toHaveBeenCalled()
 
     fireEvent.keyDown(notes, { key: 'Escape' })
-    fireEvent.click(await screen.findByRole('button', { name: 'Close it' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Close without saving' }))
     await waitFor(() => expect(close).toHaveBeenCalledTimes(1))
   })
 

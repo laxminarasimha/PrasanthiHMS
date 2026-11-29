@@ -13,6 +13,7 @@ import type { Appointment, CalendarSettings, Doctor, DoctorBlock, Service } from
 import { DoctorLink } from '../components/DoctorLink'
 import { FromApp } from '../components/FromApp'
 import { dayIn, useKeptInAddress } from '../rangeInAddress'
+import { ask } from '../questions'
 
 type View = 'day' | 'week'
 type Column = { key: string; title: string; sub?: string; date: string; doctorId: string; today: boolean }
@@ -108,6 +109,7 @@ function LeavePanel({ date, doctorId, doctors, blocks, onClose, onChange }: { da
     }
   }
   const remove = async (b: DoctorBlock) => {
+    if (!(await ask({ title: `Remove ${b.doctor.name}’s leave?`, sub: blockWhen(b), body: 'The calendar opens for booking again in that time.', yes: 'Remove the leave', no: 'Keep it', danger: true }))) return
     await api.delete(`/doctor-blocks/${b.id}`)
     onChange(`Leave removed for ${b.doctor.name}.`)
   }

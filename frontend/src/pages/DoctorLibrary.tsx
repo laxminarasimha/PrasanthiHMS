@@ -234,6 +234,7 @@ function Phrases({ kind, rows, doctorId, run }: { kind: PhraseKind; rows: Rememb
           className="btn ghost"
           disabled={picked.length === 0}
           onClick={async () => {
+            if (!(await ask({ title: `Delete ${picked.length} saved line${picked.length === 1 ? '' : 's'}?`, body: 'They are taken out of this doctor’s library.', yes: `Delete ${picked.length === 1 ? 'the line' : `${picked.length} lines`}`, no: 'Keep them', danger: true }))) return
             if (await run(() => api.delete('/doctor/phrases', { data: { doctor_id: doctorId, ids: picked } }), `${picked.length} deleted.`)) setPicked([])
           }}
         >
