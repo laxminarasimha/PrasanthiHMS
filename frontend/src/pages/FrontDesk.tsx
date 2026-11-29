@@ -9,6 +9,7 @@ import { ChargePanel } from '../components/ChargePanel'
 import { DayBills } from '../components/DayBills'
 import { AttachmentsPanel, EditAppointmentPanel, SummaryPanel, VitalsPanel } from '../components/FrontDeskPanels'
 import { PatientPicker } from '../components/PatientPicker'
+import { Popup } from '../components/Popup'
 import { STATUS_LABELS, clock, longDate, rupees, settlement, stampTime, today } from '../format'
 import type { Appointment, AppointmentStatus, Doctor, FollowUp, LabCatalogueTest, LabPackage, Patient, Service, WalkInBill, NotReturned } from '../types'
 import { PatientLink } from '../components/PatientLink'
@@ -193,13 +194,35 @@ export function FrontDesk() {
     return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`
   }
 
+  // A bill, its charges, the follow-ups or a patient's papers sit beside the list and take part of its width. Every
+  // other step opens in a window over the list, which keeps its full width behind it.
+  const beside = panel !== null && ['bill', 'charge', 'followups', 'attachments'].indexOf(panel.kind) >= 0
+  const tools = (
+    <>
+      <button className="btn ghost small-btn" onClick={load} title="Refresh">
+        Refresh
+      </button>
+      <button className="btn ghost small-btn" onClick={() => open({ kind: 'summary' })}>
+        Summary
+      </button>
+      <button className="btn ghost small-btn" onClick={() => open({ kind: 'followups' })} title="Patients asked by a doctor to come back on this day">
+        Follow-ups{followUps.some((f) => !f.booked) && <span className="count">{followUps.filter((f) => !f.booked).length}</span>}
+      </button>
+      <Link className="btn ghost small-btn" to="/queue" target="_blank">
+        Patient queue
+      </Link>
+    </>
+  )
+
   return (
     <>
     <FrontDeskTabs />
     <div className="split">
       <section className="card">
-        <div className="toolbar">
-          <h1>Front Desk</h1>
+        {/* Beside a panel the heading goes (the menu and the tabs above already say where this is) and the small tools
+            join the buttons' row, so the list starts two rows higher instead of four. */}
+        <div className={`toolbar${beside ? ' desk-beside' : ''}`}>
+          {!beside && <h1>Front Desk</h1>}
           <input type="date" className="date" value={date} onChange={(e) => setDate(e.target.value || today())} aria-label="Day" />
           {date !== today() && (
             <button className="btn ghost" onClick={() => setDate(today())}>
@@ -218,28 +241,16 @@ export function FrontDesk() {
             </select>
           )}
           <button className="btn primary" onClick={() => open({ kind: 'new' })}>
-            + New appointment
+            {beside ? '+ Appointment' : '+ New appointment'}
           </button>
           <button className="btn ghost" onClick={() => { setWalkInPatient(null); open({ kind: 'walkin' }) }} title="Bill a patient who has no appointment today: services, lab tests, or both">
             + New bill
           </button>
+          {beside && <span className="toolbar minor desk-tools">{tools}</span>}
         </div>
-        <div className="toolbar minor">
-          <button className="btn ghost small-btn" onClick={load} title="Refresh">
-            Refresh
-          </button>
-          <button className="btn ghost small-btn" onClick={() => open({ kind: 'summary' })}>
-            Summary
-          </button>
-          <button className="btn ghost small-btn" onClick={() => open({ kind: 'followups' })} title="Patients asked by a doctor to come back on this day">
-            Follow-ups{followUps.some((f) => !f.booked) && <span className="count">{followUps.filter((f) => !f.booked).length}</span>}
-          </button>
-          <Link className="btn ghost small-btn" to="/queue" target="_blank">
-            Patient queue
-          </Link>
-        </div>
+        {!beside && <div className="toolbar minor">{tools}</div>}
 
-        <div className="desk-filters">
+        <div className={`desk-filters${beside ? ' beside' : ''}`}>
           <div className="tabs flush" role="group" aria-label="Kind of bill">
             {DEPARTMENTS.map(([key, label]) => (
               <button key={key} className={department === key ? 'active' : ''} onClick={() => setDepartment(key)}>
@@ -270,7 +281,7 @@ export function FrontDesk() {
         <div className="table-wrap">
           {/* Long names, doctors and services wrap inside their column, and "More" stays at the right edge, so the
               list fits the screen without scrolling sideways even with a panel open beside it. */}
-          <table className={`desk-table ${panel ? 'beside-panel' : ''}`}>
+          <table className={`desk-table ${beside ? 'beside-panel' : ''}`}>
             <thead>
               <tr>
                 <th>Patient</th>
@@ -593,21 +604,19 @@ export function FrontDesk() {
         </aside>
       )}
       {panel?.kind === 'walkin' && (
-        <aside className="card panel">
-          <div className="panel-head">
-            <h2>New bill</h2>
-            <button className="btn ghost" onClick={() => setPanel(null)}>
-              Close
-            </button>
-          </div>
-          <p className="muted small">For someone who has no appointment today: a dressing, an ECG, an injection, lab tests, or all of them on one visit to the desk.</p>
-          <PatientPicker patient={walkInPatient} onChange={setWalkInPatient} recent />
-          <div className="panel-foot">
+        // One short step, choosing whose bill it is: a window over the list. The bill itself then opens beside the list.
+        <Popup
+          title="New bill"
+          sub="For someone who has no appointment today: a dressing, an ECG, an injection, lab tests, or all of them on one visit to the desk."
+          onClose={() => setPanel(null)}
+          foot={
             <button className="btn primary" disabled={!walkInPatient} onClick={() => walkInPatient && open({ kind: 'charge', patient: walkInPatient })}>
               Choose services and tests
             </button>
-          </div>
-        </aside>
+          }
+        >
+          <PatientPicker patient={walkInPatient} onChange={setWalkInPatient} recent />
+        </Popup>
       )}
       {panel?.kind === 'vitals' && <VitalsPanel key={panel.appointment.id} appointment={panel.appointment} onClose={() => setPanel(null)} />}
       {panel?.kind === 'attachments' && <AttachmentsPanel key={panel.appointment.id} patient={panel.appointment.patient} appointmentId={panel.appointment.id} onClose={() => setPanel(null)} />}

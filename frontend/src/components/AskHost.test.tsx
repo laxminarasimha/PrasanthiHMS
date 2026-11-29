@@ -1,10 +1,15 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ask, askText, tell } from '../questions'
 import { AskHost } from './AskHost'
 import { Popup } from './Popup'
 
-afterEach(cleanup)
+// A test that stops half-way must not leave its question open: the next test's question would wait behind it.
+afterEach(() => {
+  const back = screen.queryAllByRole('button').find((b) => ['Go back', 'OK', 'Keep it'].indexOf(b.textContent ?? '') >= 0)
+  if (back) fireEvent.click(back)
+  cleanup()
+})
 
 const button = (name: string) => screen.getByRole('button', { name })
 
@@ -25,12 +30,13 @@ describe('the app’s own question box', () => {
     expect(screen.getByText('Its charges stay on the case.')).toBeTruthy()
     // The step that takes something away is red, and the keyboard is already on it, as the browser's box had it.
     expect(button('Cancel the bill').className).toContain('danger')
-    expect(document.activeElement).toBe(button('Cancel the bill'))
+    // The keyboard moves once the window is up, a moment after it is drawn.
+    await waitFor(() => expect(document.activeElement).toBe(button('Cancel the bill')))
     fireEvent.click(button('Cancel the bill'))
     expect(await answer).toBe(true)
     expect(screen.queryByText('Cancel bill B00012?')).toBeNull()
     // The keyboard goes back to the button that asked.
-    expect(document.activeElement).toBe(button('Cancel bill'))
+    await waitFor(() => expect(document.activeElement).toBe(button('Cancel bill')))
 
     answer = ask({ title: 'Remove this note?', yes: 'Remove it' })
     fireEvent.click(await screen.findByRole('button', { name: 'Go back' }))
@@ -50,6 +56,7 @@ describe('the app’s own question box', () => {
     )
     const answer = ask({ title: 'Cancel this payment?', yes: 'Cancel the payment', danger: true })
     await screen.findByText('Cancel this payment?')
+    await waitFor(() => expect(document.activeElement).toBe(button('Cancel the payment')))
     // A key goes to whatever has the keyboard, and travels up through the page from there.
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
     expect(await answer).toBe(false)
@@ -61,7 +68,7 @@ describe('the app’s own question box', () => {
     render(<AskHost />)
     const answer = askText({ title: 'Cancel this document?', label: 'Why is it being cancelled?', yes: 'Cancel the document', min: 5 })
     const box = await screen.findByLabelText(/Why is it being cancelled/)
-    expect(document.activeElement).toBe(box)
+    await waitFor(() => expect(document.activeElement).toBe(box))
     expect((button('Cancel the document') as HTMLButtonElement).disabled).toBe(true)
     fireEvent.change(box, { target: { value: ' typo' } })
     expect((button('Cancel the document') as HTMLButtonElement).disabled).toBe(true)
