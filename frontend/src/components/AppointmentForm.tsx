@@ -6,6 +6,7 @@ import type { Appointment, Doctor, Patient, Service } from '../types'
 import { SelectField, TextField } from './Field'
 import { useBillingPreferences } from './useBillingPreferences'
 import { PatientPicker } from './PatientPicker'
+import { Popup } from './Popup'
 import { DiscountWhy } from './DiscountWhy'
 import { noWhy, whyFields } from './discountFields'
 import { offeredTo, usualService } from '../doctorFee'
@@ -153,13 +154,17 @@ export function AppointmentForm({ patient: startPatient, date, time: startTime, 
   }
 
   return (
-    <form className="card panel" onSubmit={submit} noValidate>
-      <div className="panel-head">
-        <h2>New appointment</h2>
-        <button type="button" className="btn ghost" onClick={onClose}>
-          Close
+    <Popup
+      title="New appointment"
+      size="wide"
+      onClose={onClose}
+      onSubmit={submit}
+      foot={
+        <button className="btn primary" disabled={saving || asking}>
+          {saving ? 'Saving…' : free ? 'Save follow-up' : 'Save appointment'}
         </button>
-      </div>
+      }
+    >
 
       <PatientPicker patient={patient} onChange={setPatient} error={errors.patient_id} />
 
@@ -273,11 +278,6 @@ export function AppointmentForm({ patient: startPatient, date, time: startTime, 
       )}
 
       {errors._ && <p className="form-error">{errors._}</p>}
-      <div className="panel-foot">
-        <button className="btn primary" disabled={saving || asking}>
-          {saving ? 'Saving…' : free ? 'Save follow-up' : 'Save appointment'}
-        </button>
-      </div>
-    </form>
+    </Popup>
   )
 }

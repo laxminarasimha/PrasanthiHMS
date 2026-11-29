@@ -122,6 +122,14 @@ h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color
 .modal.popup .panel-head { display: flex; flex-wrap: nowrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .modal.popup .panel-head > div { min-width: 0; }
 .modal.popup .panel-head > .btn { flex: none; }
+.popup-actions { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
+/* A window with buttons in its heading (a day's bills: Add, Print all): on a phone they go under the title, and Close stays
+   at the top beside it. */
+@media screen and (max-width: 640px) { .modal.popup .panel-head.with-actions { flex-wrap: wrap; } .modal.popup .panel-head.with-actions > div:first-child { flex: 1 1 0; } .modal.popup .panel-head.with-actions .popup-actions { order: 2; flex: 1 1 100%; justify-content: flex-start; } }
+/* A click outside a window with something typed in it: a small shake instead of closing, so the typing is not lost. */
+.modal.popup.nudge { animation: popup-nudge 0.4s ease-in-out; }
+@keyframes popup-nudge { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+@media (prefers-reduced-motion: reduce) { .modal.popup.nudge { animation: none; box-shadow: 0 0 0 3px var(--accent), 0 24px 70px rgba(0, 0, 0, 0.3); } }
 /* A question the app asks before a step (questions.ts): what happens, in plain lines, over the two buttons. */
 .ask-body { margin: 0 0 4px; line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; }
 .ask-body + .field { margin-top: 14px; }
@@ -752,6 +760,11 @@ tr.walkin td { background: var(--surface-2); }
 .net { text-align: right; margin: 8px 0; font-size: 1.05rem; }
 .line-row { display: grid; grid-template-columns: 1.5fr 1.3fr 0.8fr 0.55fr 0.75fr auto; gap: 6px; margin-top: 10px; align-items: center; }
 .line-row input, .line-row select { padding: 6px 8px; }
+/* Adding a line to a bill in its side panel: what it is across the top, then price, quantity, discount and Add under
+   it, so nothing is cut short ("Choose a servic…") in a panel beside the list. On a phone each of the two takes a line. */
+.line-row.bill-add { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.line-row.bill-add > .line-what { grid-column: span 2; }
+@media screen and (max-width: 640px) { .line-row.bill-add > .line-what { grid-column: 1 / -1; } }
 .refund-by { justify-content: flex-end; margin-top: 6px; }
 .refund-by select { width: auto; padding: 4px 8px; }
 .two-up { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 20px; }
@@ -1409,6 +1422,9 @@ tbody tr.not-here { color: var(--muted); }
 /* A main button in a minor toolbar keeps its colour, or its white text vanishes on the page. */
 .toolbar.minor .btn.primary { background: var(--brand); color: var(--on-brand); }
 .toolbar.minor .btn.primary:hover:not(:disabled) { background: var(--brand-strong); }
+/* The front desk's small tools in the buttons' row, while a bill or other panel is open beside the list. */
+.toolbar .desk-tools { margin: 0 0 0 auto; flex-wrap: wrap; }
+.toolbar.desk-beside .search { flex: 1 1 160px; min-width: 140px; width: auto; }
 
 /* Day close */
 .day-strip { display: flex; gap: 6px; flex-wrap: wrap; margin: -4px 0 14px; }
@@ -1558,6 +1574,9 @@ td strong { font-weight: 650; }
 
 /* ---- Front desk: filters in labelled groups, money due at a glance, one-click arrival ---- */
 .desk-filters { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 14px; }
+/* Beside a panel the money still owed goes up beside the kinds of bill, and the visits' states take the line under. */
+.desk-filters.beside > .dues-toggle { order: 1; }
+.desk-filters.beside > .tabs + .tabs { order: 2; }
 .dues-toggle { font: inherit; font-size: 0.9rem; font-weight: 700; padding: 6px 13px; border-radius: 999px; border: 1px solid var(--danger-line); background: var(--danger-soft); color: var(--danger); cursor: pointer; margin-left: auto; transition: background 0.15s, color 0.15s; }
 .dues-toggle:hover { border-color: var(--danger); }
 .dues-toggle.on { background: var(--danger); border-color: var(--danger); color: #fff; }

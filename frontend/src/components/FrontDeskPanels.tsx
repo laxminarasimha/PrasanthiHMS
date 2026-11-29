@@ -278,8 +278,9 @@ export function SummaryPanel({ date, onClose }: { date: string; onClose: () => v
   const rows: [keyof DaySummary['bills'], string][] = [['all', 'All'], ['appointment', 'Appointments'], ['lab', 'Lab'], ['other', 'Other']]
 
   return (
-    <aside className="card panel wide">
-      <Head title="Summary" sub={longDate(date)} onClose={onClose} />
+    // Read as a whole and then closed: a window over the day list, which keeps its full width behind it.
+    <Popup title="Summary of the day" sub={longDate(date)} size="wide" onClose={onClose}>
+      {!data && <p className="loading">Loading the summary…</p>}
       {data && (
         <>
           <h3>Bills</h3>
@@ -343,6 +344,6 @@ export function SummaryPanel({ date, onClose }: { date: string; onClose: () => v
           <p className="muted small">Bills are counted on the day they were made; money on the day it was received.</p>
         </>
       )}
-    </aside>
+    </Popup>
   )
 }
