@@ -22,6 +22,7 @@ import { DoctorLink } from '../../components/DoctorLink'
 import { ask } from '../../questions'
 import { useSendOnce } from '../../sendOnce'
 import { PanelClose, SidePanel } from '../../components/SidePanel'
+import { BillSummary } from '../../components/BillSummary'
 
 type Action = 'view' | 'collect' | 'return' | 'delete' | 'edit' | 'mode'
 /** A medicine being added to a bill that is already saved. */
@@ -294,7 +295,7 @@ export function PharmacyBills() {
                           Collect
                         </button>
                       )}
-                      <a className="link" href={`/pharmacy/bills/${s.id}/print`} target="_blank" rel="noreferrer">
+                      <a className="link" href={`/pharmacy/bills/${s.id}/print`} target="_blank" rel="noreferrer" aria-label={`Print bill ${s.bill_no}`}>
                         Print
                       </a>
                       {!s.voided_at && canEdit && (
@@ -473,20 +474,19 @@ export function PharmacyBills() {
               </tbody>
             </table>
 
-            <dl className="totals">
-              <dt>Bill amount</dt>
-              <dd>{rupees(open.total)}</dd>
-              {open.returned > 0 && (
-                <>
-                  <dt>Returned</dt>
-                  <dd>−{rupees(open.returned)}</dd>
-                </>
-              )}
-              <dt>Paid</dt>
-              <dd>{rupees(open.paid)}</dd>
-              <dt className="strong">Balance</dt>
-              <dd className={`strong ${open.due > 0 ? 'due' : 'settled'}`}>{rupees(open.due)}</dd>
-            </dl>
+            <BillSummary
+              money={{
+                charges: open.subtotal,
+                discount: open.discount,
+                roundOff: open.round_off,
+                total: open.total,
+                returned: open.returned,
+                paid: open.paid,
+                refunded: (open.payments ?? []).filter((p) => p.type === 'refund').reduce((sum, p) => sum + p.amount, 0),
+                onIpd: open.ipd_transfer,
+                due: open.due,
+              }}
+            />
 
             {(open.payments?.length ?? 0) > 0 && (
               <ul className="history payments-list gap-top">
