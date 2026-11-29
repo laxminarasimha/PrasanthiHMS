@@ -227,6 +227,39 @@ class DoseSlotsTest extends TestCase
         $this->assertSame(['2026-11-28 20:00', 'missed'], [$cell['chase_until'], $cell['state']]);
     }
 
+    public function test_an_old_dose_under_other_times_ends_the_asking_of_an_earlier_time(): void
+    {
+        // An older BD's morning dose given late at 4:30 PM and written without a time: six and a half hours from 10 AM
+        // and five and a half from 10 PM, it is filed in neither. The 10 AM is no longer asked; the 10 PM is covered.
+        $bd = $this->order(['frequency' => 'BD'], [$this->dose('2026-11-28 16:30')]);
+        $this->travelTo('2026-11-28 17:00');
+        $mar = $this->mar([$bd], '2026-11-28', '2026-11-28');
+        $this->assertSame(['2026-11-28 16:30'], array_column($this->row($mar, '2026-11-28', $bd->id)['other'], 'given_at'));
+        $morning = $this->cell($mar, '2026-11-28', $bd, '10:00');
+        // Only the asking ends: a dose for it may still be written up as long as before.
+        $this->assertSame(['missed', '2026-11-28 16:30', '2026-11-28 21:00'], [$morning['state'], $morning['chase_until'], $morning['window_to']]);
+        $this->assertSame('covered', $this->cell($mar, '2026-11-28', $bd, '22:00')['state']);
+
+        // A QID's dose written at 10 PM by a page not refreshed, four hours from 6 PM: the 6 PM, not recorded, is not
+        // asked after midnight.
+        $qid = $this->order(['frequency' => 'QID'], [
+            $this->dose('2026-11-28 06:05', ['slot' => '06:00', 'slot_on' => '2026-11-28']),
+            $this->dose('2026-11-28 10:05', ['slot' => '10:00', 'slot_on' => '2026-11-28']),
+            $this->dose('2026-11-28 14:05', ['slot' => '14:00', 'slot_on' => '2026-11-28']),
+            $this->dose('2026-11-28 22:00'),
+        ]);
+        $this->travelTo('2026-11-29 00:30');
+        $mar = $this->mar([$qid], '2026-11-28', '2026-11-29');
+        $evening = $this->cell($mar, '2026-11-28', $qid, '18:00');
+        $this->assertSame(['missed', '2026-11-28 22:00'], [$evening['state'], $evening['chase_until']]);
+        $this->assertSame(['2026-11-28 22:00'], array_column($this->row($mar, '2026-11-28', $qid->id)['other'], 'given_at'));
+        // A dose under other times before a time never ends its asking.
+        $this->travelTo('2026-11-28 10:30');
+        $early = $this->order(['frequency' => 'BD'], [$this->dose('2026-11-28 03:30')]);
+        $cell = $this->cell($this->mar([$early], '2026-11-28', '2026-11-28'), '2026-11-28', $early, '10:00');
+        $this->assertSame(['due', '2026-11-28 21:00'], [$cell['state'], $cell['chase_until']]);
+    }
+
     public function test_a_stopped_order_and_a_closed_case_ask_for_nothing(): void
     {
         $this->travelTo('2026-11-28 06:30');
@@ -236,13 +269,18 @@ class DoseSlotsTest extends TestCase
         $this->assertNull($this->cell($mar, '2026-11-28', $stopped, '14:00')); // after the stop: not on the chart
         // A dose for it may still be written, given before the stop: the window ends at the stop.
         $this->assertSame('2026-11-28 06:20', $this->cell($mar, '2026-11-28', $stopped, '06:00')['window_to']);
-        // Stopped at the very time: that time is not on the chart; a minute after, it is, and reads missed.
+        // Stopped as a time's due hour began: that time is not on the chart. A minute into it, or at the very time, it
+        // is, and reads missed: a dose given for it before the stop can still be written up, until the stop.
         $this->travelTo('2026-11-28 12:00');
+        $atDue = $this->order(['frequency' => 'BD', 'stopped_at' => '2026-11-28 09:00']);
+        $inDue = $this->order(['frequency' => 'BD', 'stopped_at' => '2026-11-28 09:01']);
         $atTime = $this->order(['frequency' => 'BD', 'stopped_at' => '2026-11-28 10:00']);
-        $after = $this->order(['frequency' => 'BD', 'stopped_at' => '2026-11-28 10:01']);
-        $mar = $this->mar([$atTime, $after], '2026-11-28', '2026-11-28');
-        $this->assertNull($this->cell($mar, '2026-11-28', $atTime, '10:00'));
-        $this->assertSame('missed', $this->cell($mar, '2026-11-28', $after, '10:00')['state']);
+        $mar = $this->mar([$atDue, $inDue, $atTime], '2026-11-28', '2026-11-28');
+        $this->assertNull($this->cell($mar, '2026-11-28', $atDue, '10:00'));
+        $inDueCell = $this->cell($mar, '2026-11-28', $inDue, '10:00');
+        $this->assertSame(['missed', null, '2026-11-28 07:00', '2026-11-28 09:01'], [$inDueCell['state'], $inDueCell['chase_until'], $inDueCell['reach_from'], $inDueCell['window_to']]);
+        $this->assertSame(['missed', '2026-11-28 10:00'], [$this->cell($mar, '2026-11-28', $atTime, '10:00')['state'], $this->cell($mar, '2026-11-28', $atTime, '10:00')['window_to']]);
+        $this->assertNull($this->cell($mar, '2026-11-28', $atTime, '22:00'));
 
         $this->travelTo('2026-11-28 10:30');
         $bd = $this->order(['frequency' => 'BD']);
@@ -341,9 +379,65 @@ class DoseSlotsTest extends TestCase
         $this->assertSame('22:00', $settings['night']);
         $this->assertSame(DoseSlots::DEFAULTS['columns'], $settings['columns']);
         $this->assertSame(60, $settings['late_after_minutes']);
-        $this->assertNull($settings['from']);
-        $this->assertSame(['10:00', '22:00'], DoseSlots::inForce(DoseSlots::settingsFrom(['bd' => ['06:00', '18:00'], 'from' => '2026-11-29', 'before' => ['bd' => ['10:00', '22:00']]]), '2026-11-28')['bd']);
-        $this->assertSame(['06:00', '18:00'], DoseSlots::inForce(DoseSlots::settingsFrom(['bd' => ['06:00', '18:00'], 'from' => '2026-11-29', 'before' => ['bd' => ['10:00', '22:00']]]), '2026-11-29')['bd']);
+        // A day that cannot be read is no change.
+        $this->assertSame([null], array_column(DoseSlots::periods($settings), 'from'));
+
+        // Saved before every change was kept (the newest times, the day they take hold, and those in force before): two.
+        $saved = DoseSlots::settingsFrom(['bd' => ['06:00', '18:00'], 'from' => '2026-11-29', 'before' => ['bd' => ['10:00', '22:00']]]);
+        $this->assertSame([null, '2026-11-29'], array_column(DoseSlots::periods($saved), 'from'));
+        $this->assertSame(['10:00', '22:00'], DoseSlots::inForce($saved, '2026-11-28')['bd']);
+        $this->assertSame(['06:00', '18:00'], DoseSlots::inForce($saved, '2026-11-29')['bd']);
+        $this->assertSame(['06:00', '18:00'], DoseSlots::seven($saved)['bd']);
+
+        // Each change as saved since: one that cannot be read, or whose day is not after the one before, is left out;
+        // the first holds from the start whatever day it names; a time that cannot be read is the usual one.
+        $changes = DoseSlots::settingsFrom(['periods' => [
+            'x', ['from' => '2026-11-20', 'bd' => ['06:00', '18:00']], ['from' => 'soon', 'bd' => ['08:00', '20:00']],
+            ['from' => '2026-11-25', 'od' => ['14:00'], 'night' => '9 pm'], ['from' => '2026-11-24', 'od' => ['18:00']],
+        ]]);
+        $this->assertSame([null, '2026-11-25'], array_column(DoseSlots::periods($changes), 'from'));
+        $this->assertSame([['06:00', '18:00'], ['10:00', '22:00']], array_column(DoseSlots::periods($changes), 'bd'));
+        $this->assertSame([['14:00'], '22:00'], [DoseSlots::seven($changes)['od'], DoseSlots::seven($changes)['night']]);
+        $this->assertSame(['10:00'], DoseSlots::inForce($changes, '2026-11-24')['od']);
+    }
+
+    public function test_each_change_of_the_times_holds_from_its_own_day_and_every_day_before_keeps_its_times(): void
+    {
+        $usual = DoseSlots::seven(DoseSlots::DEFAULTS);
+        $qidLater = ['10:00', '14:00', '18:00', '22:00'];
+        // Saved twice: QID moved to 10 AM, 2 PM, 6 PM and 10 PM from 30 Nov; the next morning, only OD, to 6 AM from 1 Dec.
+        $settings = DoseSlots::settingsFrom(['periods' => [
+            ['from' => null] + $usual,
+            ['from' => '2026-11-30', 'qid' => $qidLater] + $usual,
+            ['from' => '2026-12-01', 'qid' => $qidLater, 'od' => ['06:00']] + $usual,
+        ]]);
+        $given = fn (string $day, string $slot) => $this->dose("{$day} ".substr($slot, 0, 2).':05', ['slot' => $slot, 'slot_on' => $day]);
+        // The 6 AM written without a time (an old page), filed by the times of its own day.
+        $qid = $this->order(['frequency' => 'QID'], [$this->dose('2026-11-29 06:10'), $given('2026-11-29', '10:00'), $given('2026-11-29', '14:00'), $given('2026-11-29', '18:00')]);
+        $bd = $this->order(['frequency' => 'BD'], [$this->dose('2026-11-29 09:55'), $this->dose('2026-11-29 21:50')]);
+        $od = $this->order(['frequency' => 'OD'], [$this->dose('2026-11-28 08:00')]);
+        $own = $this->order(['frequency' => 'QID', 'slots' => ['06:00', '10:00', '14:00', '18:00']]);
+
+        $this->travelTo('2026-11-30 07:30');
+        $mar = $this->mar([$qid, $bd, $od, $own], '2026-11-28', '2026-12-01', null, $settings);
+        $cells = fn (string $day, AdmissionOrder $o) => array_map(fn (array $c) => $c['state'], (array) $this->row($mar, $day, $o->id)['cells']);
+        // The day before the first change keeps its times: no 10 PM that was never in force, and nothing asked.
+        $this->assertSame(['06:00' => 'done', '10:00' => 'done', '14:00' => 'done', '18:00' => 'done'], $cells('2026-11-29', $qid));
+        $this->assertSame([true, []], [$this->cell($mar, '2026-11-29', $qid, '06:00')['doses'][0]['placed'], $this->row($mar, '2026-11-29', $qid->id)['other']]);
+        $this->assertSame(['10:00' => 'upcoming', '14:00' => 'upcoming', '18:00' => 'upcoming', '22:00' => 'upcoming'], $cells('2026-11-30', $qid));
+        // Yesterday's 6 PM may be written up until today's first time falls due, by today's times.
+        $this->assertSame('2026-11-30 09:00', $this->cell($mar, '2026-11-29', $qid, '18:00')['window_to']);
+        $this->assertSame(['10:00' => 'done', '22:00' => 'done'], $cells('2026-11-29', $bd));
+        $this->assertSame(['10:00' => 'done'], $cells('2026-11-28', $od));
+        $this->assertSame(['10:00'], array_keys($cells('2026-11-30', $od)));
+        $this->assertSame(['06:00'], array_keys($cells('2026-12-01', $od)));
+        $this->assertSame(['06:00', '10:00', '14:00', '18:00'], array_keys($cells('2026-11-30', $own)));
+        // The row heads say today's times, the order form's words the newest.
+        $this->assertSame($qidLater, collect($mar['orders'])->firstWhere('id', $qid->id)['ticks']);
+        $this->assertSame(['06:00'], collect($mar['words'])->firstWhere('key', 'od')['ticks']);
+        $this->assertSame([['06:00', '10:00', '14:00', '18:00'], $qidLater, $qidLater], [DoseSlots::inForce($settings, '2026-11-29')['qid'], DoseSlots::inForce($settings, '2026-11-30')['qid'], DoseSlots::inForce($settings, '2026-12-01')['qid']]);
+        // How close two doses may be follows the times of each day: OD 10 AM on 30 Nov is 20 hours from 6 AM on 1 Dec.
+        $this->assertSame([720, 600, 720], [DoseSlots::minGapMinutes($od, $settings, '2026-11-29'), DoseSlots::minGapMinutes($od, $settings, '2026-11-30'), DoseSlots::minGapMinutes($od, $settings, '2026-12-01')]);
     }
 
     // ---- Doses written without a time (C7) ----

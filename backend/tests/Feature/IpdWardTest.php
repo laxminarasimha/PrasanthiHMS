@@ -21,11 +21,15 @@ use Tests\TestCase;
 /**
  * The Ward view: every admitted patient in bed order with the medicines due now, overdue, or a STAT still to be
  * given, and nothing of the money; and the times on the medicine chart, which only a doctor changes, from the next
- * chart day. Made-up staff, patients and medicines throughout.
+ * chart day, each change kept so the days before it keep their own times. Made-up staff, patients and medicines
+ * throughout.
  */
 class IpdWardTest extends TestCase
 {
     use RefreshDatabase;
+
+    /** The seven times as Setup has them to start with; a change is written over them. */
+    private const USUAL = ['od' => ['10:00'], 'bd' => ['10:00', '22:00'], 'tds' => ['06:00', '14:00', '22:00'], 'qid' => ['06:00', '10:00', '14:00', '18:00'], 'morning' => '10:00', 'afternoon' => '14:00', 'night' => '22:00'];
 
     private User $doctor;
 
@@ -206,16 +210,155 @@ class IpdWardTest extends TestCase
         $this->assertSame(['10:00', '22:00'], array_keys(collect($mar['days'][1]['rows'])->firstWhere('order_id', $older->id + 1)['cells']));
         $this->assertSame(['06:00', '18:00'], collect($mar['words'])->firstWhere('key', 'bd')['ticks']);
 
-        // Changed again after it took hold: the times now in force are kept for the days before the next change.
+        // Changed again after it took hold: a change of its own from the next day, the days before it as they were.
         Sanctum::actingAs($this->doctor);
         $again = $this->putJson('/api/ipd/medicine-times', ['night' => '18:00', 'afternoon' => '14:00', 'bd' => ['06:00', '18:00']] + $times)->assertOk()->json();
         $this->assertSame(['2026-12-01', '22:00', '18:00'], [$again['from'], $again['before']['night'], $again['night']]);
         // Saved again before it takes hold: the waiting change is replaced, and still waits for the same day.
         $replaced = $this->putJson('/api/ipd/medicine-times', ['night' => '22:00', 'od' => ['06:00'], 'bd' => ['06:00', '18:00']] + $times)->assertOk()->json();
         $this->assertSame(['2026-12-01', ['10:00'], ['06:00']], [$replaced['from'], $replaced['before']['od'], $replaced['od']]);
+        $this->assertSame([null, '2026-11-30', '2026-12-01'], array_column(Setting::find('ipd_mar')->value['periods'], 'from'));
         // Saving what is already saved changes nothing, and says so.
         $lines = AuditLog::count();
         $this->putJson('/api/ipd/medicine-times', ['night' => '22:00', 'od' => ['06:00'], 'bd' => ['06:00', '18:00']] + $times)->assertOk();
         $this->assertSame(['Saved the medicine chart times with no change', 1], [AuditLog::latest('id')->value('summary'), AuditLog::count() - $lines]);
+        // Put back as they are today before it takes hold: nothing waits any more, and the change before it stays.
+        $back = $this->putJson('/api/ipd/medicine-times', ['bd' => ['06:00', '18:00']] + $times)->assertOk()->json();
+        $this->assertSame([null, null, ['10:00'], ['06:00', '18:00']], [$back['from'], $back['before'], $back['od'], $back['bd']]);
+        $this->assertSame('Put the medicine chart times back as they are now, before the change took hold: OD 06:00 → 10:00', AuditLog::latest('id')->value('summary'));
+        $this->assertSame([null, '2026-11-30'], array_column(Setting::find('ipd_mar')->value['periods'], 'from'));
+
+        Sanctum::actingAs($this->nurse);
+        $mar = $this->getJson("{$url}/mar?from=2026-11-29&to=2026-11-30")->json();
+        $this->assertSame(['10:00', '22:00'], array_keys(collect($mar['days'][0]['rows'])->firstWhere('order_id', $older->id)['cells']));
+        $this->assertSame(['06:00', '18:00'], array_keys(collect($mar['days'][1]['rows'])->firstWhere('order_id', $older->id)['cells']));
+    }
+
+    private function changeTimes(string $at, array $change, string $from): void
+    {
+        $this->travelTo($at);
+        Sanctum::actingAs($this->doctor);
+        $this->putJson('/api/ipd/medicine-times', $change + self::USUAL)->assertOk()->assertJsonPath('from', $from);
+    }
+
+    /**
+     * Each cell's state, by time, of one order on one day of a chart answer.
+     *
+     * @return array<string, string>
+     */
+    private function cellsOf(array $mar, string $day, AdmissionOrder $order): array
+    {
+        $row = collect(collect($mar['days'])->firstWhere('date', $day)['rows'])->firstWhere('order_id', $order->id);
+
+        return array_map(fn (array $cell) => $cell['state'], $row['cells']);
+    }
+
+    public function test_a_second_change_the_morning_the_first_takes_hold_leaves_yesterday_as_it_was(): void
+    {
+        $stay = $this->stay(Bed::create(['ward' => 'General Ward', 'bed_no' => '4', 'daily_charge' => 800]), 'Sample Patient');
+        $qid = $this->order($stay, ['title' => 'Inj Sample QID', 'frequency' => 'QID']);
+        $bd = $this->order($stay, ['title' => 'Tab Sample BD', 'frequency' => 'BD']);
+        foreach (['06:00', '10:00', '14:00', '18:00'] as $slot) {
+            AdmissionDose::create(['admission_order_id' => $qid->id, 'given_at' => "2026-11-29 {$slot}", 'status' => 'given', 'slot' => $slot, 'slot_on' => '2026-11-29']);
+        }
+        // Written by a page not refreshed, with no time on the chart: filed by yesterday's times.
+        AdmissionDose::create(['admission_order_id' => $bd->id, 'given_at' => '2026-11-29 09:55', 'status' => 'given']);
+        AdmissionDose::create(['admission_order_id' => $bd->id, 'given_at' => '2026-11-29 21:50', 'status' => 'given']);
+        // A stay closed a week before any change.
+        $gone = Admission::create(['patient_id' => Patient::factory()->create(['name' => 'Sample Gone'])->id, 'doctor_id' => $this->doctor->id, 'admitted_at' => '2026-11-20 08:00', 'status' => 'discharged', 'discharged_at' => '2026-11-22 12:00']);
+        $goneQid = $this->order($gone, ['frequency' => 'QID', 'started_at' => '2026-11-20 08:30']);
+        AdmissionDose::create(['admission_order_id' => $goneQid->id, 'given_at' => '2026-11-21 10:05', 'status' => 'given', 'slot' => '10:00', 'slot_on' => '2026-11-21']);
+        AdmissionDose::create(['admission_order_id' => $goneQid->id, 'given_at' => '2026-11-22 09:55', 'status' => 'given']);
+        $url = "/api/ipd/admissions/{$stay->id}/chart";
+        $todo = fn () => collect($this->getJson('/api/todo')->assertOk()->json('waiting'))->flatMap(fn (array $s) => array_column($s['items'], 'key'))->all();
+        Sanctum::actingAs($this->nurse);
+        $closed = $this->getJson("/api/ipd/admissions/{$gone->id}/chart/mar")->assertOk()->json();
+        $this->assertSame(['10:00' => 'missed', '14:00' => 'missed', '18:00' => 'missed'], $this->cellsOf($closed, '2026-11-20', $goneQid));
+        $this->assertSame(['06:00' => 'missed', '10:00' => 'done', '14:00' => 'missed', '18:00' => 'missed'], $this->cellsOf($closed, '2026-11-21', $goneQid));
+        $this->assertSame(['06:00' => 'missed', '10:00' => 'done'], $this->cellsOf($closed, '2026-11-22', $goneQid));
+
+        // QID moved to 10 AM, 2 PM, 6 PM and 10 PM from tomorrow. The next morning nothing of yesterday is asked.
+        $this->changeTimes('2026-11-29 15:00', ['qid' => ['10:00', '14:00', '18:00', '22:00']], '2026-11-30');
+        $this->travelTo('2026-11-30 07:00');
+        Sanctum::actingAs($this->nurse);
+        $morning = $this->getJson("{$url}/mar?from=2026-11-29&to=2026-11-30")->assertOk()->json();
+        $this->assertSame([], $this->getJson('/api/ipd/ward')->json('beds.0.overdue'));
+
+        // Half an hour later a doctor changes only OD.
+        $this->changeTimes('2026-11-30 07:30', ['qid' => ['10:00', '14:00', '18:00', '22:00'], 'od' => ['06:00']], '2026-12-01');
+        Sanctum::actingAs($this->nurse);
+        $mar = $this->getJson("{$url}/mar?from=2026-11-29&to=2026-11-30")->assertOk()->json();
+        $this->assertSame($morning['days'], $mar['days']);
+        $this->assertSame(['06:00' => 'done', '10:00' => 'done', '14:00' => 'done', '18:00' => 'done'], $this->cellsOf($mar, '2026-11-29', $qid));
+        $this->assertSame(['10:00' => 'upcoming', '14:00' => 'upcoming', '18:00' => 'upcoming', '22:00' => 'upcoming'], $this->cellsOf($mar, '2026-11-30', $qid));
+        $this->assertSame(['10:00' => 'done', '22:00' => 'done'], $this->cellsOf($mar, '2026-11-29', $bd));
+        // No 10 PM of yesterday that was never due, on the Ward view or the nurse's To do, and nothing can be written in it.
+        $this->assertSame([], $this->getJson('/api/ipd/ward')->json('beds.0.overdue'));
+        $this->assertNotContains('medicines_due', $todo());
+        $this->postJson("{$url}/orders/{$qid->id}/doses", ['status' => 'given', 'slot' => '22:00', 'slot_on' => '2026-11-29'])->assertStatus(422)
+            ->assertJsonPath('errors.slot.0', 'This medicine is not charted at 10 PM on 29 Nov.');
+        // The stay closed before any change reads as it did; and every change is kept.
+        $after = $this->getJson("/api/ipd/admissions/{$gone->id}/chart/mar")->assertOk()->json();
+        $this->assertSame([$closed['columns'], $closed['days']], [$after['columns'], $after['days']]);
+        $this->assertSame([null, '2026-11-30', '2026-12-01'], array_column(Setting::find('ipd_mar')->value['periods'], 'from'));
+    }
+
+    public function test_a_change_a_week_later_moves_none_of_the_days_before_it(): void
+    {
+        $stay = Admission::create(['patient_id' => Patient::factory()->create(['name' => 'Sample Long'])->id, 'doctor_id' => $this->doctor->id, 'bed_id' => Bed::create(['ward' => 'General Ward', 'bed_no' => '8', 'daily_charge' => 800])->id, 'admitted_at' => '2026-11-27 07:00', 'status' => 'admitted']);
+        $bd = $this->order($stay, ['title' => 'Inj Sample BD', 'frequency' => 'BD', 'started_at' => '2026-11-27 07:30']);
+        $od = $this->order($stay, ['title' => 'Tab Sample OD', 'frequency' => 'OD', 'started_at' => '2026-11-27 07:30']);
+        $dose = fn (AdmissionOrder $o, string $at, ?string $slot = null) => AdmissionDose::create(['admission_order_id' => $o->id, 'given_at' => $at, 'status' => 'given', 'slot' => $slot, 'slot_on' => $slot ? substr($at, 0, 10) : null]);
+        // 27 Nov written by an old page with no times; 28 Nov's 10 PM not recorded.
+        $dose($bd, '2026-11-27 08:00');
+        $dose($od, '2026-11-27 08:00');
+        $dose($bd, '2026-11-27 20:00');
+        $dose($bd, '2026-11-28 10:05', '10:00');
+        $dose($bd, '2026-11-29 10:05', '10:00');
+        $dose($bd, '2026-11-29 22:05', '22:00');
+        $url = "/api/ipd/admissions/{$stay->id}/chart/mar?from=2026-11-27&to=2026-12-07";
+        Sanctum::actingAs($this->nurse);
+        $this->travelTo('2026-11-29 14:00');
+        $first = $this->getJson($url)->assertOk()->json('days');
+
+        // BD 6 AM and 6 PM, OD 6 PM, from 30 Nov; a week later only the night time, from 7 Dec.
+        $this->changeTimes('2026-11-29 15:00', ['bd' => ['06:00', '18:00'], 'od' => ['18:00']], '2026-11-30');
+        $this->changeTimes('2026-12-06 10:00', ['bd' => ['06:00', '18:00'], 'od' => ['18:00'], 'night' => '18:00'], '2026-12-07');
+        $this->travelTo('2026-12-07 08:00');
+        Sanctum::actingAs($this->nurse);
+        $mar = $this->getJson($url)->assertOk()->json();
+
+        // The days before the first change keep their cells, the old doses in them, and the 10 PM missed on 28 Nov.
+        $this->assertSame(array_slice($first, 0, 2), array_slice($mar['days'], 0, 2));
+        $this->assertSame(['10:00' => 'done', '22:00' => 'done'], $this->cellsOf($mar, '2026-11-27', $bd));
+        $this->assertSame([true, true], [$mar['days'][0]['rows'][0]['cells']['10:00']['doses'][0]['placed'], $mar['days'][0]['rows'][0]['cells']['22:00']['doses'][0]['placed']]);
+        $this->assertSame([[], []], [$mar['days'][0]['rows'][0]['other'], $mar['days'][0]['rows'][1]['other']]);
+        $this->assertSame(['10:00' => 'done'], $this->cellsOf($mar, '2026-11-27', $od));
+        $this->assertSame(['10:00' => 'done', '22:00' => 'missed'], $this->cellsOf($mar, '2026-11-28', $bd));
+        $this->assertSame(['10:00' => 'done', '22:00' => 'done'], $this->cellsOf($mar, '2026-11-29', $bd));
+        // The first change holds from its day until the second, which moved none of these.
+        foreach (['2026-11-30', '2026-12-06', '2026-12-07'] as $day) {
+            $this->assertSame([['06:00', '18:00'], ['18:00']], [array_keys($this->cellsOf($mar, $day, $bd)), array_keys($this->cellsOf($mar, $day, $od))], $day);
+        }
+        $this->assertSame([null, '2026-11-30', '2026-12-07'], array_column(Setting::find('ipd_mar')->value['periods'], 'from'));
+    }
+
+    public function test_a_change_saved_after_midnight_leaves_last_nights_dose_asked_where_it_was(): void
+    {
+        $stay = $this->stay(Bed::create(['ward' => 'General Ward', 'bed_no' => '6', 'daily_charge' => 800]), 'Sample Patient');
+        $this->order($stay, ['title' => 'Inj Sample BD', 'frequency' => 'BD', 'started_at' => '2026-11-29 12:00']);
+        $overdue = function () {
+            Sanctum::actingAs($this->nurse);
+
+            return array_map(fn (array $i) => [$i['day'], $i['slot'], $i['state'], $i['chase_until']], $this->getJson('/api/ipd/ward')->assertOk()->json('beds.0.overdue'));
+        };
+
+        // BD moved to 6 AM and 6 PM from 30 Nov. At half past midnight last night's 10 PM is still asked.
+        $this->changeTimes('2026-11-29 15:00', ['bd' => ['06:00', '18:00']], '2026-11-30');
+        $this->travelTo('2026-11-30 00:30');
+        $this->assertSame([['2026-11-29', '22:00', 'overdue', '2026-11-30 05:00']], $overdue());
+        // Another change now (the night time, from tomorrow) leaves it where it is.
+        $this->changeTimes('2026-11-30 00:30', ['bd' => ['06:00', '18:00'], 'night' => '18:00'], '2026-12-01');
+        $this->assertSame([['2026-11-29', '22:00', 'overdue', '2026-11-30 05:00']], $overdue());
     }
 }

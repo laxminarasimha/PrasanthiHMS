@@ -203,6 +203,63 @@ class ToDoMedicinesTest extends TestCase
         $this->assertNull($at('2026-11-30 11:00'));
     }
 
+    public function test_a_held_stats_reason_is_said_whole_in_the_words_of_the_ward_card(): void
+    {
+        $stay = $this->stay($this->bed('General Ward', '7'), 'Sample Patient');
+        $stat = $this->order($stay, ['title' => 'Inj Sample 1g', 'frequency' => 'STAT', 'stat' => true, 'slots' => [], 'started_at' => '2026-11-29 10:00']);
+        // A reason typed under Other, longer than the chips.
+        $reason = 'Patient was taken to the CT scan room on the second floor for an urgent scan and is not back yet';
+        Sanctum::actingAs($this->nurse);
+        $this->postJson("/api/ipd/admissions/{$stay->id}/chart/orders/{$stat->id}/doses", ['status' => 'held', 'slot' => 'STAT', 'remarks' => $reason])->assertCreated();
+
+        $card = $this->getJson('/api/ipd/ward')->assertOk()->json('beds.0.stat.0');
+        $this->assertSame(['not_given', $reason], [$card['state'], $card['remarks']]);
+        $this->assertSame("STAT not given ({$card['remarks']}): {$card['title']}", $this->medicines()['rows'][0]['detail']);
+    }
+
+    public function test_an_old_dose_written_without_a_time_far_from_every_time_leaves_nothing_asked(): void
+    {
+        // An older BD's morning dose given late at 4:30 PM by a page not refreshed, filed in neither cell: at 5 PM the
+        // 10 AM is not asked as if nothing was given, and the 10 PM is covered.
+        $late = $this->stay($this->bed('General Ward', '2'), 'Sample Late');
+        $bd = $this->order($late, ['title' => 'Inj Sample BD', 'frequency' => 'BD', 'started_at' => '2026-11-29 08:00']);
+        AdmissionDose::create(['admission_order_id' => $bd->id, 'given_at' => '2026-11-29 16:30', 'status' => 'given', 'given_by' => $this->nurse->id]);
+        $this->travelTo('2026-11-29 17:00');
+        $this->assertNull($this->medicines());
+
+        // A QID's 6 PM not recorded and its dose written at 10 PM by such a page: not asked after midnight.
+        $night = $this->stay($this->bed('General Ward', '5'), 'Sample Night', ['admitted_at' => '2026-11-29 05:00']);
+        $qid = $this->order($night, ['title' => 'Tab Sample QID', 'frequency' => 'QID', 'started_at' => '2026-11-29 05:30']);
+        foreach (['06:00', '10:00', '14:00'] as $slot) {
+            AdmissionDose::create(['admission_order_id' => $qid->id, 'given_at' => "2026-11-29 {$slot}", 'status' => 'given', 'slot' => $slot, 'slot_on' => '2026-11-29', 'given_by' => $this->nurse->id]);
+        }
+        AdmissionDose::create(['admission_order_id' => $qid->id, 'given_at' => '2026-11-29 22:00', 'status' => 'given', 'given_by' => $this->nurse->id]);
+        $this->travelTo('2026-11-30 00:30');
+        $this->assertNull($this->medicines());
+    }
+
+    public function test_the_line_says_how_many_patients_are_left_out_not_how_many_medicines(): void
+    {
+        $stays = [];
+        $fill = function (int $from, int $to, int $each) use (&$stays) {
+            for ($n = $from; $n <= $to; $n++) {
+                $stays[$n] ??= $this->stay($this->bed('General Ward', (string) $n), "Sample Patient {$n}");
+                for ($m = AdmissionOrder::where('admission_id', $stays[$n]->id)->count() + 1; $m <= $each; $m++) {
+                    $this->order($stays[$n], ['title' => "Inj Sample {$m}", 'frequency' => 'BD']);
+                }
+            }
+        };
+
+        // Two beds with three medicines due each: every patient is listed, so none is left out.
+        $fill(1, 2, 3);
+        $line = $this->medicines();
+        $this->assertSame([6, 2, 0], [$line['count'], count($line['rows']), $line['more']]);
+        // Ten beds with four each: eight listed, two left out; the count is still every medicine.
+        $fill(1, 10, 4);
+        $line = $this->medicines();
+        $this->assertSame([40, 8, 2], [$line['count'], count($line['rows']), $line['more']]);
+    }
+
     public function test_what_was_recorded_or_covered_or_is_given_as_needed_stopped_or_gone_home_is_never_asked(): void
     {
         $stay = $this->stay($this->bed('General Ward', '6'), 'Sample Patient');
@@ -354,6 +411,25 @@ class ToDoMedicinesTest extends TestCase
         // No longer approving IPD work, the doctor cannot confirm, and is not asked to.
         $this->doctor->update(['permissions' => ['canApproveIpd' => false]]);
         $this->assertArrayNotHasKey('ipd.telephone_orders', $this->todo($this->doctor->fresh()));
+    }
+
+    public function test_a_doctor_without_the_bedside_chart_is_never_sent_to_it(): void
+    {
+        // A doctor who approves IPD work, with the bedside chart unticked on the Staff page: Stop and Confirm are on the
+        // medicine chart, which his screens never open.
+        $visiting = User::factory()->create(['role' => 'doctor', 'name' => 'Dr Sample Visiting', 'permissions' => ['canChartIpd' => false]]);
+        $case = $this->stay($this->bed('General Ward', '3'), 'Sample Patient', ['doctor_id' => $visiting->id]);
+        $this->order($case, ['title' => 'Inj Sample Cef', 'frequency' => 'BD', 'planned_stop_on' => '2026-11-29']);
+        // A telephone order naming him, written before his chart was unticked.
+        $this->order($case, ['title' => 'Inj Sample Phone', 'frequency' => 'OD', 'ordered_by' => $this->nurse->id, 'telephone_doctor_id' => $visiting->id]);
+        $chartLines = fn (User $as) => array_values(array_intersect(array_keys($this->todo($as)), ['ipd.courses_ending', 'ipd.telephone_orders']));
+
+        $this->assertSame([], $chartLines($visiting));
+        // The rest of his day is still there.
+        $this->assertArrayHasKey('doctor.inpatients', $this->todo($visiting));
+        // Given the chart back, both lines are his again.
+        $visiting->update(['permissions' => null]);
+        $this->assertSame(['ipd.courses_ending', 'ipd.telephone_orders'], $chartLines($visiting->fresh()));
     }
 
     // ---- The rest of the IPD lines ----

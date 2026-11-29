@@ -35,7 +35,6 @@ use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Str;
 
 /**
  * The work the system itself knows is waiting for one person, by what that person is allowed to do: patients
@@ -47,7 +46,7 @@ use Illuminate\Support\Str;
  */
 class ToDoList
 {
-    /** The most lines listed under one heading; the count is always the full number. */
+    /** The most lines listed under one heading; the count is always the full number, and "more" the lines left out. */
     private const LIST = 8;
 
     /** How far back unfinished work is looked for. Older than this it is a report, not something to do today. */
@@ -98,7 +97,9 @@ class ToDoList
     }
 
     /**
-     * One kind of waiting work. `urgent` is for what should not wait until later in the day.
+     * One kind of waiting work. `urgent` is for what should not wait until later in the day. `count` is how much is
+     * waiting, which may be more than one thing to a row (the medicines of one patient, say); `more` is how many rows
+     * are left out of the list.
      *
      * @param  iterable<array{text: string, detail: ?string, to: ?string}>  $rows
      * @return array<string, mixed>
@@ -107,7 +108,10 @@ class ToDoList
     {
         $rows = collect($rows)->values();
 
-        return ['key' => $key, 'label' => $label, 'help' => $help, 'to' => $to, 'urgent' => $urgent, 'count' => $count ?? $rows->count(), 'rows' => $rows->take(self::LIST)->all()];
+        return [
+            'key' => $key, 'label' => $label, 'help' => $help, 'to' => $to, 'urgent' => $urgent, 'count' => $count ?? $rows->count(),
+            'more' => max(0, $rows->count() - self::LIST), 'rows' => $rows->take(self::LIST)->all(),
+        ];
     }
 
     /** A doctor's own day: who is waiting, which visits are not written up, who is admitted under them. */
@@ -417,8 +421,11 @@ class ToDoList
             // Each opens the case at its summary, saying whether it has been handed over for approval or is still a draft.
             $items[] = self::item('summaries', 'Discharge summaries to approve', 'Written, and waiting for the doctor’s approval.', '/ipd',
                 $summaries->map(fn (Admission $a) => $stay($a, 'Admitted '.$a->admitted_at->format('j M').' · '.($a->summary?->ready_at ? 'sent for approval '.$a->summary->ready_at->format('j M') : 'draft'), 'summary')));
-            // From the medicine chart, for those who write and stop orders.
-            $items = [...$items, ...self::guarded(fn () => self::coursesEnding($user, $admitted)), ...self::guarded(fn () => self::telephoneOrders($user))];
+            // From the medicine chart, for those who write and stop orders there. Each opens the chart, which only
+            // those with the bedside chart can open, so nobody else is sent to it.
+            if ($user->chartsIpd()) {
+                $items = [...$items, ...self::guarded(fn () => self::coursesEnding($user, $admitted)), ...self::guarded(fn () => self::telephoneOrders($user))];
+            }
         }
 
         return $items;
@@ -501,7 +508,8 @@ class ToDoList
         $said = ['stat_due' => [], 'stat_late' => [], 'stat_held' => [], 'overdue' => [], 'due' => []];
         foreach ($bed['stat'] as $i) {
             if ($i['state'] === 'not_given') {
-                $said['stat_held'][] = 'STAT not given'.(filled($i['remarks']) ? ' ('.Str::limit((string) $i['remarks'], 60).')' : '').': '.$i['title'].self::besides($i, $today);
+                // The reason whole, as the Ward card says it.
+                $said['stat_held'][] = 'STAT not given'.(filled($i['remarks']) ? ' ('.$i['remarks'].')' : '').': '.$i['title'].self::besides($i, $today);
             } elseif ($i['state'] === 'overdue') {
                 $said['stat_late'][] = 'STAT not recorded since '.self::momentAt($i['at'], $today).': '.$i['title'].', check whether it was given'.self::besides($i, $today);
             } else {
@@ -571,9 +579,9 @@ class ToDoList
 
     /**
      * For a doctor: the orders they gave by telephone that are still to be confirmed. The same rule as the Confirm
-     * button (AdmissionOrder::toConfirmBy): only the doctor each names, while they may approve IPD work. Listed for a
-     * patient still in, however old the order, and for one sent home in the last DAYS days, since the countersign is
-     * still owed. One row for each patient, naming the medicines and who took them down when.
+     * button (AdmissionOrder::toConfirmBy): only the doctor each names, while they may approve IPD work and have the
+     * bedside chart. Listed for a patient still in, however old the order, and for one sent home in the last DAYS days,
+     * since the countersign is still owed. One row for each patient, naming the medicines and who took them down when.
      *
      * @return array<string, mixed>
      */

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Enums\Role;
 use App\Models\Admission;
 use App\Models\AdmissionOrder;
 use App\Models\Bed;
@@ -55,6 +56,20 @@ class ChartPermissionTest extends TestCase
         $all = $only ? $ticks : collect($person->abilities)->reject(fn (bool $allowed, string $key) => str_starts_with($key, 'wf:'))->merge($ticks)->all();
 
         return $this->putJson("/api/staff/{$person->id}", ['name' => $person->name, 'email' => $person->email, 'role' => $person->role->value, 'gender' => 'female', 'phone' => $person->phone, 'permissions' => $all, 'reason' => 'Sample reason']);
+    }
+
+    /**
+     * Gives a person another role as the Staff page does: that role's own ticks, less those the one saving cannot give,
+     * neither holding them nor the person having them already.
+     */
+    private function changeRole(User $person, string $role, User $as): TestResponse
+    {
+        $preset = Role::from($role);
+        $ticks = collect($person->abilities)->reject(fn (bool $allowed, string $key) => str_starts_with($key, 'wf:'))
+            ->map(fn (bool $allowed, string $key) => User::roleAllows($preset, $key) && ($allowed || ($as->abilities[$key] ?? false)))->all();
+        Sanctum::actingAs($as);
+
+        return $this->putJson("/api/staff/{$person->id}", ['name' => $person->name, 'email' => $person->email, 'role' => $role, 'gender' => 'female', 'phone' => $person->phone, 'permissions' => $ticks, 'reason' => 'Sample reason']);
     }
 
     public function test_the_roles_that_chart_and_what_me_says(): void
@@ -122,6 +137,27 @@ class ChartPermissionTest extends TestCase
         Sanctum::actingAs($doctor);
         $this->postJson('/api/staff', ['name' => 'Sample New Nurse', 'email' => 'new-nurse@example.test', 'password' => 'a-long-password-1', 'role' => 'nurse', 'gender' => 'female', 'phone' => '9000000011'])
             ->assertCreated()->assertJsonPath('abilities.canChartIpd', true);
+    }
+
+    public function test_a_manager_who_charts_through_the_visit_pad_gives_the_chart_with_a_role_that_carries_it(): void
+    {
+        // Given the visit pad before the chart had its own tick: he charts, and his own Staff page shows the chart ticked.
+        $manager = User::factory()->create(['role' => 'manager']);
+        $this->save($manager, ['canConsult' => true], null, true)->assertOk();
+        $manager = $manager->fresh();
+        $this->assertSame([true, false], [$manager->abilities['canChartIpd'], $manager->allows('canChartIpd')]);
+
+        // He makes a front desk login a nurse's, with the ticks the page offers him: the nurse charts.
+        $desk = User::factory()->create(['role' => 'frontdesk']);
+        $this->changeRole($desk, 'nurse', $manager)->assertOk()->assertJsonPath('abilities.canChartIpd', true);
+        $this->assertSame(201, $this->vitals($desk->fresh()));
+        // He gives the chart back to a nurse it was taken from.
+        $nurse = User::factory()->create(['role' => 'nurse', 'permissions' => ['canChartIpd' => false]]);
+        $this->save($nurse, ['canChartIpd' => true], $manager)->assertOk()->assertJsonPath('abilities.canChartIpd', true);
+        $this->assertSame(201, $this->vitals($nurse->fresh()));
+        // On top of a role that does not carry it, the chart is still the admin's alone to give.
+        $other = User::factory()->create(['role' => 'frontdesk']);
+        $this->save($other, ['canChartIpd' => true], $manager)->assertStatus(422)->assertJsonPath('errors.permissions.0', 'Only an admin can give these on top of the role: IPD bedside chart.');
     }
 
     public function test_an_own_record_login_reaches_none_of_the_chart(): void
