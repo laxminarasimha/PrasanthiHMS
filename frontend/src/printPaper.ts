@@ -139,9 +139,15 @@ export function useHeadingPrefs(): Pick<Paper, 'heading' | 'headingSize' | 'logo
   return { heading: prefs?.bill_heading ?? 'side', headingSize: prefs?.bill_heading_size ?? 'small', logoSize: prefs?.bill_logo_size ?? 'medium' }
 }
 
-/** Fetches the print preferences and keeps a copy for the print pages, which open in their own tab and print at once. */
+/** The one request for the print preferences on its way, shared by everyone who asks while it is. */
+let refreshing: Promise<Required<Prefs> | null> | null = null
+
+/**
+ * Fetches the print preferences and keeps a copy for the print pages, which open in their own tab and print at once.
+ * Every heading of a print asks; while one request is on its way the others wait for its answer instead of asking again.
+ */
 export function keepPrintPrefsFresh(): Promise<Required<Prefs> | null> {
-  return api
+  refreshing ??= api
     .get<BillingPreferences>('/billing-preferences')
     .then((res) => {
       const next = printPrefs(res.data)
@@ -153,6 +159,10 @@ export function keepPrintPrefsFresh(): Promise<Required<Prefs> | null> {
       return next
     })
     .catch(() => null)
+    .finally(() => {
+      refreshing = null
+    })
+  return refreshing
 }
 
 /** Opens the print dialog once, when everything the page needs has arrived. */

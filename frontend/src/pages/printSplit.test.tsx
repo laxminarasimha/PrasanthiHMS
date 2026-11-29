@@ -1,7 +1,9 @@
 import { act, cleanup, render } from '@testing-library/react'
 import type { ReactElement } from 'react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ClinicFooter, ClinicHeader } from '../components/ClinicHeader'
+import { keepPrintPrefsFresh } from '../printPaper'
 import type { Admission, DischargeSummary, FormRecord, LabOrder, LabOrderItem, LabSettings } from '../types'
 import { DocumentPrint } from './DocumentPrint'
 import { FormPrint } from './FormPrint'
@@ -194,6 +196,23 @@ describe('the certificate and letter print', () => {
     const page = await open('/documents/7/print', '/documents/:id/print', <DocumentPrint />)
     await neverPrints()
     expect(page.root.textContent).toBe('This document could not be opened.')
+  })
+
+  it('sends an admission paper to the admission pages of its stay, and never prints it alone', async () => {
+    const declaration = { ...certificate, id: 12, kind: 'declaration', doc_no: 'DC00012', title: 'Declaration by patient / attendant', doctor: null, admission_id: 5 }
+    answers = { ...shared, '/documents/12': declaration }
+    const AdmissionPages = () => <p>Admission pages of case {useParams().id}</p>
+    const { container } = render(
+      <MemoryRouter initialEntries={['/documents/12/print']}>
+        <Routes>
+          <Route path="/documents/:id/print" element={<DocumentPrint />} />
+          <Route path="/ipd/:id/admission-pages/print" element={<AdmissionPages />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await settle()
+    await neverPrints()
+    expect(container.textContent).toBe('Admission pages of case 5')
   })
 })
 
@@ -419,6 +438,30 @@ describe('the inpatient bill print', () => {
     page.shows('Space left for the letterhead (40 mm)')
     expect(page.root.querySelector('header')?.className).toBe('on-letterhead')
     expect(page.print()).toBe('6705d6f6')
+  })
+})
+
+describe('a print of many sheets', () => {
+  it('asks once for the hospital’s details and print preferences while that answer is on its way, and afresh after', async () => {
+    answers = { ...shared }
+    const sheets = render(
+      <>
+        {[1, 2, 3].map((n) => (
+          <ClinicHeader key={n}>
+            <h2>Sheet {n}</h2>
+          </ClinicHeader>
+        ))}
+        <ClinicFooter />
+      </>,
+    )
+    await settle()
+    expect(get.mock.calls.filter(([url]) => url === '/clinic')).toHaveLength(1)
+    expect(get.mock.calls.filter(([url]) => url === '/billing-preferences')).toHaveLength(1)
+    expect(sheets.container.querySelectorAll('h1')).toHaveLength(3)
+    expect(sheets.container.textContent).toContain('Sample footer line')
+
+    await Promise.all([keepPrintPrefsFresh(), keepPrintPrefsFresh()])
+    expect(get.mock.calls.filter(([url]) => url === '/billing-preferences')).toHaveLength(2)
   })
 })
 
