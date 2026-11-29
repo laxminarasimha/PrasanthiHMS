@@ -2513,9 +2513,10 @@ span.soon { color: var(--warn); font-weight: 600; }
 .mar-done { border-color: var(--ok-line); background: var(--ok-soft); color: var(--ok); }
 .mar-not-given { border-color: var(--danger-line); background: var(--danger-soft); color: var(--danger); }
 .mar-covered { background: var(--neutral-soft); }
-.mar-none { border-color: transparent; background: none; cursor: default; }
-.mar-lane, .mar-other { display: flex; flex-wrap: wrap; align-items: center; margin-top: 8px; }
-.mar-lane > *, .mar-other > * { margin: 0 12px 6px 0; }
+/* Kept inside the grid's own boxes: the printed record (MarSheet) is drawn by the same app, with some of the same names. */
+.mar-cell.mar-none { border-color: transparent; background: none; cursor: default; }
+.mar-row .mar-lane, .mar-row .mar-other { display: flex; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.mar-row .mar-lane > *, .mar-row .mar-other > * { margin: 0 12px 6px 0; }
 .mar-entry { font-size: 0.88rem; }
 .mar-entry.held, .mar-entry.refused { color: var(--danger); }
 
@@ -2552,6 +2553,16 @@ span.soon { color: var(--warn); font-weight: 600; }
 @media screen and (max-width: 700px) {
   .ward-beds { grid-template-columns: minmax(0, 1fr); }
   .mar-days .tabs button { min-height: 44px; }
+  /* Everything a finger taps on the chart, its windows and the order form is at least 44 px tall. A link inside a
+     line makes the line taller rather than reaching over the buttons beside it. */
+  .chart-prints .btn, .mar-to-strip li > .btn, .mar-row .mar-lane .btn { min-height: 44px; }
+  /* A link drawn as a button is otherwise a block, which leaves its words at the top of the taller box. */
+  .chart-prints a.btn { display: inline-flex; }
+  .mar-inline-btn { min-height: 44px; margin: 0 0 0 6px; padding: 0 8px; vertical-align: middle; }
+  .mar-head > .link, .mar-entries li .link { min-height: 44px; min-width: 44px; padding: 0 8px; }
+  .mar > .form-error .link { min-height: 44px; padding: 0 8px; }
+  .mar-other-day input { min-height: 44px; }
+  .mar-window .choice-chips .chip, .order-form .choice-chips .chip { min-height: 44px; }
 }
 /* A 375 px phone: one card per medicine, its six cells in a row, each still big enough for a finger. */
 @media screen and (max-width: 520px) {

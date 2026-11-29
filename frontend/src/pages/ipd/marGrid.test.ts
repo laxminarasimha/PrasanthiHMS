@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { clockOffset, serverMs, serverStamp } from './chartClock'
-import { actionsFor, asking, cellShown, coveredLabel, fromYesterday, lastGivenLine, otherOrderLine, rowsOf, stateAt, stayDays, timeBox, unconfirmed, mayConfirm, asNeededLine } from './marGrid'
+import { actionsFor, asking, cellShown, coveredLabel, dayBox, fromYesterday, lastGivenLine, otherOrderLine, rowsOf, stateAt, stayDays, timeBox, unconfirmed, mayConfirm, asNeededLine } from './marGrid'
 import type { Mar, MarCell, MarDose, MarOrder, MarRow } from './marTypes'
 
 // Every time here is the server's own clock, as strings: nothing depends on the time zone of the machine running the tests.
@@ -177,6 +177,14 @@ describe('what a tap on a cell offers', () => {
   it('keeps the time box within the cell: not before its reach, not after now or its window', () => {
     expect(timeBox(ten, ms('2026-11-29 11:30'))).toEqual({ min: '2026-11-29T07:00', max: '2026-11-29T11:30' })
     expect(timeBox(ten, ms('2026-11-30 08:00'))).toEqual({ min: '2026-11-29T07:00', max: '2026-11-29T21:00' })
+  })
+
+  it('keeps an as-needed box within its day, not after now, and not after the order was stopped', () => {
+    expect(dayBox('2026-11-29', ms('2026-11-29 12:10'))).toEqual({ min: '2026-11-29T00:00', max: '2026-11-29T12:10' })
+    expect(dayBox('2026-11-28', ms('2026-11-29 12:10'))).toEqual({ min: '2026-11-28T00:00', max: '2026-11-28T23:59' })
+    expect(dayBox('2026-11-29', ms('2026-11-29 12:10'), undefined, '2026-11-29 12:00')).toEqual({ min: '2026-11-29T00:00', max: '2026-11-29T12:00' })
+    expect(dayBox('2026-11-28', ms('2026-11-29 12:10'), undefined, '2026-11-29 12:00').max).toBe('2026-11-28T23:59')
+    expect(dayBox('2026-11-29', ms('2026-11-29 12:10'), undefined, 'not a time').max).toBe('2026-11-29T12:10')
   })
 
   it('warns of the same medicine given under another order, naming a STAT', () => {

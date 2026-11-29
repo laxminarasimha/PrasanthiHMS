@@ -114,12 +114,18 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
     }
   }, [url, take])
 
-  /** Reads the medicine chart of yesterday and today again, on the server's dates, and puts it into the chart. */
+  /**
+   * Reads the medicine chart again and puts it into the chart. An admitted patient's: yesterday and today, on the
+   * server's dates. A closed case's: the days its answer already holds (the discharge day and the day before), so a
+   * look never takes them off the screen.
+   */
   const refreshMar = useCallback(async (): Promise<'ok' | 'denied' | 'failed'> => {
+    const held = shown.current?.mar
     const day = serverDay(Date.now() + offsetNow.current)
+    const days = held && !held.open ? { from: held.from, to: held.to } : { from: addDays(day, -1), to: day }
     const ticket = ++asked.current
     try {
-      const res = await api.get<Mar>(`${url}/mar`, { params: { from: addDays(day, -1), to: day } })
+      const res = await api.get<Mar>(`${url}/mar`, { params: days })
       if (fresh(ticket) && res.data && Array.isArray(res.data.days)) {
         setChart((c) => c && { ...c, mar: res.data })
         setOffset(clockOffset(res.data.now, Date.now()))
