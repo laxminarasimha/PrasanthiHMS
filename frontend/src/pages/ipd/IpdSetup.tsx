@@ -9,7 +9,7 @@ import { IpdBillTemplates } from './IpdBillTemplates'
 import { IpdBedCharging } from './IpdBedCharging'
 import { IpdRoundTimes } from './IpdRoundTimes'
 
-const blankBed = { ward: '', bed_no: '', daily_charge: '', day_care_charge: '', is_active: true }
+const blankBed = { ward: '', room: '', bed_no: '', daily_charge: '', day_care_charge: '', is_active: true }
 const blankService = { name: '', category: '', price: '', is_active: true }
 type Editing = { kind: 'bed' | 'service'; id: number | null } | null
 
@@ -34,7 +34,7 @@ export function IpdSetup() {
     setEditing({ kind: 'bed', id: b?.id ?? null })
     setErrors({})
     setNotice('')
-    setBed(b ? { ward: b.ward, bed_no: b.bed_no, daily_charge: String(b.daily_charge), day_care_charge: b.day_care_charge == null ? '' : String(b.day_care_charge), is_active: b.is_active } : blankBed)
+    setBed(b ? { ward: b.ward, room: b.room ?? '', bed_no: b.bed_no, daily_charge: String(b.daily_charge), day_care_charge: b.day_care_charge == null ? '' : String(b.day_care_charge), is_active: b.is_active } : blankBed)
   }
   const openService = (s: IpdService | null) => {
     setEditing({ kind: 'service', id: s?.id ?? null })
@@ -47,7 +47,7 @@ export function IpdSetup() {
     e.preventDefault()
     if (!editing) return
     const base = editing.kind === 'bed' ? '/ipd/beds' : '/ipd/services'
-    const payload = editing.kind === 'bed' ? { ...bed, daily_charge: bed.daily_charge || 0, day_care_charge: bed.day_care_charge === '' ? null : bed.day_care_charge } : service
+    const payload = editing.kind === 'bed' ? { ...bed, room: bed.room.trim() || null, daily_charge: bed.daily_charge || 0, day_care_charge: bed.day_care_charge === '' ? null : bed.day_care_charge } : service
     try {
       await (editing.id ? api.put(`${base}/${editing.id}`, payload) : api.post(base, payload))
       setNotice('Saved.')
@@ -99,6 +99,7 @@ export function IpdSetup() {
                 <tr>
                   <th>Ward</th>
                   <th>Bed</th>
+                  <th>Room</th>
                   <th className="num">Charge per day</th>
                   <th>Occupied by</th>
                   <th>Status</th>
@@ -111,6 +112,7 @@ export function IpdSetup() {
                       <strong>{b.ward}</strong>
                     </td>
                     <td>{b.bed_no}</td>
+                    <td>{b.room ?? '—'}</td>
                     <td className="num">
                       {rupees(b.daily_charge)}
                       {b.day_care_charge != null && <small className="muted block">{rupees(b.day_care_charge)} day care</small>}
@@ -123,7 +125,7 @@ export function IpdSetup() {
                 ))}
                 {beds.length === 0 && (
                   <tr className="empty">
-                    <td colSpan={5}>No beds yet.</td>
+                    <td colSpan={6}>No beds yet.</td>
                   </tr>
                 )}
               </tbody>
@@ -191,6 +193,7 @@ export function IpdSetup() {
                 <TextField label="Ward" required placeholder="General Ward" value={bed.ward} onChange={(v) => setBed((b) => ({ ...b, ward: v }))} error={errors.ward} autoFocus />
               </div>
               <TextField label="Bed number" required value={bed.bed_no} onChange={(v) => setBed((b) => ({ ...b, bed_no: v }))} error={errors.bed_no} />
+              <TextField label="Room number (optional)" maxLength={30} placeholder="e.g. 12; empty for an open ward" value={bed.room} onChange={(v) => setBed((b) => ({ ...b, room: v }))} error={errors.room} />
               <TextField label="Charge per day (₹)" type="number" min={0} value={bed.daily_charge} onChange={(v) => setBed((b) => ({ ...b, daily_charge: v }))} error={errors.daily_charge} disabled={!canPrice} title={canPrice ? undefined : 'Only someone allowed to set prices can change this'} />
               <div className="span-2">
                 <TextField label="Day-care charge per day (₹, optional)" type="number" min={0} value={bed.day_care_charge} onChange={(v) => setBed((b) => ({ ...b, day_care_charge: v }))} placeholder="Same as above" error={errors.day_care_charge} disabled={!canPrice} title={canPrice ? undefined : 'Only someone allowed to set prices can change this'} />

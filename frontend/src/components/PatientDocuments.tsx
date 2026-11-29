@@ -2,8 +2,26 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, fieldErrors } from '../api'
 import { fullName, longDate, today } from '../format'
 
+/** What a doctor issues and signs here. */
 type Kind = 'medical' | 'fitness' | 'referral' | 'consent' | 'letter'
-type Doc = { id: number; kind: Kind; doc_no: string; title: string; addressed_to: string | null; issued_on: string; cancelled_at: string | null; cancel_reason: string | null; doctor: { id: number; name: string } | null; issuer: { name: string } | null; canceller: { name: string } | null }
+/** The admission papers: recorded by the desk on the IPD case, listed here with the rest, and printed with the admission pages. */
+type PaperKind = 'declaration' | 'general'
+const isPaper = (kind: Kind | PaperKind): kind is PaperKind => kind === 'declaration' || kind === 'general'
+type Doc = {
+  id: number
+  kind: Kind | PaperKind
+  doc_no: string
+  title: string
+  addressed_to: string | null
+  issued_on: string
+  cancelled_at: string | null
+  cancel_reason: string | null
+  /** The stay an admission paper belongs to. */
+  admission_id?: number | null
+  doctor: { id: number; name: string } | null
+  issuer: { name: string } | null
+  canceller: { name: string } | null
+}
 type Draft = {
   kinds: { key: Kind; label: string }[]
   doctors: { id: number; name: string; department: string | null }[]
@@ -201,34 +219,42 @@ export function PatientDocuments({ patient, canIssue, appointmentId, admissionId
         <div className="table-wrap">
           <table className="compact">
             <tbody>
-              {docs.map((d) => (
-                <tr key={d.id} className={`static ${d.cancelled_at ? 'not-here' : ''}`}>
-                  <td className="mono">{d.doc_no}</td>
-                  <td>
-                    {d.title}
-                    {d.addressed_to && <small className="muted block">To {d.addressed_to}</small>}
-                    {d.cancelled_at && (
-                      <small className="due block">
-                        Cancelled by {d.canceller?.name ?? 'staff'}: {d.cancel_reason}
-                      </small>
-                    )}
-                  </td>
-                  <td>
-                    {longDate(d.issued_on)}
-                    <small className="muted block">{d.doctor?.name}</small>
-                  </td>
-                  <td className="num actions">
-                    <a className="link" href={`/documents/${d.id}/print`} target="_blank" rel="noreferrer">
-                      Print
-                    </a>
-                    {canIssue && !d.cancelled_at && (
-                      <button type="button" className="link danger" onClick={() => cancel(d)}>
-                        Cancel
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {docs.map((d) => {
+                // An admission paper prints with the admission pages it belongs to, and is cancelled on the IPD case.
+                // Those pages carry the stay's papers in force, so a cancelled one opens on its own, marked cancelled.
+                const paper = isPaper(d.kind)
+                return (
+                  <tr key={d.id} className={`static ${d.cancelled_at ? 'not-here' : ''}`}>
+                    <td className="mono">{d.doc_no}</td>
+                    <td>
+                      {d.title}
+                      {d.addressed_to && <small className="muted block">To {d.addressed_to}</small>}
+                      {d.cancelled_at && (
+                        <small className="due block">
+                          Cancelled by {d.canceller?.name ?? 'staff'}: {d.cancel_reason}
+                        </small>
+                      )}
+                    </td>
+                    <td>
+                      {longDate(d.issued_on)}
+                      <small className="muted block">{paper ? d.issuer?.name : d.doctor?.name}</small>
+                    </td>
+                    <td className="num actions">
+                      <a className="link" href={paper && d.admission_id && !d.cancelled_at ? `/ipd/${d.admission_id}/admission-pages/print` : `/documents/${d.id}/print`} target="_blank" rel="noreferrer">
+                        Print
+                      </a>
+                      {paper
+                        ? !d.cancelled_at && <small className="muted">On the IPD case</small>
+                        : canIssue &&
+                          !d.cancelled_at && (
+                            <button type="button" className="link danger" onClick={() => cancel(d)}>
+                              Cancel
+                            </button>
+                          )}
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>

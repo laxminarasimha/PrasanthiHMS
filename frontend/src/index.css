@@ -113,10 +113,11 @@ h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color
 .wf-mine-days .wf-box small { font-weight: 400; font-size: 0.68rem; color: var(--muted); }
 .wf-today { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 14px; border: 1px solid var(--brand-line); border-radius: 12px; background: var(--surface-2); }
 .wf-today > div { display: grid; gap: 2px; }
-.modal.slim { width: min(420px, 100%); }
-.modal.popup { width: min(560px, 100%); }
-.modal.popup.slim { width: min(440px, 100%); }
-.modal.popup.wide { width: min(780px, 100%); }
+/* Each width is given twice: older Chrome on staff phones (before 79) skips min() and uses the plain width and max-width. */
+.modal.slim { width: 420px; max-width: 100%; width: min(420px, 100%); }
+.modal.popup { width: 560px; max-width: 100%; width: min(560px, 100%); }
+.modal.popup.slim { width: 440px; width: min(440px, 100%); }
+.modal.popup.wide { width: 780px; width: min(780px, 100%); }
 .modal.popup .panel-foot { margin-top: 16px; gap: 8px; }
 .modal.popup .panel-head { display: flex; flex-wrap: nowrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .modal.popup .panel-head > div { min-width: 0; }
@@ -303,8 +304,8 @@ tbody tr.empty td { text-align: center; color: var(--muted); padding: 32px; whit
 .pill.ok { color: var(--ok); background: var(--ok-soft); }
 .pill.owed { color: var(--danger); background: var(--danger-soft); }
 /* A window over the page, for something looked at as a whole and then closed: a patient's bills of the day. */
-.modal-back { position: fixed; inset: 0; z-index: 70; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-items: start; padding: 6vh 16px 24px; overflow-y: auto; background: rgba(31, 26, 36, 0.5); }
-.modal { width: min(780px, 100%); min-width: 0; background: var(--surface); color: var(--text); border-radius: 14px; padding: 20px 22px; box-shadow: 0 24px 70px rgba(0, 0, 0, 0.3); outline: none; }
+.modal-back { position: fixed; top: 0; right: 0; bottom: 0; left: 0; inset: 0; z-index: 70; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-items: start; padding: 6vh 16px 24px; overflow-y: auto; background: rgba(31, 26, 36, 0.5); }
+.modal { width: 780px; max-width: 100%; width: min(780px, 100%); min-width: 0; background: var(--surface); color: var(--text); border-radius: 14px; padding: 20px 22px; box-shadow: 0 24px 70px rgba(0, 0, 0, 0.3); outline: none; }
 .modal .panel-head { margin-bottom: 12px; }
 .modal .tiles { margin-bottom: 4px; }
 .modal > .tabs { margin-bottom: 12px; }
@@ -462,6 +463,8 @@ table.compact th, table.compact td { padding: 6px 6px; white-space: normal; }
 .receipt footer { margin-top: 40px; padding-top: 10px; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.85rem; text-align: center; }
 @media print {
   body { background: #fff; }
+  /* The page's own background is what shows on the paper below the last sheet's end, so it is white too: no grey band. */
+  :root { background: #fff; }
   .receipt { padding: 0; }
 }
 
@@ -1837,6 +1840,13 @@ table.compact td.lab-last { white-space: nowrap; font-variant-numeric: tabular-n
 }
 
 /* IPD case header: the facts staff ask for first, in one strip */
+/* The patient's name keeps room to read; when the card is narrow, the status and both print buttons go to the next
+   line together. A name typed as one long word moves to a line of its own, and breaks only when it is wider than the
+   card. The status and buttons are spaced with margins, which older phones (no flex gap) keep too. */
+.case-head > .grow { flex: 1 1 220px; max-width: 100%; }
+.case-head h1 { word-wrap: break-word; overflow-wrap: break-word; }
+.case-head-actions { display: flex; flex-wrap: wrap; align-items: center; margin: -4px; }
+.case-head-actions > * { margin: 4px; }
 .case-facts { display: flex; flex-wrap: wrap; gap: 10px 26px; margin: -4px 0 16px; padding: 12px 16px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; }
 .case-facts > div { min-width: 0; }
 .case-facts dt { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
@@ -2416,3 +2426,41 @@ span.soon { color: var(--warn); font-weight: 600; }
 .leave-calendar { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--info-line); border-left: 4px solid var(--info); border-radius: 8px; background: var(--info-soft); }
 .leave-calendar p { margin: 6px 0 2px; }
 .leave-calendar ul { margin: 4px 0 0; padding-left: 20px; }
+
+/* ---- The case sheet, stage 1: answer chips, the case header's alerts, the admission papers card, the consent wording ---- */
+/* Chips to answer with, big enough for a finger. Spaced by margins: older Chrome on staff phones has no flex gap. */
+.chips.choice-chips { gap: 0; }
+.choice-chips .chip { font-size: 0.9rem; padding: 6px 12px; margin: 0 8px 8px 0; }
+.choice-chips .chip:disabled { cursor: default; opacity: 0.6; }
+/* A short line inside a form's grid, such as an offer to use what is already on the record. */
+.grid-note { margin: 0; }
+.grid > h3.span-2 { margin: 10px 0 0; }
+/* An allergy of any length wraps in the pill instead of pushing the page sideways on a phone. */
+.case-alerts { display: flex; flex-wrap: wrap; margin-top: 6px; }
+.case-alerts .pill { max-width: 100%; margin: 0 6px 6px 0; white-space: normal; text-align: left; word-break: break-word; overflow-wrap: break-word; overflow-wrap: anywhere; }
+.bed .pill { align-self: flex-start; }
+/* The admission papers card on an IPD case: each part under a small heading. */
+.admission-papers > h2 { margin-bottom: 6px; }
+.paper-line { padding: 10px 0; border-top: 1px solid var(--border); }
+.admission-papers > h2 + .paper-line { padding-top: 4px; border-top: 0; }
+.paper-line .paper-name { display: block; margin-bottom: 4px; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.paper-line .paper-text { margin: 0; word-break: break-word; overflow-wrap: break-word; }
+.paper-line small.block { margin-top: 3px; }
+.paper-line > .pill { margin: 2px 0 4px; }
+.paper-acts { margin-top: 6px; }
+.paper-acts > * { margin: 0 14px 4px 0; vertical-align: middle; }
+.paper-notice { margin: 4px 0; }
+/* Setup → Consent wording: English and Telugu side by side, one above the other on a phone. */
+.wording-kind { margin: 0 0 18px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; }
+.wording-kind > .toolbar { margin-bottom: 6px; }
+.wording-kind > .toolbar .pill { white-space: normal; }
+.wording-blanks { margin: 4px 0 8px; padding-left: 18px; font-size: 0.86rem; color: var(--muted); }
+.wording-blanks code { font-weight: 700; color: var(--text); }
+.wording-field { margin-top: 14px; }
+.wording-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 14px; margin-top: 4px; }
+.wording-lang { font-size: 0.7rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.wording-item { margin-top: 10px; padding-left: 10px; border-left: 3px solid var(--border); }
+.wording-item-name { font-size: 0.84rem; font-weight: 600; }
+.wording-item-name .link { margin-left: 12px; }
+.consent-wording textarea[lang='te'] { font-family: 'Noto Sans Telugu', 'Nirmala UI', Gautami, system-ui, sans-serif; line-height: 1.7; }
+@media screen and (max-width: 700px) { .wording-pair { grid-template-columns: minmax(0, 1fr); } .wording-kind { padding: 12px; } }

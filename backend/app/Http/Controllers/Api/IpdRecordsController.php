@@ -276,9 +276,7 @@ class IpdRecordsController extends Controller
     {
         $end = $to->copy()->min(now());
         $days = max(1, (int) ceil($from->diffInHours($end) / 24));
-        $stays = AdmissionBed::whereNotNull('bed_id')->where('from_at', '<=', $end)
-            ->where(fn ($q) => $q->whereNull('to_at')->orWhere('to_at', '>=', $from))
-            ->get()->groupBy('bed_id');
+        $stays = AdmissionBed::during($from, $end)->filter(fn (AdmissionBed $s) => $s->bed_id)->groupBy('bed_id');
         $current = Admission::where('status', 'admitted')->whereNotNull('bed_id')->with('patient:id,title,name')->get()->keyBy('bed_id');
 
         $rows = Bed::orderBy('ward')->orderBy('bed_no')->get()->map(function (Bed $bed) use ($stays, $current, $from, $end, $days) {
@@ -305,8 +303,10 @@ class IpdRecordsController extends Controller
     private function moves(Carbon $from, Carbon $to): array
     {
         $ipd = Admission::query()->with('patient:id,title,name,uhid');
-        $rows = AdmissionBed::where('from_at', '<=', $to)->where(fn ($q) => $q->whereNull('to_at')->orWhere('to_at', '>=', $from))
-            ->with('mover:id,name')->orderByDesc('from_at')->limit(2000)->get();
+        // Newest first, and no more than the newest 2000. Each row's sort key is worked out once.
+        $rows = AdmissionBed::during($from, $to, ['mover:id,name'])
+            ->sortByDesc(fn (AdmissionBed $s) => [$s->from_at->getTimestamp(), $s->id])
+            ->take(2000)->values();
         $cases = $ipd->whereIn('id', $rows->pluck('admission_id')->unique())->get()->keyBy('id');
 
         return [[

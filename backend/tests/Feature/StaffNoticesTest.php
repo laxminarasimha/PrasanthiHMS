@@ -91,7 +91,7 @@ class StaffNoticesTest extends TestCase
         $kinds = fn (string $role, array $more = []) => PhoneNotice::kindsFor($this->user($role, $more));
 
         $this->assertSame(['task', 'leave', 'expense', 'stock_count', 'summary', 'test'], $kinds('admin'));
-        $this->assertSame(['appointment', 'lab', 'rep', 'task', 'leave', 'expense', 'summary', 'test'], $kinds('doctor'));
+        $this->assertSame(['appointment', 'lab', 'rep', 'admitted', 'task', 'leave', 'expense', 'summary', 'test'], $kinds('doctor'));
         $this->assertSame(['task', 'leave', 'test'], $kinds('nurse'));
         $this->assertSame(['task', 'leave', 'expense', 'test'], $kinds('frontdesk'));
         $this->assertSame(['task', 'leave', 'expense', 'test'], $kinds('accountant'));
@@ -102,7 +102,7 @@ class StaffNoticesTest extends TestCase
         $this->assertSame(['task', 'leave', 'test'], $kinds('nurse', ['permissions' => ['canAuditPharmacy' => true]]));
         // Summaries reach whoever may approve them and work in the IPD.
         $this->assertSame(['task', 'leave', 'expense', 'summary', 'test'], $kinds('manager', ['permissions' => ['canApproveIpd' => true]]));
-        $this->assertSame(['appointment', 'lab', 'rep', 'task', 'leave', 'expense', 'test'], $kinds('doctor', ['permissions' => ['canWorkIpd' => false]]));
+        $this->assertSame(['appointment', 'lab', 'rep', 'admitted', 'task', 'leave', 'expense', 'test'], $kinds('doctor', ['permissions' => ['canWorkIpd' => false]]));
         // Someone who may not ask for leave is not told about it either, nor someone who may not open their own record,
         // where the notice would take them.
         $this->assertSame(['task', 'test'], $kinds('nurse', ['permissions' => ['wf:self:create' => false]]));
@@ -417,11 +417,20 @@ class StaffNoticesTest extends TestCase
         ])->assertCreated()->json('id');
         $url = "/api/ipd/admissions/{$case}/summary";
 
+        // The nurse admitted the patient under the doctor, so the doctor was told of that.
+        $admitted = [
+            'title' => 'Admitted under you',
+            'body' => 'Sample Mother Tester · '.Admission::find($case)->ipd_no.' · General Ward · Bed 1',
+            'url' => "/ipd/{$case}",
+            'tag' => "admitted-{$case}",
+            'kind' => 'admitted',
+        ];
+
         // Nothing to hand over yet. Saving the summary, however often, tells nobody.
         $this->postJson("{$url}/ready")->assertStatus(422)->assertJsonValidationErrors('summary');
         $this->putJson($url, ['diagnosis' => 'Enteric fever', 'course' => 'Fever settled on day 2.'])->assertOk()->assertJsonPath('ready_at', null)->assertJsonPath('ready_by', null);
         $this->putJson($url, ['diagnosis' => 'Enteric fever', 'course' => 'Fever settled on day 2. Taking orally.'])->assertOk();
-        Http::assertNothingSent();
+        Http::assertSentCount(1);
 
         // Handed to the doctor: the doctor of the case is told, and only that doctor.
         $this->postJson("{$url}/ready")->assertOk()->assertJsonPath('ready_at', now()->format('Y-m-d H:i'))->assertJsonPath('ready_by', ['id' => $nurse->id, 'name' => 'Sample Nurse']);
@@ -432,13 +441,13 @@ class StaffNoticesTest extends TestCase
             'tag' => "summary-{$case}",
             'kind' => 'summary',
         ]];
-        $this->assertSame($ready, $this->told($doctor));
+        $this->assertSame([$admitted, ...$ready], $this->told($doctor));
         $this->assertSame([], $this->told($otherDoctor));
         $this->assertSame([], $this->told($admin));
         $this->assertNothingPrivate($ready, ['Enteric', 'Fever', 'orally']);
         // Pressed again: nobody is told a second time.
         $this->postJson("{$url}/ready")->assertOk()->assertJsonPath('ready_by.id', $nurse->id);
-        Http::assertSentCount(1);
+        Http::assertSentCount(2);
         $this->assertSame(1, AuditLog::where('action', 'ipd.summary_ready')->count());
         $this->assertSame('Sent a discharge summary for approval', AuditLog::words(AuditLog::where('action', 'ipd.summary_ready')->first())['action']);
 
@@ -451,11 +460,61 @@ class StaffNoticesTest extends TestCase
         $this->postJson("{$url}/approve", ['approved' => false])->assertOk()->assertJsonPath('ready_at', null)->assertJsonPath('ready_by', null);
         Sanctum::actingAs($nurse);
         $this->postJson("{$url}/ready")->assertOk();
-        $this->assertCount(2, $this->told($doctor));
+        $this->assertCount(3, $this->told($doctor));
 
         // Handing over needs the IPD permission.
         Sanctum::actingAs($this->user('pharmacist'));
         $this->postJson("{$url}/ready")->assertForbidden();
+    }
+
+    public function test_the_doctor_is_told_when_someone_else_admits_under_them_and_not_for_their_own(): void
+    {
+        $doctor = $this->withPhone($this->user('doctor'));
+        $other = $this->withPhone($this->user('doctor'));
+        $consultant = $this->user('doctor', ['sign_in_with' => 'none']); // a visiting consultant, only on the lists
+        $bed = Bed::create(['ward' => 'General Ward', 'room' => '12', 'bed_no' => '4', 'daily_charge' => 800]);
+
+        // The desk admits a patient under the doctor: the doctor is told the name, the case number and the bed only.
+        Sanctum::actingAs($this->user('frontdesk'));
+        $case = $this->postJson('/api/ipd/admissions', [
+            'patient_id' => Patient::factory()->create(['name' => 'Sample Admitted Patient'])->id, 'doctor_id' => $doctor->id, 'bed_id' => $bed->id,
+            'admitted_at' => now()->subHour()->format('Y-m-d H:i'), 'reason' => 'Chest pain for evaluation', 'is_mlc' => true,
+        ])->assertCreated()->json();
+        $told = $this->told($doctor);
+        $this->assertSame([[
+            'title' => 'Admitted under you',
+            'body' => "Sample Admitted Patient · {$case['ipd_no']} · General Ward · Room 12 · Bed 4",
+            'url' => "/ipd/{$case['id']}",
+            'tag' => "admitted-{$case['id']}",
+            'kind' => 'admitted',
+        ]], $told);
+        $this->assertSame([], $this->told($other));
+        $this->assertNothingPrivate($told, ['Chest', 'MLC']);
+        Http::assertSentCount(1);
+
+        // The doctor admitting their own patient already knows; a consultant who never signs in cannot be told.
+        Sanctum::actingAs($doctor);
+        $this->postJson('/api/ipd/admissions', ['patient_id' => Patient::factory()->create()->id, 'doctor_id' => $doctor->id, 'admitted_at' => now()->format('Y-m-d H:i')])->assertCreated();
+        Sanctum::actingAs($this->user('nurse'));
+        $this->postJson('/api/ipd/admissions', ['patient_id' => Patient::factory()->create()->id, 'doctor_id' => $consultant->id, 'admitted_at' => now()->format('Y-m-d H:i')])->assertCreated();
+        Http::assertSentCount(1);
+        $this->assertCount(1, $this->told($doctor));
+
+        // A doctor who does not work in the IPD screens is told too, and the notice opens the patient's page, which they
+        // can open, rather than the case, which the screens would turn them away from.
+        $outside = $this->withPhone($this->user('doctor', ['permissions' => ['canWorkIpd' => false]]));
+        $patient = Patient::factory()->create(['name' => 'Sample Second Patient']);
+        Sanctum::actingAs($this->user('frontdesk'));
+        $second = $this->postJson('/api/ipd/admissions', ['patient_id' => $patient->id, 'doctor_id' => $outside->id, 'admitted_at' => now()->format('Y-m-d H:i')])->assertCreated()->json();
+        $this->assertSame([[
+            'title' => 'Admitted under you',
+            'body' => "Sample Second Patient · {$second['ipd_no']} · No bed yet",
+            'url' => "/patients/{$patient->id}",
+            'tag' => "admitted-{$second['id']}",
+            'kind' => 'admitted',
+        ]], $this->told($outside));
+        Http::assertSentCount(2);
+        $this->assertCount(1, $this->told($doctor));
     }
 
     public function test_a_summary_for_a_doctor_who_cannot_be_told_reaches_the_approvers_who_are_not_doctors(): void

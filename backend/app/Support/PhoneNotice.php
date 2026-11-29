@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Enums\Role;
 use App\Models\Admission;
 use App\Models\Appointment;
+use App\Models\Bed;
 use App\Models\DischargeSummary;
 use App\Models\Expense;
 use App\Models\LabOrder;
@@ -42,6 +43,8 @@ final class PhoneNotice
 
     public const REP = 'rep';
 
+    public const ADMITTED = 'admitted';
+
     public const TASK = 'task';
 
     public const LEAVE = 'leave';
@@ -55,7 +58,7 @@ final class PhoneNotice
     public const TEST = 'test';
 
     /** Every kind, in the order the screens list them. */
-    public const KINDS = [self::APPOINTMENT, self::LAB, self::REP, self::TASK, self::LEAVE, self::EXPENSE, self::STOCK_COUNT, self::SUMMARY, self::TEST];
+    public const KINDS = [self::APPOINTMENT, self::LAB, self::REP, self::ADMITTED, self::TASK, self::LEAVE, self::EXPENSE, self::STOCK_COUNT, self::SUMMARY, self::TEST];
 
     /**
      * The kinds of notice this login can be sent. None at all for a login that opens only its own record, a screen
@@ -70,10 +73,12 @@ final class PhoneNotice
         }
         $doctor = $user->role === Role::Doctor;
         $kinds = array_keys(array_filter([
-            // A doctor's own patients and visitors.
+            // A doctor's own patients and visitors. A patient is admitted under a doctor whether or not the doctor
+            // works in the IPD screens; one who does not is sent to the patient's page, which they can open, not the case.
             self::APPOINTMENT => $doctor,
             self::LAB => $doctor,
             self::REP => $doctor,
+            self::ADMITTED => $doctor,
             // Anyone with a To do screen can be given a task.
             self::TASK => true,
             // Leave is asked for on the person's own record, and the notice opens that record.
@@ -332,6 +337,33 @@ final class PhoneNotice
                 return;
             }
             self::toEveryone(fn (User $person) => $person->role !== Role::Doctor && self::hears($person, self::SUMMARY), $message, $by->id);
+        });
+    }
+
+    /**
+     * The doctor of a new IPD case is told when someone else admits the patient under them: the patient's name, the
+     * case number and the bed. Nothing of the reason and nothing medico-legal. Not when the doctor admits the patient
+     * themself. The notice opens the case for a doctor who works in the IPD screens, and the patient's page for one who
+     * does not, since the case page is closed to them on the screens.
+     */
+    public static function admittedUnder(Admission $admission, User $by): void
+    {
+        self::safely(function () use ($admission, $by) {
+            // A case just made may not have read its starting status back yet: it starts as admitted.
+            if ((int) $admission->doctor_id === $by->id || ($admission->status ?? 'admitted') !== 'admitted') {
+                return;
+            }
+            $admission->loadMissing(['patient:id,title,name', 'bed:id,ward,bed_no,room']);
+            $bed = $admission->bed ? Bed::label($admission->bed->ward, $admission->bed->room, $admission->bed->bed_no) : 'No bed yet';
+            $doctor = User::find((int) $admission->doctor_id);
+
+            self::later((int) $admission->doctor_id, [
+                'title' => 'Admitted under you',
+                'body' => implode(' · ', [$admission->patient?->name ?? 'A patient', $admission->ipd_no, $bed]),
+                'url' => $doctor?->allows('canWorkIpd') ? '/ipd/'.$admission->id : '/patients/'.$admission->patient_id,
+                'tag' => 'admitted-'.$admission->id,
+                'kind' => self::ADMITTED,
+            ]);
         });
     }
 

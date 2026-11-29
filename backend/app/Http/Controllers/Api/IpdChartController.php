@@ -9,6 +9,7 @@ use App\Models\AdmissionFluid;
 use App\Models\AdmissionOrder;
 use App\Models\AdmissionVital;
 use App\Models\Setting;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -215,11 +216,17 @@ class IpdChartController extends Controller
         return ["{$field}.before_or_equal" => 'The time cannot be in the future.', "{$field}.after_or_equal" => 'The time cannot be before the patient was admitted.'];
     }
 
+    /** Who may read the bedside chart: those who write on it, and those allowed to see clinical records. The case sheet asks this too. */
+    public static function mayRead(User $user): bool
+    {
+        return $user->allows('canConsult') || $user->allows('canViewClinical');
+    }
+
     private function mustChart(Request $request): void
     {
         // Reading the chart is open to those allowed to see clinical records; writing on it is for doctors and nurses.
         $user = $request->user();
-        abort_unless($user->allows('canConsult') || ($request->isMethodSafe() && $user->allows('canViewClinical')), 403, 'Only doctors and nurses can write the bedside chart.');
+        abort_unless($user->allows('canConsult') || ($request->isMethodSafe() && self::mayRead($user)), 403, 'Only doctors and nurses can write the bedside chart.');
     }
 
     private function mustOrder(Request $request): void

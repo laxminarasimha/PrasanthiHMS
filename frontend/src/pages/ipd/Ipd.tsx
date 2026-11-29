@@ -6,12 +6,34 @@ import { api, fieldErrors, type FieldErrors } from '../../api'
 import { useAuth } from '../../auth'
 import { SelectField, TextField } from '../../components/Field'
 import { PatientPicker } from '../../components/PatientPicker'
-import { ADMISSION_STATUS, clock, longDate, nowLocal, rupees } from '../../format'
+import { ADMISSION_STATUS, bedName, clock, longDate, nowLocal, rupees } from '../../format'
 import { PatientLink } from '../../components/PatientLink'
-import type { AdminEntry, Admission, AdmitAdvice, Bed, Doctor, Patient } from '../../types'
+import type { AdminEntry, Admission, AdmitAdvice, Bed, ConsentWordingSet, Doctor, Patient } from '../../types'
 import { DoctorLink } from '../../components/DoctorLink'
+import { ChoiceChips } from '../../components/ChoiceChips'
+import { ReferredBy } from '../../components/ReferredBy'
+import { useNotice } from '../../notices'
+import { AttendantFields, PaymentChoice } from './AdmissionFields'
+import {
+  ADDRESS_NEEDED,
+  LANGUAGES,
+  NO_ATTENDANT,
+  NO_PAY,
+  addressMissing,
+  attendantFields,
+  declarationBody,
+  sameAddressAnswer,
+  type AttendantValue,
+  type PaperLanguage,
+  type PayAnswer,
+} from './admissionPapers'
 
 const FILTERS = ['admitted', 'discharged', 'lama', 'dama', 'absconded', 'died', 'all']
+/** Medico-legal case: asked of every admission, and never taken as "No" when it was not answered. */
+const MLC_CHOICES = [
+  { value: 'no', label: 'No' },
+  { value: 'yes', label: 'Yes' },
+]
 
 /** Days the bed has been used so far, counting part of a day as a full day. */
 const stayDays = (from: string, to?: string | null) =>
@@ -44,8 +66,17 @@ export function Ipd() {
   const [patient, setPatient] = useState<Patient | null>(asked?.admit ?? null)
   const [payers, setPayers] = useState<AdminEntry[]>([])
   const [payerId, setPayerId] = useState('')
-  const [form, setForm] = useState({ doctor_id: '', bed_id: '', admitted_at: nowLocal(), reason: '', attendant_name: '', attendant_phone: '' })
+  const [form, setForm] = useState({ doctor_id: '', bed_id: '', admitted_at: nowLocal(), reason: '', department: '', referred_by: '' })
   const [dayCare, setDayCare] = useState(false)
+  // The patient's whole record, read when they are chosen: their allergies and who referred them are not in the picker's list.
+  const [record, setRecord] = useState<Patient | null>(null)
+  const [attendant, setAttendant] = useState<AttendantValue>(NO_ATTENDANT)
+  const [pay, setPay] = useState<PayAnswer>(NO_PAY)
+  const [language, setLanguage] = useState<PaperLanguage>('en')
+  const [mlc, setMlc] = useState<'' | 'yes' | 'no'>('')
+  const [departments, setDepartments] = useState<string[]>([])
+  // Telugu is offered for the declaration only once the hospital has entered its own Telugu wording.
+  const [teluguReady, setTeluguReady] = useState(false)
   // Admission a doctor advised at an OPD visit, and the one being acted on in the admit form.
   const [advised, setAdvised] = useState<AdmitAdvice[]>([])
   const [advice, setAdvice] = useState<AdmitAdvice | null>(null)
@@ -63,6 +94,8 @@ export function Ipd() {
 
   // At once when the screen opens; after a short pause when a search or filter changes.
   useLoadOnChange(load)
+  // A patient admitted under this doctor at another desk shows on the open board straight away.
+  useNotice(['admitted'], load)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -93,7 +126,24 @@ export function Ipd() {
       setDoctors(res.data)
       if (res.data.length === 1) setForm((f) => ({ ...f, doctor_id: String(res.data[0].id) }))
     })
+    api.get<AdminEntry[]>('/admin-lists/department').then((res) => setDepartments(res.data.map((d) => d.name))).catch(() => setDepartments([]))
+    api.get<ConsentWordingSet>('/consent-wording').then((res) => setTeluguReady(Boolean(res.data.declaration?.te_ready))).catch(() => setTeluguReady(false))
   }, [])
+
+  // The chosen patient's own record. An answer about someone chosen earlier is dropped.
+  const patientId = patient?.id
+  useEffect(() => {
+    if (!patientId) return
+    let live = true
+    api
+      .get<Patient>(`/patients/${patientId}`)
+      .then((res) => live && setRecord(res.data))
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [patientId])
+  const chosen = record && patient && record.id === patient.id ? record : null
 
   useEffect(() => {
     if (!asked?.admit) return
@@ -108,7 +158,11 @@ export function Ipd() {
     setPatient(from?.patient ?? null)
     setAdvice(from)
     setErrors({})
-    setForm((f) => ({ ...f, admitted_at: nowLocal(), bed_id: bedId, reason: from?.reason ?? '', attendant_name: '', attendant_phone: '', ...(from?.doctor ? { doctor_id: String(from.doctor.id) } : {}) }))
+    setForm((f) => ({ ...f, admitted_at: nowLocal(), bed_id: bedId, reason: from?.reason ?? '', department: '', referred_by: '', ...(from?.doctor ? { doctor_id: String(from.doctor.id) } : {}) }))
+    setAttendant(NO_ATTENDANT)
+    setPay(NO_PAY)
+    setLanguage('en')
+    setMlc('')
     setAdmitting(true)
   }
 
@@ -127,17 +181,41 @@ export function Ipd() {
       setErrors({ patient_id: 'Choose a patient first.' })
       return
     }
+    // Asked here before anything is sent, in the server's own words: nothing left unanswered is ever taken as "No".
+    const missing: FieldErrors = {}
+    if (!mlc) missing.is_mlc = 'Say whether this is a medico-legal case (MLC).'
+    if (pay.payment === 'insurance' && !pay.name.trim()) missing['declaration.insurer'] = 'Name the insurance company or TPA, as on the policy.'
+    if (pay.payment === 'company' && !pay.name.trim()) missing['declaration.company'] = 'Name the company the patient is on credit with.'
+    // Unticked with nothing written would be saved as neither the patient's address nor one of their own.
+    if (addressMissing(attendant)) missing.attendant_address = ADDRESS_NEEDED
+    if (Object.keys(missing).length > 0) {
+      setErrors(missing)
+      return
+    }
     setSaving(true)
     setErrors({})
+    const stay = attendantFields(attendant)
     try {
       const res = await api.post<Admission>('/ipd/admissions', {
-        ...form,
         patient_id: patient.id,
-        bed_id: form.bed_id || null,
         doctor_id: form.doctor_id || null,
-        payer_id: payerId || null,
+        bed_id: form.bed_id || null,
         admitted_at: form.admitted_at.replace('T', ' '),
+        reason: form.reason.trim() || null,
         is_day_care: dayCare,
+        payer_id: payerId || null,
+        attendant_name: stay.attendant_name || null,
+        attendant_phone: stay.attendant_phone || null,
+        attendant_relation: stay.attendant_relation || null,
+        // Nothing while "Lives at the patient's address" is ticked: the patient's own address is printed for them.
+        attendant_address: stay.attendant_address || null,
+        // The tick itself, so the pages know it was asked: null only when no attendant is named.
+        attendant_same_address: sameAddressAnswer(attendant),
+        // Left empty, the department is the doctor's own; it is never copied in.
+        department: form.department.trim() || null,
+        referred_by: form.referred_by.trim() || null,
+        is_mlc: mlc === 'yes',
+        declaration: declarationBody(pay, language),
         // Only while the form is still for the patient the advice was about.
         consultation_id: advice && advice.patient.id === patient.id ? advice.id : null,
       })
@@ -148,6 +226,11 @@ export function Ipd() {
       setSaving(false)
     }
   }
+
+  const doctor = doctors.find((d) => String(d.id) === form.doctor_id)
+  const departmentChoices = [...new Set([...departments, ...doctors.map((d) => d.department ?? '')].filter((d) => d.trim() !== ''))]
+  const patientAddress = chosen ? [chosen.address, chosen.city, chosen.pincode].filter(Boolean).join(', ') : ''
+  const referral = chosen?.referred_by?.trim() ?? ''
 
   const dueTotal = cases?.reduce((sum, c) => sum + Math.max(0, c.due), 0) ?? 0
   const advanceTotal = cases?.reduce((sum, c) => sum + Math.max(0, -c.due), 0) ?? 0
@@ -281,7 +364,7 @@ export function Ipd() {
                       return stay ? (
                         <button key={b.id} className="bed taken" onClick={() => navigate(`/ipd/${stay.id}`)} title={`Open ${stay.ipd_no}`}>
                           <span className="bed-no">
-                            Bed {b.bed_no} <small>Day {stayDays(stay.admitted_at)}</small>
+                            {bedName(b, false)} <small>Day {stayDays(stay.admitted_at)}</small>
                           </span>
                           <strong>{stay.patient.name}</strong>
                           <small className="muted">
@@ -289,11 +372,12 @@ export function Ipd() {
                             {c ? ` · ${c.patient.age_label} / ${c.patient.gender.charAt(0).toUpperCase()}` : ''}
                           </small>
                           {c && <small className="muted">{c.doctor.name}</small>}
+                          {c?.is_mlc && <small className="pill warn">MLC</small>}
                           {c && <small className={c.due > 0 ? 'due' : 'settled'}>{money(c.due)}</small>}
                         </button>
                       ) : (
                         <button key={b.id} className="bed free" onClick={() => startAdmitting(String(b.id))} title={`Admit a patient to bed ${b.bed_no}`}>
-                          <span className="bed-no">Bed {b.bed_no}</span>
+                          <span className="bed-no">{bedName(b, false)}</span>
                           <strong>Free</strong>
                           {b.daily_charge > 0 && <small className="muted">{rupees(b.daily_charge)} a day</small>}
                           <small className="admit-here">+ Admit here</small>
@@ -320,6 +404,7 @@ export function Ipd() {
                         {c.ipd_no} · {c.patient.age_label} / {c.patient.gender.charAt(0).toUpperCase()}
                       </small>
                       <small className="muted">{c.doctor.name}</small>
+                      {c.is_mlc && <small className="pill warn">MLC</small>}
                       <small className={c.due > 0 ? 'due' : 'settled'}>{money(c.due)}</small>
                     </button>
                   ))}
@@ -356,7 +441,7 @@ export function Ipd() {
                       </small>
                     </td>
                     <td className="wrap">
-                      {c.bed ? `${c.bed.ward} · ${c.bed.bed_no}` : '—'}
+                      {c.bed ? bedName(c.bed) : '—'}
                       {c.is_day_care && <small className="muted block">Day care</small>}
                     </td>
                     <td className="wrap">
@@ -378,6 +463,12 @@ export function Ipd() {
                     <td className={`num ${c.due > 0 ? 'due' : ''}`}>{c.due < 0 ? `${rupees(-c.due)} advance` : rupees(c.due)}</td>
                     <td>
                       <span className={`pill ${c.status === 'admitted' ? 'status-ongoing' : c.status === 'discharged' ? 'ok' : 'off'}`}>{ADMISSION_STATUS[c.status]}</span>
+                      {c.is_mlc && (
+                        <>
+                          {' '}
+                          <span className="pill warn">MLC</span>
+                        </>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -393,8 +484,13 @@ export function Ipd() {
       </section>
 
       {admitting && (
-        <Popup title={'Admit patient'} onClose={() => setAdmitting(false)} onSubmit={admit}>
+        <Popup title={'Admit patient'} size="wide" onClose={() => setAdmitting(false)} onSubmit={admit}>
           <PatientPicker patient={patient} onChange={setPatient} error={errors.patient_id} recent />
+          {chosen?.allergies && (
+            <div className="case-alerts">
+              <span className="pill off">Allergies: {chosen.allergies}</span>
+            </div>
+          )}
           {advice && patient?.id === advice.patient.id && (
             <p className="muted gap-top">
               Advised by {advice.doctor?.name ?? 'the doctor'} at the OPD visit of {longDate(advice.advised_at)}. The case will remember that visit.
@@ -408,7 +504,7 @@ export function Ipd() {
               onChange={set('bed_id')}
               options={freeBeds.map((b) => {
                 const rate = dayCare && b.day_care_charge != null ? b.day_care_charge : b.daily_charge
-                return { value: String(b.id), label: `${b.ward} · Bed ${b.bed_no}${rate ? ` (₹${rate}/day${dayCare && b.day_care_charge != null ? ', day care' : ''})` : ''}` }
+                return { value: String(b.id), label: `${bedName(b)}${rate ? ` (₹${rate}/day${dayCare && b.day_care_charge != null ? ', day care' : ''})` : ''}` }
               })}
               placeholder={freeBeds.length ? 'Assign later' : 'No free beds'}
               error={errors.bed_id}
@@ -426,15 +522,47 @@ export function Ipd() {
             <div className="span-2">
               <TextField label="Reason for admission" value={form.reason} onChange={set('reason')} error={errors.reason} />
             </div>
+            <TextField
+              label="Department"
+              maxLength={255}
+              list="admit-departments"
+              placeholder={doctor?.department ? `${doctor.department} (the doctor’s)` : 'Optional'}
+              value={form.department}
+              onChange={set('department')}
+              error={errors.department}
+            />
+            <datalist id="admit-departments">
+              {departmentChoices.map((d) => (
+                <option key={d} value={d} />
+              ))}
+            </datalist>
+            <ReferredBy value={form.referred_by} onChange={set('referred_by')} error={errors.referred_by} />
+            {referral && referral !== form.referred_by.trim() && (
+              <p className="span-2 grid-note">
+                <button type="button" className="link" onClick={() => set('referred_by')(referral)}>
+                  From the patient’s record: {referral} · Use
+                </button>
+              </p>
+            )}
+
+            <h3 className="span-2">Attendant</h3>
+            <AttendantFields value={attendant} onChange={setAttendant} patientAddress={patientAddress} errors={errors} />
+
+            <h3 className="span-2">Payment</h3>
+            <PaymentChoice value={pay} onChange={setPay} payers={payers} errors={errors} prefix="declaration." billTo={{ payerId, onUse: setPayerId }} />
+            {teluguReady && pay.payment && (
+              <ChoiceChips className="span-2" label="Language of the declaration" options={LANGUAGES} value={language} onChange={(v) => setLanguage(v === 'te' ? 'te' : 'en')} allowClear={false} error={errors['declaration.language']} />
+            )}
             {payers.length > 0 && (
               <div className="span-2">
                 <SelectField label="Bill to be settled by" value={payerId} onChange={setPayerId} options={payers.map((p) => ({ value: String(p.id), label: p.name }))} placeholder="The patient" error={errors.payer_id} />
               </div>
             )}
-            <TextField label="Attendant name" value={form.attendant_name} onChange={set('attendant_name')} error={errors.attendant_name} />
-            <TextField label="Attendant phone" inputMode="tel" value={form.attendant_phone} onChange={set('attendant_phone')} error={errors.attendant_phone} />
+
+            <ChoiceChips className="span-2" label="Medico-legal case (MLC)" required options={MLC_CHOICES} value={mlc} onChange={(v) => setMlc(v === 'yes' ? 'yes' : v === 'no' ? 'no' : '')} allowClear={false} error={errors.is_mlc} />
           </div>
-          {errors._ && <p className="form-error">{errors._}</p>}
+          {/* Beside the button as well as under its box: on a phone the box may be scrolled out of sight. */}
+          {(errors._ || Object.keys(errors).length > 0) && <p className="form-error">{errors._ || Object.values(errors)[0]}</p>}
           <div className="panel-foot">
             <button className="btn primary" disabled={saving}>
               {saving ? 'Admitting…' : 'Admit'}

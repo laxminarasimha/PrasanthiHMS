@@ -18,15 +18,25 @@ export function FormPrint() {
   }, [id])
 
   if (!record) return <p className="loading">Loading form…</p>
-  const values = record.values ?? {}
-  const signatures = record.fields.filter((f) => f.type === 'signature')
 
   return (
     <div className="receipt prescription">
       <ClinicHeader>
         <h2>{record.name}</h2>
       </ClinicHeader>
+      <FormBody record={record} />
+      <ClinicFooter />
+    </div>
+  )
+}
 
+/** A filled-in form below its heading: whose it is, every answer, and a line for each signature. Used by the form print and by the case sheet. */
+export function FormBody({ record }: { record: FormRecord }) {
+  const values = record.values ?? {}
+  const signatures = record.fields.filter((f) => f.type === 'signature')
+
+  return (
+    <>
       <div className="receipt-meta">
         <div>
           <strong>{record.patient ? fullName(record.patient) : ''}</strong>
@@ -76,7 +86,6 @@ export function FormPrint() {
           ))}
         </div>
       )}
-      <ClinicFooter />
-    </div>
+    </>
   )
 }

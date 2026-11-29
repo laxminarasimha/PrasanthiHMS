@@ -10,7 +10,7 @@ import { useChoiceInAddress } from '../../rangeInAddress'
 import { mayDateBack } from '../../earlierDay'
 import { SelectField, TextField } from '../../components/Field'
 import { Popup } from '../../components/Popup'
-import { ADMISSION_STATUS, PAYMENT_MODES, clock, longDate, modeLabel, nowLocal, rupees, today } from '../../format'
+import { ADMISSION_STATUS, PAYMENT_MODES, bedName, clock, longDate, modeLabel, nowLocal, rupees, today } from '../../format'
 import type { Admission, Bed, IpdBillTemplate, IpdService, OutstandingBill } from '../../types'
 import { FormsPanel } from '../../components/FormsPanel'
 import { AttachmentsPanel } from '../../components/FrontDeskPanels'
@@ -20,6 +20,8 @@ import { IpdNotes } from './IpdNotes'
 import { IpdSummary } from './IpdSummary'
 import { PatientLink } from '../../components/PatientLink'
 import { DoctorLink } from '../../components/DoctorLink'
+import { AdmissionPapersCard } from './AdmissionPapersCard'
+import { personWithRelation } from './admissionPapers'
 
 const CLOSE_OPTIONS = ['discharged', 'lama', 'dama', 'absconded', 'died'].map((s) => ({
   value: s,
@@ -64,7 +66,6 @@ export function IpdCase() {
   const [showDeleted, setShowDeleted] = useState(false)
   const [billUpTo, setBillUpTo] = useState('')
   const [billNote, setBillNote] = useState('')
-  const [ids, setIds] = useState({ aadhaar_no: '', gst_no: '' })
   const [pay, setPay] = useState({ type: 'advance', amount: '', mode: 'cash', reference: '', remarks: '', paid_on: today() })
   const [discount, setDiscount] = useState('')
   const [closing, setClosing] = useState({ status: 'discharged', discharged_at: nowLocal() })
@@ -83,7 +84,6 @@ export function IpdCase() {
     setAdmission(next)
     setDiscount(String(next.discount))
     setBedId(next.bed ? String(next.bed.id) : '')
-    setIds({ aadhaar_no: next.aadhaar_no ?? '', gst_no: next.gst_no ?? '' })
     setError('')
     api.get<OutstandingBill[]>(`/ipd/admissions/${next.id}/outstanding`).then((res) => setOutstanding(res.data))
   }
@@ -162,7 +162,7 @@ export function IpdCase() {
   return (
     <div className="split main-first">
       <section className="card">
-        <div className="toolbar">
+        <div className="toolbar case-head">
           <Link className="btn ghost" to="/ipd">
             ← Cases
           </Link>
@@ -173,22 +173,34 @@ export function IpdCase() {
             <span className="muted">
               {admission.patient.uhid} · {admission.patient.age_label} / {admission.patient.gender.charAt(0).toUpperCase()} · {admission.patient.mobile}
             </span>
+            {(admission.patient.allergies || admission.is_mlc) && (
+              <div className="case-alerts">
+                {admission.patient.allergies && <span className="pill off">Allergies: {admission.patient.allergies}</span>}
+                {admission.is_mlc && <span className="pill warn">MLC</span>}
+              </div>
+            )}
           </div>
-          <span className={`pill ${open ? 'status-ongoing' : admission.status === 'discharged' ? 'ok' : 'off'}`}>{ADMISSION_STATUS[admission.status]}</span>
-          <a className="btn ghost" href={`/ipd/${admission.id}/print`} target="_blank" rel="noreferrer">
-            Print bill
-          </a>
+          <div className="case-head-actions">
+            <span className={`pill ${open ? 'status-ongoing' : admission.status === 'discharged' ? 'ok' : 'off'}`}>{ADMISSION_STATUS[admission.status]}</span>
+            <a className="btn ghost" href={`/ipd/${admission.id}/print`} target="_blank" rel="noreferrer">
+              Print bill
+            </a>
+            <a className="btn ghost" href={`/ipd/${admission.id}/booklet`} target="_blank" rel="noreferrer" title="The whole case sheet, to choose the parts and print">
+              Case sheet
+            </a>
+          </div>
         </div>
 
         <dl className="case-facts">
           <div>
             <dt>Bed</dt>
-            <dd>{admission.bed ? `${admission.bed.ward} · Bed ${admission.bed.bed_no}` : open ? 'Not assigned' : '—'}</dd>
+            <dd>{admission.bed ? bedName(admission.bed) : open ? 'Not assigned' : '—'}</dd>
           </div>
           <div>
             <dt>Doctor</dt>
             <dd>
               <DoctorLink id={admission.doctor.id}>{admission.doctor.name}</DoctorLink>
+              {(admission.department || admission.doctor.department) && <small className="muted"> · {admission.department || admission.doctor.department}</small>}
             </dd>
           </div>
           <div>
@@ -231,7 +243,16 @@ export function IpdCase() {
           {(admission.attendant_name || admission.attendant_phone) && (
             <div>
               <dt>Attendant</dt>
-              <dd>{[admission.attendant_name, admission.attendant_phone].filter(Boolean).join(' · ')}</dd>
+              <dd>{[admission.attendant_name ? personWithRelation(admission.attendant_name, admission.attendant_relation) : null, admission.attendant_phone].filter(Boolean).join(' · ')}</dd>
+            </div>
+          )}
+          {admission.referred_by && (
+            <div>
+              <dt>Referred by</dt>
+              <dd>
+                {admission.referred_by}
+                {admission.referral_doctor?.phone && <small className="muted"> · {admission.referral_doctor.phone}</small>}
+              </dd>
             </div>
           )}
           <div className="money">
@@ -287,7 +308,7 @@ export function IpdCase() {
               <summary>
                 <strong>Health summary</strong> <span className="muted">conditions, regular medicines, allergies, past surgeries</span>
               </summary>
-              <HealthSummary patientId={admission.patient.id} canEdit={Boolean(user?.can_consult)} />
+              <HealthSummary patientId={admission.patient.id} canEdit={Boolean(user?.can_consult)} onAllergies={(allergies) => setAdmission((a) => a && { ...a, patient: { ...a.patient, allergies } })} />
             </details>
             <IpdNotes admissionId={admission.id} canEdit={canEdit} />
           </>
@@ -739,24 +760,7 @@ export function IpdCase() {
           </div>
         </div>
 
-        <div className="card">
-          <h2>Case details</h2>
-          <form
-            className="grid gap-top"
-            onSubmit={(e) => {
-              e.preventDefault()
-              run(api.put(url, { aadhaar_no: ids.aadhaar_no || null, gst_no: ids.gst_no || null }), 'Case details saved.')
-            }}
-          >
-            <TextField label="Aadhaar number" inputMode="numeric" maxLength={12} value={ids.aadhaar_no} onChange={(v) => setIds((i) => ({ ...i, aadhaar_no: v }))} />
-            <TextField label="GST number" maxLength={20} value={ids.gst_no} onChange={(v) => setIds((i) => ({ ...i, gst_no: v }))} />
-            <div className="span-2">
-              <button className="btn ghost" disabled={ids.aadhaar_no === (admission.aadhaar_no ?? '') && ids.gst_no === (admission.gst_no ?? '')}>
-                Save details
-              </button>
-            </div>
-          </form>
-        </div>
+        <AdmissionPapersCard admission={admission} canEdit={canEdit} canSetup={Boolean(user?.can_manage_setup)} userName={user?.name ?? ''} onSaved={apply} />
 
         <div className="card">
           <h2>Bed</h2>
@@ -772,7 +776,7 @@ export function IpdCase() {
                 <option value="">No bed assigned</option>
                 {freeBeds.map((b) => (
                   <option key={b.id} value={b.id}>
-                    {b.ward} · Bed {b.bed_no}
+                    {bedName(b)}
                   </option>
                 ))}
               </select>
@@ -781,7 +785,7 @@ export function IpdCase() {
               </button>
             </form>
           ) : (
-            <p className="muted">{admission.bed ? `Was in ${admission.bed.ward}, bed ${admission.bed.bed_no}. The bed is free again.` : 'No bed was assigned.'}</p>
+            <p className="muted">{admission.bed ? `Was in ${bedName(admission.bed)}. The bed is free again.` : 'No bed was assigned.'}</p>
           )}
           {open && canEdit && (
             <label className="check two-line">
@@ -820,9 +824,7 @@ export function IpdCase() {
                 {admission.bed_stays!.map((s) => (
                   <li key={s.id}>
                     <span>
-                      <strong>
-                        {s.ward} · Bed {s.bed_no}
-                      </strong>
+                      <strong>{bedName(s)}</strong>
                       <small className="muted block">
                         {longDate(s.from_at)} {clock(s.from_at)} → {s.to_at ? `${longDate(s.to_at)} ${clock(s.to_at)}` : 'still there'}
                         {s.mover ? ` · by ${s.mover.name}` : ''}

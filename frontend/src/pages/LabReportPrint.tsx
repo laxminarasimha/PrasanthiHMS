@@ -6,6 +6,7 @@ import { useSignature } from '../components/useSignature'
 import { clock, longDate, fullName } from '../format'
 import type { LabOrder, LabOrderItem, LabSettings } from '../types'
 import { nth } from '../labName'
+import { labReportPlan, type LabPlan } from './labReportPlan'
 
 const stamp = (at: string) => `${longDate(at)}, ${clock(at)}`
 const earliest = (times: (string | null)[]) => (times.filter(Boolean) as string[]).sort()[0]
@@ -53,28 +54,12 @@ export function LabReportPrint() {
     })
   }, [id, others])
 
-  // Several orders are read as one: their numbers side by side, the earliest time, and every test of all of them.
-  const mixed = Boolean(orders && orders.some((o) => o.patient.id !== orders[0].patient.id))
-  const owing = (orders ?? []).filter((o) => o.bill && o.bill.due > 0)
-  const order: LabOrder | null =
-    orders && orders.length > 0
-      ? {
-          ...orders[0],
-          order_no: orders.map((o) => o.order_no).join(', '),
-          referred_by: [...new Set(orders.map((o) => o.referred_by).filter(Boolean))].join(', ') || null,
-          items: orders.flatMap((o) => o.items),
-        }
-      : null
-
   const letterhead = params.get('letterhead') === '1'
   const tabular = params.get('tabular') === '1'
   const only = params.get('items')?.split(',').map(Number)
-  const ready = (order?.items ?? []).filter((item) => (settings?.approval_required ? item.approved_at : item.reported_at))
-  const printed = ready.filter((item) => !only || only.includes(item.id))
-  const unpaid = Boolean(order && settings && !settings.allow_print_without_payment && owing.length > 0)
-  const canPrint = printed.length > 0 && !unpaid
-  const lastPrinted = printed[printed.length - 1]
-  const signerSignature = useSignature((lastPrinted?.approver ?? lastPrinted?.reporter)?.id)
+  const plan = orders && settings ? labReportPlan(orders, settings, only) : null
+  const order = plan?.order ?? null
+  const canPrint = Boolean(plan?.canPrint)
 
   useEffect(() => {
     if (!canPrint) return
@@ -82,18 +67,48 @@ export function LabReportPrint() {
     return () => clearTimeout(timer)
   }, [canPrint])
 
-  if (!order || !orders || !settings) return <p className="loading">Loading report…</p>
-  if (mixed) return <p className="loading">These orders belong to different patients, so they cannot be printed as one report.</p>
-  if (unpaid) {
-    return <p className="loading">{orders.length > 1 ? `The bill for ${owing.map((o) => o.order_no).join(', ')} has to be paid before these reports can be printed.` : 'The bill for this order has to be paid before the report can be printed.'}</p>
+  if (!plan || !order || !orders || !settings) return <p className="loading">Loading report…</p>
+  if (plan.mixed) return <p className="loading">These orders belong to different patients, so they cannot be printed as one report.</p>
+  if (plan.unpaid) {
+    return <p className="loading">{orders.length > 1 ? `The bill for ${plan.owing.map((o) => o.order_no).join(', ')} has to be paid before these reports can be printed.` : 'The bill for this order has to be paid before the report can be printed.'}</p>
   }
-  if (printed.length === 0) {
+  if (plan.printed.length === 0) {
     return <p className="loading">{settings.approval_required ? 'No test here has been approved yet.' : 'No test here has been marked as reported yet.'}</p>
   }
 
-  const last = printed[printed.length - 1]
+  return (
+    <div className="receipt prescription lab-report">
+      {letterhead && <style>{`@media print { @page { margin: ${settings.letterhead_top_mm}mm 12mm ${settings.letterhead_bottom_mm}mm; } }`}</style>}
+      {letterhead ? (
+        <div className="letterhead-gap no-print" style={{ height: `${settings.letterhead_top_mm}mm` }}>
+          Space left for the letterhead ({settings.letterhead_top_mm} mm)
+        </div>
+      ) : (
+        <ClinicHeader name={settings.lab_name} address={settings.lab_address}>
+          <h2>Laboratory report</h2>
+        </ClinicHeader>
+      )}
+      {letterhead && <h2 className="lab-title">Laboratory report</h2>}
+      <LabReportBody plan={plan} settings={settings} tabular={tabular} />
+      {!letterhead && <ClinicFooter />}
+    </div>
+  )
+}
+
+/**
+ * A lab report below its heading: whose it is, the tests section by section, what is still pending, and who reported
+ * them. Used by the lab report print and by the case sheet, which puts its own heading above. Only for a plan with
+ * something to print.
+ */
+export function LabReportBody({ plan, settings, tabular }: { plan: LabPlan; settings: LabSettings; tabular: boolean }) {
+  const printed = plan.printed
+  const last = printed[printed.length - 1] as LabOrderItem | undefined
+  const signerSignature = useSignature((last?.approver ?? last?.reporter)?.id)
+  const order = plan.order
+  if (!order || !last) return null
+
   const signer = last.approver ?? last.reporter
-  const pending = order.items.length - ready.length
+  const pending = order.items.length - plan.ready.length
   const groups = settings.group_by_department ? byDepartment(printed, settings.departments ?? []) : [{ department: '', items: printed }]
   const named = groups.some((g) => g.department !== '')
   const heading = (g: Group) => (named ? g.department || 'Other tests' : '')
@@ -254,19 +269,7 @@ export function LabReportPrint() {
   const breaks = !tabular && (settings.each_test_on_new_page || settings.department_on_new_page)
 
   return (
-    <div className="receipt prescription lab-report">
-      {letterhead && <style>{`@media print { @page { margin: ${settings.letterhead_top_mm}mm 12mm ${settings.letterhead_bottom_mm}mm; } }`}</style>}
-      {letterhead ? (
-        <div className="letterhead-gap no-print" style={{ height: `${settings.letterhead_top_mm}mm` }}>
-          Space left for the letterhead ({settings.letterhead_top_mm} mm)
-        </div>
-      ) : (
-        <ClinicHeader name={settings.lab_name} address={settings.lab_address}>
-          <h2>Laboratory report</h2>
-        </ClinicHeader>
-      )}
-      {letterhead && <h2 className="lab-title">Laboratory report</h2>}
-
+    <>
       {!breaks && patientBox(printed)}
 
       {pages.map((page, index) => (
@@ -277,7 +280,7 @@ export function LabReportPrint() {
         </section>
       ))}
 
-      {pending > 0 && <p className="lab-pending">{pending === 1 ? '1 test' : `${pending} tests`} {orders.length > 1 ? 'of these orders' : 'in this order'} {pending === 1 ? 'is' : 'are'} still pending and will follow.</p>}
+      {pending > 0 && <p className="lab-pending">{pending === 1 ? '1 test' : `${pending} tests`} {plan.count > 1 ? 'of these orders' : 'in this order'} {pending === 1 ? 'is' : 'are'} still pending and will follow.</p>}
       {flagged && <p className="lab-legend">Results outside the reference range are in bold: H = above the range, L = below it.</p>}
       {settings.print_end_mark && <p className="lab-end">End of report</p>}
       {settings.report_note && <p className="lab-note">{settings.report_note}</p>}
@@ -298,8 +301,7 @@ export function LabReportPrint() {
           <small>{last.approver ? 'Approved by' : 'Reported by'}</small>
         </div>
       </div>
-      {!letterhead && <ClinicFooter />}
-    </div>
+    </>
   )
 }
 

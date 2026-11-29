@@ -8,9 +8,14 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
+/*
+ * The MLC change (mlc_changed_*) and the admission pages' printed and signed marks (papers_*) are not fillable: they
+ * are set only by App\Support\AdmissionPapers, with forceFill.
+ */
 #[Fillable([
     'branch_id', 'patient_id', 'doctor_id', 'payer_id', 'bed_id', 'admitted_at', 'discharged_at', 'status', 'reason',
     'auto_bed_charge', 'is_day_care', 'attendant_name', 'attendant_phone', 'aadhaar_no', 'gst_no', 'discharge_summary', 'discount', 'created_by', 'bill_approved_at', 'bill_approved_by', 'consultation_id',
+    'attendant_relation', 'attendant_address', 'attendant_same_address', 'department', 'referred_by', 'referral_doctor_id', 'is_mlc',
 ])]
 class Admission extends Model
 {
@@ -18,8 +23,11 @@ class Admission extends Model
 
     protected $appends = ['net', 'due'];
 
-    /** An Aadhaar number is not sent out with lists of cases; only the case screen shows it, to IPD staff. */
-    protected $hidden = ['aadhaar_no'];
+    /**
+     * An Aadhaar number is not sent out with lists of cases; only the case screen shows it, to IPD staff. What the
+     * admission pages looked like when they were signed is only compared on the server.
+     */
+    protected $hidden = ['aadhaar_no', 'papers_signed_hashes'];
 
     /**
      * @return array<string, string>
@@ -29,6 +37,11 @@ class Admission extends Model
         return [
             'admitted_at' => 'datetime:Y-m-d H:i', 'discharged_at' => 'datetime:Y-m-d H:i',
             'total' => 'float', 'discount' => 'float', 'paid' => 'float', 'bill_approved_at' => 'datetime:Y-m-d H:i', 'auto_bed_charge' => 'boolean', 'is_day_care' => 'boolean', 'bed_days_done' => 'integer',
+            // A medico-legal case. Null until it is answered, and never read as "no".
+            'is_mlc' => 'boolean', 'mlc_changed_at' => 'datetime:Y-m-d H:i',
+            // Whether the attendant lives at the patient's address, as the desk answered it. Null until it is asked, never read as "yes".
+            'attendant_same_address' => 'boolean',
+            'papers_printed_at' => 'datetime:Y-m-d H:i', 'papers_signed_at' => 'datetime:Y-m-d H:i', 'papers_signed_hashes' => 'array',
         ];
     }
 
@@ -92,6 +105,40 @@ class Admission extends Model
     public function billApprover(): BelongsTo
     {
         return $this->belongsTo(User::class, 'bill_approved_by');
+    }
+
+    /** The doctor on the hospital's list who referred the patient for this stay, when one did. */
+    public function referralDoctor(): BelongsTo
+    {
+        return $this->belongsTo(ReferralDoctor::class, 'referral_doctor_id');
+    }
+
+    /** Who admitted the patient. */
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
+    }
+
+    /** Who last marked or changed the MLC mark after admission. */
+    public function mlcChanger(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'mlc_changed_by');
+    }
+
+    public function papersPrinter(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'papers_printed_by');
+    }
+
+    public function papersSigner(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'papers_signed_by');
+    }
+
+    /** Certificates, letters and admission papers issued for this stay, oldest first. */
+    public function documents(): HasMany
+    {
+        return $this->hasMany(PatientDocument::class)->orderBy('id');
     }
 
     /** Charges less discount. */

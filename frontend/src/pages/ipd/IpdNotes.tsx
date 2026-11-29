@@ -3,12 +3,8 @@ import { api, fieldErrors } from '../../api'
 import { canLeave, useUnsaved } from '../../unsaved'
 import { clock, longDate, nowLocal, today } from '../../format'
 import type { AdmissionNote, NoteKind } from '../../types'
+import { NOTE_DETAILS, NOTE_KINDS } from './noteWords'
 
-const KINDS: { key: NoteKind; label: string; add: string; tag: string }[] = [
-  { key: 'clinical', label: 'Clinical notes', add: 'Clinical note', tag: 'Clinical' },
-  { key: 'nursing', label: 'Nursing notes', add: 'Nursing note', tag: 'Nursing' },
-  { key: 'ot', label: 'OT notes', add: 'OT note', tag: 'OT' },
-]
 const TAG_CLASS: Record<NoteKind, string> = { clinical: 'status-ongoing', nursing: 'ok', ot: 'status-arrived' }
 const SOAP = 'S: \nO: \nA: \nP: '
 
@@ -20,19 +16,6 @@ const dayLabel = (day: string) => {
   return day === today() ? 'Today' : day === yesterday ? `Yesterday · ${longDate(day)}` : longDate(day)
 }
 
-/** The extra boxes each kind of note has besides its main text. */
-const DETAILS: Record<NoteKind, { key: string; label: string; wide?: boolean }[]> = {
-  clinical: [],
-  nursing: [
-    { key: 'bp', label: 'BP' }, { key: 'pulse', label: 'Pulse (/min)' }, { key: 'temperature', label: 'Temp (°F)' }, { key: 'spo2', label: 'SpO₂ (%)' },
-    { key: 'resp_rate', label: 'Resp. rate' }, { key: 'intake', label: 'Intake (ml)' }, { key: 'output', label: 'Output (ml)' },
-  ],
-  ot: [
-    { key: 'procedure', label: 'Procedure', wide: true }, { key: 'surgeon', label: 'Surgeon' }, { key: 'assistant', label: 'Assistant' },
-    { key: 'anaesthetist', label: 'Anaesthetist' }, { key: 'anaesthesia', label: 'Anaesthesia' },
-    { key: 'findings', label: 'Findings', wide: true }, { key: 'post_op', label: 'Post-operative instructions', wide: true },
-  ],
-}
 const BODY_LABEL: Record<NoteKind, string> = { clinical: 'Note', nursing: 'Nursing note', ot: 'Procedure notes' }
 
 type Draft = { id: number | null; kind: NoteKind; noted_at: string; body: string; details: Record<string, string> }
@@ -91,7 +74,7 @@ export function IpdNotes({ admissionId, canEdit }: { admissionId: number; canEdi
 
   const shown = (notes ?? []).filter((n) => kind === 'all' || n.kind === kind)
   const days = [...new Set(shown.map((n) => n.noted_at.slice(0, 10)))]
-  const adding = kind === 'all' ? KINDS : KINDS.filter((k) => k.key === kind)
+  const adding = kind === 'all' ? NOTE_KINDS : NOTE_KINDS.filter((k) => k.key === kind)
 
   return (
     <div>
@@ -100,7 +83,7 @@ export function IpdNotes({ admissionId, canEdit }: { admissionId: number; canEdi
           <button className={kind === 'all' ? 'active' : ''} onClick={() => setKind('all')}>
             All <span>{(notes ?? []).length}</span>
           </button>
-          {KINDS.map((k) => (
+          {NOTE_KINDS.map((k) => (
             <button key={k.key} className={kind === k.key ? 'active' : ''} onClick={() => setKind(k.key)}>
               {k.label} <span>{(notes ?? []).filter((n) => n.kind === k.key).length}</span>
             </button>
@@ -120,7 +103,7 @@ export function IpdNotes({ admissionId, canEdit }: { admissionId: number; canEdi
       {draft && (
         <form className="note-form" onSubmit={save} onKeyDown={onKey}>
           <div className="row gap-bottom">
-            <strong className="grow">{draft.id ? 'Correct the' : 'New'} {KINDS.find((k) => k.key === draft.kind)!.add.toLowerCase()}</strong>
+            <strong className="grow">{draft.id ? 'Correct the' : 'New'} {NOTE_KINDS.find((k) => k.key === draft.kind)!.add.toLowerCase()}</strong>
             {draft.kind === 'clinical' && draft.body.trim() === '' && (
               <button type="button" className="chip" onClick={() => setDraft({ ...draft, body: SOAP })} title="Lays the note out as Subjective, Objective, Assessment, Plan">
                 SOAP layout
@@ -132,7 +115,7 @@ export function IpdNotes({ admissionId, canEdit }: { admissionId: number; canEdi
               <span className="field-label">Date and time</span>
               <input type="datetime-local" required max={nowLocal()} value={draft.noted_at} onChange={(e) => setDraft({ ...draft, noted_at: e.target.value })} />
             </label>
-            {DETAILS[draft.kind].map((d) => (
+            {NOTE_DETAILS[draft.kind].map((d) => (
               <label className={`field ${d.wide ? 'span-2' : ''}`} key={d.key}>
                 <span className="field-label">{d.label}</span>
                 <input value={draft.details[d.key] ?? ''} onChange={(e) => setDraft({ ...draft, details: { ...draft.details, [d.key]: e.target.value } })} />
@@ -159,7 +142,7 @@ export function IpdNotes({ admissionId, canEdit }: { admissionId: number; canEdi
       {notes === null ? (
         <p className="loading">Loading notes…</p>
       ) : shown.length === 0 ? (
-        <p className="muted">{kind === 'all' ? 'No notes written yet.' : `No ${KINDS.find((k) => k.key === kind)!.label.toLowerCase()} yet.`}</p>
+        <p className="muted">{kind === 'all' ? 'No notes written yet.' : `No ${NOTE_KINDS.find((k) => k.key === kind)!.label.toLowerCase()} yet.`}</p>
       ) : (
         days.map((day) => (
           <section key={day} className="note-day">
@@ -170,7 +153,7 @@ export function IpdNotes({ admissionId, canEdit }: { admissionId: number; canEdi
                 <article className={`note ${n.kind}`} key={n.id}>
                   <header>
                     <strong>{clock(n.noted_at)}</strong>
-                    {kind === 'all' && <span className={`pill ${TAG_CLASS[n.kind]}`}>{KINDS.find((k) => k.key === n.kind)!.tag}</span>}
+                    {kind === 'all' && <span className={`pill ${TAG_CLASS[n.kind]}`}>{NOTE_KINDS.find((k) => k.key === n.kind)!.tag}</span>}
                     <span className="muted grow">{n.author?.name ?? 'Unknown'}</span>
                     {canEdit && (
                       <>
@@ -190,9 +173,9 @@ export function IpdNotes({ admissionId, canEdit }: { admissionId: number; canEdi
                       </>
                     )}
                   </header>
-                  {n.details && DETAILS[n.kind].some((d) => n.details?.[d.key]) && (
+                  {n.details && NOTE_DETAILS[n.kind].some((d) => n.details?.[d.key]) && (
                     <p className="note-details">
-                      {DETAILS[n.kind]
+                      {NOTE_DETAILS[n.kind]
                         .filter((d) => n.details?.[d.key])
                         .map((d) => (
                           <span key={d.key}>

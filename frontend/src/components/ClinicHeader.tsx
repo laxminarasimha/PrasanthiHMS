@@ -13,19 +13,42 @@ const cached = (): Clinic | null => {
   }
 }
 
-/** The hospital's own details. The last copy seen is shown at once so a print never waits for it. */
-export function useClinic(): Clinic | null {
-  const [clinic, setClinic] = useState<Clinic | null>(cached)
-
-  useEffect(() => {
-    api.get<Clinic>('/clinic').then((res) => {
-      setClinic(res.data)
+/**
+ * The one request for the hospital's details on its way, shared by every heading and foot that asks while it is: a
+ * case sheet of twenty sheets asks once, not forty times.
+ */
+let asking: Promise<Clinic> | null = null
+const askClinic = () => {
+  asking ??= api
+    .get<Clinic>('/clinic')
+    .then((res) => {
       try {
         localStorage.setItem(CACHE_KEY, JSON.stringify(res.data))
       } catch {
         // A full or blocked store only means the next print fetches it again.
       }
+      return res.data
     })
+    .finally(() => {
+      asking = null
+    })
+  return asking
+}
+
+/** The hospital's own details. The last copy seen is shown at once so a print never waits for it. */
+export function useClinic(): Clinic | null {
+  const [clinic, setClinic] = useState<Clinic | null>(cached)
+
+  useEffect(() => {
+    let gone = false
+    askClinic().then(
+      (next) => !gone && setClinic(next),
+      // Not reached: the last copy seen stays, as before.
+      () => undefined,
+    )
+    return () => {
+      gone = true
+    }
   }, [])
 
   return clinic

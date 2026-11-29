@@ -4,7 +4,10 @@ namespace Tests\Feature;
 
 use App\Models\Admission;
 use App\Models\Appointment;
+use App\Models\AuditLog;
+use App\Models\Bed;
 use App\Models\Patient;
+use App\Models\PatientAccountMember;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
@@ -79,6 +82,89 @@ class PatientTest extends TestCase
         $this->putJson("/api/patients/{$patient->id}", [
             'name' => 'Renamed', 'gender' => 'male', 'date_of_birth' => '1980-01-01', 'mobile' => '9000011111', 'city' => 'Guntur',
         ])->assertOk()->assertJsonPath('name', 'Renamed')->assertJsonPath('city', 'Guntur');
+    }
+
+    public function test_the_booklets_particulars_are_kept_and_a_blank_stays_empty(): void
+    {
+        $basics = ['name' => 'Sample Patient', 'gender' => 'male', 'age' => 40, 'mobile' => '9123456780'];
+        $id = $this->postJson('/api/patients', $basics + [
+            'care_of' => 'Sample Father', 'care_of_relation' => 'S/o', 'mother_name' => 'Sample Mother', 'marital_status' => 'Married', 'religion' => 'Hindu', 'nationality' => 'Indian',
+        ])->assertCreated()->assertJsonPath('care_of', 'Sample Father')->assertJsonPath('care_of_relation', 'S/o')->assertJsonPath('mother_name', 'Sample Mother')
+            ->assertJsonPath('marital_status', 'Married')->assertJsonPath('religion', 'Hindu')->assertJsonPath('nationality', 'Indian')->json('id');
+        $this->getJson("/api/patients/{$id}")->assertOk()->assertJsonPath('mother_name', 'Sample Mother')->assertJsonPath('care_of_relation', 'S/o');
+
+        // Nothing is filled in by itself: not the relation from the sex, not "Indian", not "Married".
+        $this->postJson('/api/patients', ['name' => 'Another Patient', 'gender' => 'female', 'age' => 30, 'mobile' => '9123456781', 'title' => 'Mrs'])->assertCreated()
+            ->assertJsonPath('care_of_relation', null)->assertJsonPath('marital_status', null)->assertJsonPath('nationality', null)->assertJsonPath('religion', null);
+
+        // An emptied box is saved as nothing; what is not sent is left as it is.
+        $this->putJson("/api/patients/{$id}", $basics + ['religion' => '', 'nationality' => '   '])->assertOk()
+            ->assertJsonPath('religion', null)->assertJsonPath('nationality', null)->assertJsonPath('mother_name', 'Sample Mother')->assertJsonPath('care_of_relation', 'S/o');
+        $this->assertSame('Changed: Religion, Nationality', AuditLog::where('patient_id', $id)->where('action', 'patient.updated')->latest('id')->value('summary'));
+
+        // Saved again with nothing changed: written down as such, not as a change.
+        $this->putJson("/api/patients/{$id}", $basics)->assertOk();
+        $this->assertSame(1, AuditLog::where('patient_id', $id)->where('action', 'patient.updated')->count());
+        $this->assertSame('Saved patient details with no change', AuditLog::where('patient_id', $id)->where('action', 'change')->latest('id')->value('summary'));
+
+        // Only how they found us and the tag changed: named in the form's own words, and never written down as "no change".
+        $this->putJson("/api/patients/{$id}", $basics + ['channel' => 'Referral', 'tag' => 'Staff family'])->assertOk()->assertJsonPath('channel', 'Referral')->assertJsonPath('tag', 'Staff family');
+        $this->assertSame('Changed: How they found us, Tag', AuditLog::where('patient_id', $id)->where('action', 'patient.updated')->latest('id')->value('summary'));
+        $this->assertSame(1, AuditLog::where('patient_id', $id)->where('action', 'change')->count());
+        $this->putJson("/api/patients/{$id}", $basics + ['channel' => 'Referral', 'tag' => 'VIP'])->assertOk();
+        $this->assertSame('Changed: Tag', AuditLog::where('patient_id', $id)->where('action', 'patient.updated')->latest('id')->value('summary'));
+        $this->assertSame(1, AuditLog::where('patient_id', $id)->where('action', 'change')->count());
+    }
+
+    public function test_relation_and_marital_status_are_one_of_the_choices_the_screens_are_given(): void
+    {
+        // The same lists as frontend/src/patientDetails.ts, in the same order; a test there pins its copy.
+        $this->assertSame(['S/o', 'W/o', 'D/o', 'C/o'], Patient::CARE_OF_RELATIONS);
+        $this->assertSame(['Single', 'Married', 'Divorced', 'Widowed'], Patient::MARITAL_STATUSES);
+        $this->assertSame(['Spouse', 'Father', 'Mother', 'Son', 'Daughter', 'Brother', 'Sister', 'Grandparent', 'Other'], PatientAccountMember::RELATIONS);
+
+        $basics = ['name' => 'Sample Patient', 'gender' => 'female', 'age' => 40, 'mobile' => '9123456780'];
+        $this->postJson('/api/patients', $basics + ['care_of' => 'Sample Name', 'care_of_relation' => 'F/o'])->assertStatus(422)->assertJsonValidationErrors(['care_of_relation' => 'Choose S/o, W/o, D/o or C/o.']);
+        $this->postJson('/api/patients', $basics + ['marital_status' => 'Engaged'])->assertStatus(422)->assertJsonValidationErrors(['marital_status' => 'Choose single, married, divorced or widowed.']);
+        $this->postJson('/api/patients', $basics + ['care_of_relation' => 'W/o'])->assertStatus(422)->assertJsonValidationErrors(['care_of' => 'Write the name that goes with W/o, or clear W/o.']);
+        $this->postJson('/api/patients', $basics + ['pincode' => '5200'])->assertStatus(422)->assertJsonValidationErrors(['pincode' => 'Enter a 6-digit PIN code.']);
+        $this->postJson('/api/patients', $basics + ['religion' => str_repeat('x', 51)])->assertStatus(422)->assertJsonValidationErrors('religion');
+
+        // A name alone reads as "C/o"; nothing is guessed for its relation.
+        $this->postJson('/api/patients', $basics + ['care_of' => 'Sample Guardian'])->assertCreated()->assertJsonPath('care_of_relation', null);
+        $id = $this->postJson('/api/patients', $basics + ['care_of' => 'Sample Husband', 'care_of_relation' => 'W/o', 'marital_status' => 'Widowed'])->assertCreated()
+            ->assertJsonPath('marital_status', 'Widowed')->json('id');
+        // The name already saved counts for a relation sent alone; taking the name away leaves the relation with nothing.
+        $this->putJson("/api/patients/{$id}", $basics + ['care_of_relation' => 'C/o'])->assertOk()->assertJsonPath('care_of_relation', 'C/o')->assertJsonPath('care_of', 'Sample Husband');
+        $this->putJson("/api/patients/{$id}", $basics + ['care_of' => ''])->assertStatus(422)->assertJsonValidationErrors(['care_of' => 'Write the name that goes with C/o, or clear C/o.']);
+    }
+
+    public function test_a_patient_in_a_bed_is_offered_with_the_bed_named_as_everywhere(): void
+    {
+        $doctor = User::factory()->create(['role' => 'doctor']);
+        $bed = Bed::create(['ward' => 'General Ward', 'room' => '12', 'bed_no' => '3', 'daily_charge' => 800]);
+        $case = Admission::create(['patient_id' => Patient::factory()->create(['name' => 'In A Bed'])->id, 'doctor_id' => $doctor->id, 'bed_id' => $bed->id, 'admitted_at' => now()->subDay(), 'status' => 'admitted']);
+
+        $this->assertSame("Admitted · {$case->ipd_no} · General Ward · Room 12 · Bed 3", $this->getJson('/api/patients/recent')->assertOk()->json('0.recent.why'));
+    }
+
+    public function test_saving_the_form_again_keeps_an_estimated_birth_date(): void
+    {
+        $form = ['name' => 'Sample Patient', 'gender' => 'male', 'age' => 40, 'age_unit' => 'years', 'mobile' => '9123456780'];
+        $patient = $this->postJson('/api/patients', $form)->assertCreated()->assertJsonPath('dob_estimated', true)->json();
+
+        // Months later the form is saved again with the age it still shows: the birth date worked out first stays.
+        $this->travel(11)->months();
+        $this->putJson("/api/patients/{$patient['id']}", $form + ['mother_name' => 'Sample Mother'])->assertOk()
+            ->assertJsonPath('date_of_birth', $patient['date_of_birth'])->assertJsonPath('dob_estimated', true)->assertJsonPath('age', 40);
+        $this->assertSame('Changed: Mother’s name', AuditLog::where('patient_id', $patient['id'])->where('action', 'patient.updated')->latest('id')->value('summary'));
+
+        // A different age is worked out afresh.
+        $this->putJson("/api/patients/{$patient['id']}", ['age' => 45] + $form)->assertOk()->assertJsonPath('age', 45)->assertJsonPath('dob_estimated', true);
+        $this->assertSame('Changed: Date of birth', AuditLog::where('patient_id', $patient['id'])->where('action', 'patient.updated')->latest('id')->value('summary'));
+        // A date of birth typed in is taken as given.
+        $this->putJson("/api/patients/{$patient['id']}", ['date_of_birth' => '1990-05-20'] + array_diff_key($form, ['age' => 1, 'age_unit' => 1]))->assertOk()
+            ->assertJsonPath('date_of_birth', '1990-05-20')->assertJsonPath('dob_estimated', false);
     }
 
     public function test_a_patient_is_found_however_the_name_or_number_is_typed(): void

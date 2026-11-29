@@ -7,7 +7,7 @@ import { DepositBox } from '../components/DepositBox'
 import { PastRecordsPanel } from '../components/PastRecords'
 import { PatientDocuments } from '../components/PatientDocuments'
 import { AttachmentsPanel } from '../components/FrontDeskPanels'
-import { ADMISSION_STATUS, STATUS_LABELS, clock, fullName, longDate, nowLocal, rupees, settlement, stampDate } from '../format'
+import { ADMISSION_STATUS, STATUS_LABELS, bedName, careOf, clock, fullName, longDate, nowLocal, rupees, settlement, stampDate } from '../format'
 import type { PatientOverview } from '../types'
 import { testLabel } from '../labName'
 import { DoctorLink } from '../components/DoctorLink'
@@ -81,6 +81,8 @@ export function PatientDashboard() {
   const coming = data.visits.filter((v) => v.status === 'booked' && v.scheduled_at.slice(0, 16) > now).slice(-1)[0]
   const admitted = data.admissions.find((a) => a.status === 'admitted')
   const pendingLab = data.lab_orders.filter((o) => o.status !== 'completed').length
+  // The C/O person named by how they are related: Father, Husband, or plain Care of.
+  const kin = careOf(p)
   const facts: [string, ReactNode][] = [
     ['Mobile', <>
       <a className="link" href={`tel:${p.mobile}`}>{p.mobile}</a>
@@ -88,8 +90,12 @@ export function PatientDashboard() {
     </>],
     ['Blood group', p.blood_group],
     ['Address', [p.address, p.city, p.pincode].filter(Boolean).join(', ')],
-    ['Care of', p.care_of],
+    [kin?.who ?? 'Care of', kin?.name],
+    ['Mother', p.mother_name],
+    ['Marital status', p.marital_status],
     ['Language', p.preferred_language],
+    ['Religion', p.religion],
+    ['Nationality', p.nationality],
     ['Referred by', p.referred_by],
     ['Old file ID', p.existing_id],
     ['Registered', stampDate(p.created_at)],
@@ -134,7 +140,7 @@ export function PatientDashboard() {
         {admitted && (
           <p className="notice">
             Admitted now · <IpdLink id={admitted.id}>{admitted.ipd_no}</IpdLink>
-            {admitted.bed ? ` · ${admitted.bed.ward} bed ${admitted.bed.bed_no}` : ''} · since {longDate(admitted.admitted_at)} ·{' '}
+            {admitted.bed ? ` · ${bedName(admitted.bed)}` : ''} · since {longDate(admitted.admitted_at)} ·{' '}
             <Link className="link" to={`/ipd/${admitted.id}`}>
               Open the case
             </Link>
@@ -406,7 +412,7 @@ export function PatientDashboard() {
                 {a.discharged_at ? ` to ${longDate(a.discharged_at)}` : ''}
                 <small className="muted block">
                   <DoctorLink id={a.doctor.id}>{a.doctor.name}</DoctorLink>
-                  {a.bed ? ` · ${a.bed.ward} bed ${a.bed.bed_no}` : ''}
+                  {a.bed ? ` · ${bedName(a.bed)}` : ''}
                 </small>
               </td>
               <td>

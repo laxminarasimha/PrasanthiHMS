@@ -139,9 +139,15 @@ export function useHeadingPrefs(): Pick<Paper, 'heading' | 'headingSize' | 'logo
   return { heading: prefs?.bill_heading ?? 'side', headingSize: prefs?.bill_heading_size ?? 'small', logoSize: prefs?.bill_logo_size ?? 'medium' }
 }
 
-/** Fetches the print preferences and keeps a copy for the print pages, which open in their own tab and print at once. */
+/** The one request for the print preferences on its way, shared by everyone who asks while it is. */
+let refreshing: Promise<Required<Prefs> | null> | null = null
+
+/**
+ * Fetches the print preferences and keeps a copy for the print pages, which open in their own tab and print at once.
+ * Every heading of a print asks; while one request is on its way the others wait for its answer instead of asking again.
+ */
 export function keepPrintPrefsFresh(): Promise<Required<Prefs> | null> {
-  return api
+  refreshing ??= api
     .get<BillingPreferences>('/billing-preferences')
     .then((res) => {
       const next = printPrefs(res.data)
@@ -153,6 +159,29 @@ export function keepPrintPrefsFresh(): Promise<Required<Prefs> | null> {
       return next
     })
     .catch(() => null)
+    .finally(() => {
+      refreshing = null
+    })
+  return refreshing
+}
+
+/**
+ * Tells the server, by posting to `url`, the first time this page goes to the printer (by its Print button, by
+ * printing itself or by Ctrl+P), and only that once. Null while there is nothing to tell. Its answer is not waited for,
+ * and a failure is not shown: the print goes ahead whatever it says.
+ */
+export function usePostOnPrint(url: string | null) {
+  const told = useRef(false)
+  useEffect(() => {
+    if (!url) return
+    const tell = () => {
+      if (told.current) return
+      told.current = true
+      api.post(url).catch(() => undefined)
+    }
+    window.addEventListener('beforeprint', tell)
+    return () => window.removeEventListener('beforeprint', tell)
+  }, [url])
 }
 
 /** Opens the print dialog once, when everything the page needs has arrived. */

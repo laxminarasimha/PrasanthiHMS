@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Admission;
 use App\Models\Appointment;
 use App\Models\AuditLog;
+use App\Models\Bed;
 use App\Models\Consultation;
 use App\Models\LabOrder;
 use App\Models\PastRecord;
@@ -208,7 +209,7 @@ class CaseHistoryController extends Controller
             ->with(['patient:id,uhid,title,name,gender,date_of_birth', 'items:id,lab_order_id,test_name,repeat_no,reported_at,approved_at,outside_lab', 'items.results:id,lab_order_item_id,parameter,value,unit,reference_range,flag,is_heading'])
             ->orderByRaw('seen_at is not null')->latest('ready_at')->limit(200)->get();
         $doctors = \App\Models\User::whereIn('id', $orders->pluck('ready_for')->unique())->pluck('name', 'id');
-        $cases = Admission::whereIn('id', $orders->pluck('admission_id')->filter()->unique())->with('bed:id,ward,bed_no')->get(['id', 'ipd_no', 'bed_id', 'status'])->keyBy('id');
+        $cases = Admission::whereIn('id', $orders->pluck('admission_id')->filter()->unique())->with('bed:id,ward,bed_no,room')->get(['id', 'ipd_no', 'bed_id', 'status'])->keyBy('id');
 
         return response()->json($orders->map(function (LabOrder $o) use ($doctors, $cases, $mine) {
             $done = $o->items->filter(fn ($i) => $i->reported_at !== null);
@@ -219,7 +220,7 @@ class CaseHistoryController extends Controller
                 'mine' => $mine,
                 'doctor' => $doctors[$o->ready_for] ?? null,
                 'patient' => $o->patient?->only(['id', 'uhid', 'title', 'name', 'gender', 'age_label']),
-                'inpatient' => $case ? ['admission_id' => $case->id, 'ipd_no' => $case->ipd_no, 'bed' => $case->status === 'admitted' && $case->bed ? "{$case->bed->ward} · Bed {$case->bed->bed_no}" : null] : null,
+                'inpatient' => $case ? ['admission_id' => $case->id, 'ipd_no' => $case->ipd_no, 'bed' => $case->status === 'admitted' && $case->bed ? Bed::label($case->bed->ward, $case->bed->room, $case->bed->bed_no) : null] : null,
                 'tests' => $done->map(fn ($i) => $i->test_name.($i->repeat_no ? " ({$i->repeat_no})" : ''))->values(),
                 'awaited' => $o->items->filter(fn ($i) => $i->reported_at === null)->map(fn ($i) => $i->test_name.($i->outside_lab ? " ({$i->outside_lab})" : ''))->values(),
                 'abnormal' => $done->flatMap(fn ($i) => $i->results->filter(fn ($r) => in_array($r->flag, ['high', 'low'], true))

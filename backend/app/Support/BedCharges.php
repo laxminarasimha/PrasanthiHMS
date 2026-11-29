@@ -38,13 +38,16 @@ class BedCharges
 
     // ---- Which bed, when ----
 
-    /** The patient is given a bed, moves to another, or gives it up. Closes the bed they were in and opens the new one. */
+    /**
+     * The patient is given a bed, moves to another, or gives it up. Closes the bed they were in and opens the new one,
+     * with its ward, room and number as they are now.
+     */
     public static function moveTo(Admission $admission, ?int $bedId, ?Carbon $at = null, ?int $userId = null): void
     {
         $at ??= now();
         AdmissionBed::where('admission_id', $admission->id)->whereNull('to_at')->update(['to_at' => $at]);
         if ($bedId && ($bed = Bed::find($bedId))) {
-            AdmissionBed::create(['admission_id' => $admission->id, 'bed_id' => $bed->id, 'ward' => $bed->ward, 'bed_no' => $bed->bed_no, 'from_at' => $at, 'moved_by' => $userId]);
+            AdmissionBed::create(['admission_id' => $admission->id, 'bed_id' => $bed->id, 'ward' => $bed->ward, 'room' => $bed->room, 'bed_no' => $bed->bed_no, 'from_at' => $at, 'moved_by' => $userId]);
         }
     }
 
@@ -62,10 +65,24 @@ class BedCharges
      */
     public static function endMoved(Admission $admission, Carbon $was, Carbon $now, int $by): void
     {
-        if (AdmissionBed::where('admission_id', $admission->id)->where('from_at', '>', $now)->exists()) {
+        // Read as people read the beds: a bed written twice (each admission until 29 Nov 2026) is not a move.
+        $beds = AdmissionBed::joined(AdmissionBed::where('admission_id', $admission->id)->orderBy('from_at')->orderBy('id')->get());
+        if ($beds->contains(fn (AdmissionBed $s) => $s->from_at->gt($now))) {
             throw ValidationException::withMessages(['discharged_at' => 'The patient was moved to a bed after that time. The discharge cannot be before the last bed move.']);
         }
-        AdmissionBed::where('admission_id', $admission->id)->where(fn ($q) => $q->whereNull('to_at')->orWhere('to_at', $was))->update(['to_at' => $now]);
+        // The stay's last bed, given up at the old time (or still open), now ends at the new time. Only the last: an earlier
+        // row can end at that same moment when the bed was written twice as the case was saved. An earlier bed shown
+        // running on past the start of the next one (this correction left that before 29 Nov 2026, when it moved every
+        // bed ending at the old time) ends where the next begins.
+        $rows = AdmissionBed::where('admission_id', $admission->id)->orderBy('from_at')->orderBy('id')->get()->values();
+        foreach ($rows as $i => $row) {
+            $next = $rows->get($i + 1);
+            if ($next && (! $row->to_at || $row->to_at->gt($next->from_at))) {
+                $row->update(['to_at' => $next->from_at]);
+            } elseif (! $next && (! $row->to_at || $row->to_at->equalTo($was))) {
+                $row->update(['to_at' => $now]);
+            }
+        }
 
         if ($now->lt($was)) {
             $days = 1;
@@ -102,19 +119,28 @@ class BedCharges
      */
     public static function reconcile(Admission $admission): void
     {
-        // A stay that has ended holds no bed: whatever was still open closes at the time of leaving.
-        if ($admission->discharged_at) {
-            self::leave($admission, $admission->discharged_at);
+        DB::transaction(function () use ($admission) {
+            // The case as it is now, held until this is done. The copy given may be older (the sweep reads every open case
+            // first), and a discharge or bed move saved since must not be undone here.
+            $case = Admission::whereKey($admission->id)->lockForUpdate()->first(['id', 'bed_id', 'admitted_at', 'discharged_at']);
+            if (! $case) {
+                return;
+            }
+            // A stay that has ended holds no bed: whatever was still open closes at the time of leaving.
+            if ($case->discharged_at) {
+                self::leave($case, $case->discharged_at);
 
-            return;
-        }
-        $open = AdmissionBed::where('admission_id', $admission->id)->whereNull('to_at')->latest('id')->first();
-        if (($open?->bed_id) === $admission->bed_id) {
-            return;
-        }
-        // With no history at all the patient has been in this bed since they came; otherwise the change is noticed now.
-        $first = ! AdmissionBed::where('admission_id', $admission->id)->exists();
-        self::moveTo($admission, $admission->bed_id, $first ? $admission->admitted_at : now());
+                return;
+            }
+            $open = AdmissionBed::where('admission_id', $case->id)->whereNull('to_at')->latest('id')->first();
+            // Compared as numbers: a bed read from a form may be text ("3"), the history's a number (3).
+            if ((int) $open?->bed_id === (int) $case->bed_id) {
+                return;
+            }
+            // With no history at all the patient has been in this bed since they came; otherwise the change is noticed now.
+            $first = ! AdmissionBed::where('admission_id', $case->id)->exists();
+            self::moveTo($case, $case->bed_id, $first ? $case->admitted_at : now());
+        });
     }
 
     // ---- The daily charge ----
@@ -171,7 +197,7 @@ class BedCharges
                     // A day whose accounts are already closed cannot take a new line, so it goes on today and says which day it is for.
                     $late = DayClose::isClosed($starts);
                     $locked->charges()->create([
-                        'description' => "Bed charge, day {$n} ({$stay->ward} · Bed {$stay->bed_no}".($locked->is_day_care ? ', day care' : '').')',
+                        'description' => "Bed charge, day {$n} (".Bed::label($stay->ward, $stay->room, $stay->bed_no).($locked->is_day_care ? ', day care' : '').')',
                         'category' => 'Bed',
                         'charged_on' => $late ? today() : $starts->toDateString(),
                         'quantity' => 1, 'unit_price' => $rate, 'amount' => $rate,

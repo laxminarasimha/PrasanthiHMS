@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Appointment;
+use App\Models\AuditLog;
 use App\Models\Patient;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -84,6 +85,27 @@ class AdminExtrasTest extends TestCase
 
         Sanctum::actingAs(User::factory()->create(['role' => 'frontdesk']));
         $this->postJson('/api/patient-merges', ['from' => 'a', 'to' => 'b'])->assertForbidden();
+    }
+
+    public function test_merging_takes_a_care_of_name_only_with_its_own_relation(): void
+    {
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+        $keep = Patient::factory()->create(['name' => 'Sample Kept', 'mobile' => '9000000011', 'care_of' => null, 'mother_name' => null]);
+        $duplicate = Patient::factory()->create(['name' => 'Sample Kept K', 'mobile' => '9000000011', 'care_of' => 'Sample Father', 'care_of_relation' => 'S/o', 'mother_name' => 'Sample Mother', 'religion' => 'Hindu']);
+        $this->postJson('/api/patient-merges', ['from' => $duplicate->uhid, 'to' => $keep->uhid])->assertCreated();
+
+        $kept = $keep->fresh();
+        $this->assertSame(['Sample Father', 'S/o', 'Sample Mother', 'Hindu'], [$kept->care_of, $kept->care_of_relation, $kept->mother_name, $kept->religion]);
+        $this->assertNull($kept->marital_status);
+        $summary = AuditLog::where('action', 'patient.merged')->sole()->summary;
+        $this->assertStringEndsWith(' · details taken from the duplicate: Care of, Care-of relation, Mother’s name, Religion', $summary);
+
+        // A name kept already keeps its own relation, even an empty one: a relation never sits beside the other record's name.
+        $guardian = Patient::factory()->create(['name' => 'Sample Second', 'mobile' => '9000000012', 'care_of' => 'Sample Guardian', 'care_of_relation' => null]);
+        $other = Patient::factory()->create(['name' => 'Sample Second K', 'mobile' => '9000000012', 'care_of' => 'Sample Father', 'care_of_relation' => 'S/o']);
+        $this->postJson('/api/patient-merges', ['from' => $other->uhid, 'to' => $guardian->uhid])->assertCreated();
+        $this->assertSame(['Sample Guardian', null], [$guardian->fresh()->care_of, $guardian->fresh()->care_of_relation]);
+        $this->assertStringNotContainsString('details taken', AuditLog::where('action', 'patient.merged')->latest('id')->value('summary'));
     }
 
     public function test_departments_vendors_and_payers_are_kept_as_lists(): void

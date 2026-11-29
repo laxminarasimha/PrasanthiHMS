@@ -1,0 +1,82 @@
+/*
+ * The case sheet on paper: the admission pages print and the whole case-sheet print (pages/ipd/AdmissionPagesPrint.tsx
+ * and IpdBookletPrint.tsx), sheets of the hospital's booklet one after another.
+ *
+ * Every rule here is kept under .booklet. These pages are fetched in the background with the rest of the app, so a
+ * rule left open would reach every other screen (".tick" is a table column elsewhere, for one). Kept to what Chrome 73
+ * has: no flex gap, inset, min() or :has(). A rule for phones must say "screen", or it rearranges the printed page as
+ * well (printRules.test.ts checks both).
+ */
+
+/* As wide on screen as an A4 sheet leaves for writing, so the page count is about right. */
+.receipt.booklet { max-width: calc(190mm + 64px); }
+.receipt.booklet.on-letterhead-paper { max-width: calc(186mm + 64px); }
+/* Each sheet starts at the top of its page; on screen a dashed line shows where the paper turns. */
+.booklet [data-sheet] { margin-top: 0; }
+@media screen {
+  .booklet .new-sheet { margin-top: 28px; padding-top: 16px; border-top: 2px dashed var(--border); }
+}
+@media print {
+  .booklet .new-sheet { break-before: page; page-break-before: always; }
+}
+/* The admission sheets in closer type, as on the booklet, so each fits its one sheet of A4 with room to sign. */
+.booklet .admission-sheet { font-size: 13px; line-height: 1.4; }
+
+/* The strip above the case sheet on screen: which parts, which days, about how many pages. Never printed. */
+.booklet .booklet-bar { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; background: var(--bg); }
+.booklet .booklet-bar h1 { font-size: 1.15rem; }
+.booklet .booklet-bar p { margin: 2px 0 0; }
+.booklet .part-tick { display: flex; align-items: flex-start; margin-top: 8px; cursor: pointer; }
+.booklet .part-tick input { flex: none; width: auto; margin: 4px 10px 0 0; }
+.booklet .part-tick small { display: block; }
+.booklet .booklet-days { display: flex; flex-wrap: wrap; align-items: flex-end; margin-top: 10px; }
+.booklet .booklet-days .field { margin: 0 12px 6px 0; }
+.booklet .booklet-days input { width: auto; }
+.booklet .booklet-bar ul { margin: 6px 0 0; padding-left: 18px; }
+
+/* Rows of the booklet's form: the question on the left, the answer on the right, or a line to write it on. */
+.booklet .form-lines { display: grid; grid-template-columns: 34% 1fr; grid-gap: 3px 12px; gap: 3px 12px; margin: 4px 0 10px; }
+.booklet .form-lines dt { color: var(--muted); }
+.booklet .form-lines dd { margin: 0; min-width: 0; overflow-wrap: break-word; word-wrap: break-word; }
+.booklet .fill { display: inline-block; width: 55mm; max-width: 100%; height: 1.1em; border-bottom: 1px solid var(--text); vertical-align: bottom; }
+.booklet .fill.short { width: 25mm; }
+.booklet .fill.wide { display: block; width: 100%; height: 1.5em; }
+.booklet .at { margin-left: 8mm; }
+.booklet .bed-moves { margin: -6px 0 12px; padding-left: 18px; font-size: 0.82rem; color: var(--muted); }
+.booklet .mlc-mark { display: inline-block; margin: 0 0 8px; padding: 2px 12px; border: 2px solid var(--danger); color: var(--danger); font-weight: 800; letter-spacing: 0.12em; }
+
+/* The declaration and the general consent: the hospital's words, the tick boxes, and room to sign. */
+.booklet .paper-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; margin-top: 18px; padding-top: 4px; border-top: 1px solid var(--text); }
+.booklet .paper-head h3 { margin: 6px 12px 6px 0; color: var(--text); }
+.booklet .paper-no { font-size: 0.82rem; color: var(--muted); }
+.booklet .tick-box { display: inline-block; width: 4mm; height: 4mm; margin-right: 6px; border: 1px solid var(--text); vertical-align: -0.6mm; text-align: center; line-height: 3.6mm; font-size: 3.4mm; text-indent: 0; }
+.booklet .tick-box.on::after { content: '\2713'; }
+.booklet .declaration-lines { list-style: none; margin: 6px 0; padding: 0; }
+.booklet .declaration-lines li { margin: 0 0 6px; padding-left: 10mm; text-indent: -10mm; }
+.booklet .paper-note { margin: 8px 0 4px; font-size: 0.88rem; }
+.booklet .office-line { margin: 6px 0 0; font-size: 0.8rem; color: var(--muted); }
+.booklet .consent-lines, .booklet .consent-items { list-style: none; margin: 8px 0 6px; padding: 0; }
+.booklet .consent-lines > li { margin: 0 0 5px; padding-left: 7mm; text-indent: -7mm; }
+.booklet .consent-items { margin: 4px 0 0; }
+.booklet .consent-items > li { margin: 0 0 2px; padding-left: 7mm; text-indent: -7mm; }
+.booklet .sign-row { display: flex; flex-wrap: wrap; justify-content: space-between; margin-top: 6mm; break-inside: avoid; page-break-inside: avoid; }
+.booklet .sign-block { flex: 1 1 70mm; min-width: 0; margin: 0 8mm 6mm 0; }
+.booklet .sign-block p { margin: 4px 0 0; }
+.booklet .sign-and-thumb { display: flex; align-items: flex-end; margin-bottom: 4px; }
+.booklet .sign-and-thumb .sign-line { margin: 0 6mm 0 0; }
+.booklet .thumb-box { display: flex; flex: none; align-items: flex-end; justify-content: center; width: 25mm; height: 30mm; padding: 0 1mm 1mm; border: 1px solid var(--text); font-size: 0.68rem; line-height: 1.2; color: var(--muted); text-align: center; }
+
+/* Notes, a day at a time: a note is never cut across two pages. */
+.booklet .print-note { padding: 5px 0; border-bottom: 1px solid var(--border); break-inside: avoid; page-break-inside: avoid; }
+.booklet .print-note p { margin: 0 0 2px; }
+.booklet .print-note .note-details { font-size: 0.85rem; color: var(--muted); }
+
+/* The hospital's own Telugu wording, once it has entered it. */
+.booklet [lang='te'] { font-family: 'Noto Sans Telugu', 'Nirmala UI', Gautami, system-ui, sans-serif; line-height: 1.8; }
+
+@media screen and (max-width: 700px) {
+  .booklet .form-lines { grid-template-columns: 1fr; grid-gap: 2px; gap: 2px; }
+  .booklet .form-lines dd { margin-bottom: 6px; }
+  .booklet .sign-row { display: block; }
+  .booklet .sign-block { margin-right: 0; }
+}

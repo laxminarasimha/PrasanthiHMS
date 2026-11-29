@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Enums\Role;
 use App\Models\Admission;
 use App\Models\Appointment;
+use App\Models\Bed;
 use App\Models\Bill;
 use App\Models\ConsultantPayment;
 use App\Models\ConsultantVisit;
@@ -57,6 +58,9 @@ class ToDoList
 
     /** How many finished months back consultants' fees still due are looked for. */
     private const CONSULTANT_MONTHS = 3;
+
+    /** Hours after admission before unsigned admission pages are listed: time to print them and have them signed. */
+    private const PAPERS_HOURS = 2;
 
     /**
      * @return list<array{key: string, label: string, items: list<array<string, mixed>>}>
@@ -315,7 +319,7 @@ class ToDoList
 
         // Medicines ordered on the ward that nothing has been sent for yet, one line for each patient.
         $ward = WardMedicines::waiting();
-        $cases = Admission::whereIn('id', $ward->keys())->when($doctorOnly, fn ($q) => $q->where('doctor_id', $doctorOnly))->with(['patient:id,uhid,title,name', 'bed:id,ward,bed_no'])->get()->keyBy('id');
+        $cases = Admission::whereIn('id', $ward->keys())->when($doctorOnly, fn ($q) => $q->where('doctor_id', $doctorOnly))->with(['patient:id,uhid,title,name', 'bed:id,ward,bed_no,room'])->get()->keyBy('id');
         $ward = $ward->filter(fn ($orders, $id) => $cases->has($id));
         // Orders placed with a stockist that have not come by the day expected. Suggested orders not yet approved are not late.
         $notCome = PharmacyDesk::unmatched()['orders']->where('status', 'open')->sortByDesc('days_late');
@@ -323,7 +327,7 @@ class ToDoList
         $items = [
             self::item('ward_orders', 'Ward medicine orders to send', 'Ordered by a doctor for a patient in the ward; no pharmacy bill has been made for the patient since.', '/pharmacy',
                 $ward->map(fn ($orders, $id) => [
-                    'text' => $cases[$id]->ipd_no.' · '.self::who($cases[$id]->patient).($cases[$id]->bed ? ' · '.$cases[$id]->bed->ward.' '.$cases[$id]->bed->bed_no : ''),
+                    'text' => $cases[$id]->ipd_no.' · '.self::who($cases[$id]->patient).($cases[$id]->bed ? ' · '.Bed::label($cases[$id]->bed->ward, $cases[$id]->bed->room, $cases[$id]->bed->bed_no) : ''),
                     'detail' => $orders->pluck('title')->take(4)->implode(', ').($orders->count() > 4 ? ' and '.($orders->count() - 4).' more' : ''),
                     'to' => '/pharmacy?patient='.$cases[$id]->patient_id,
                 ])->values(), true, $ward->flatten(1)->count()),
@@ -386,6 +390,17 @@ class ToDoList
             self::item('long_stay', 'Admitted for more than 7 days', 'Long stays to review, and their bills to keep up with.', '/ipd',
                 $admitted->filter(fn (Admission $a) => $a->admitted_at->lt(today()->subDays(7)))->map(fn (Admission $a) => $stay($a, 'Since '.$a->admitted_at->format('j M').' · '.($a->doctor?->name ?? 'No doctor')))),
         ];
+        // The admission pages: printed, signed or thumb-marked by the patient or attendant, and filed. Shown from two hours
+        // after admission until Signed and filed is pressed, and again while the pages have changed since they were
+        // signed. For the desk and the ward: a doctor does not file papers.
+        if ($user->role !== Role::Doctor) {
+            $unsigned = $admitted->filter(fn (Admission $a) => ! $a->papers_signed_at && $a->admitted_at->gte(today()->subDays(self::DAYS)) && $a->admitted_at->lte(now()->subHours(self::PAPERS_HOURS)));
+            $changed = Admission::where('status', 'admitted')->whereNotNull('papers_signed_at')->with(AdmissionPapers::with())->orderBy('admitted_at')->get()
+                ->map(fn (Admission $a) => [$a, AdmissionPapers::changedSinceSigning($a)])->filter(fn (array $pair) => $pair[1] !== []);
+            $items[] = self::item('papers', 'Admission papers not signed', 'Print the admission pages, have the patient or attendant sign them or put a left thumb impression, file them, then press Signed and filed on the case.', '/ipd',
+                $unsigned->map(fn (Admission $a) => $stay($a, 'Admitted '.$a->admitted_at->format('j M, g:i A').' · '.($a->papers_printed_at ? 'printed, not signed' : 'not printed yet')))
+                    ->concat($changed->map(fn (array $pair) => $stay($pair[0], 'Changed after signing ('.implode(', ', $pair[1]).'): print again'))));
+        }
         if ($user->allows('canApproveIpd')) {
             // A doctor is shown their own cases; anyone else who approves is shown them all.
             $summaries = Admission::where('admitted_at', '>=', today()->subDays(60))->when($user->role === Role::Doctor, fn ($q) => $q->where('doctor_id', $user->id))

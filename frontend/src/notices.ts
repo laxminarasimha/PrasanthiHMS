@@ -7,7 +7,7 @@ import type { User } from './types'
  * The notices the hospital sends to a person's phone or computer, and what the open screens do when one arrives.
  * The server decides who may be sent what; the screens only say so in words and load again when something comes.
  */
-export type NoticeKind = 'appointment' | 'lab' | 'rep' | 'task' | 'leave' | 'expense' | 'stock_count' | 'summary' | 'test'
+export type NoticeKind = 'appointment' | 'lab' | 'rep' | 'admitted' | 'task' | 'leave' | 'expense' | 'stock_count' | 'summary' | 'test'
 
 /** Something has just arrived on this device while the app is open: the screen it concerns may want to load again. */
 export const ARRIVED = 'hms:push-arrived'
@@ -31,6 +31,7 @@ const WORDS: Partial<Record<string, string>> = {
   appointment: 'new appointments and patients arriving',
   lab: 'lab results ready to see',
   rep: 'medical representatives waiting',
+  admitted: 'patients admitted under you',
   task: 'tasks given to you',
   leave: 'your leave being decided',
   expense: 'your expenses being approved or turned down',

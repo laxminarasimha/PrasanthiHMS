@@ -3,13 +3,20 @@
 namespace Tests\Feature;
 
 use App\Models\Admission;
+use App\Models\AdmissionCharge;
 use App\Models\AdmissionPayment;
+use App\Models\AuditLog;
 use App\Models\Bed;
+use App\Models\FormRecord;
 use App\Models\IpdService;
+use App\Models\LabOrder;
 use App\Models\LabOrderItem;
 use App\Models\LabTest;
 use App\Models\Patient;
+use App\Models\PatientDocument;
+use App\Models\Setting;
 use App\Models\User;
+use App\Support\BedCharges;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -210,6 +217,74 @@ class IpdRecordsTest extends TestCase
         $this->assertSame('RBS', $chart['rows'][0]['parameter']);
         $this->assertSame(['182', '128'], array_column(array_values($chart['rows'][0]['values']), 'value'));
         $this->assertSame('high', $chart['rows'][0]['values'][now()->subDay()->toDateString()]['flag']);
+    }
+
+    public function test_the_case_sheet_says_what_it_holds_and_who_may_print_each_part(): void
+    {
+        $url = "/api/ipd/admissions/{$this->case}";
+        $admission = Admission::find($this->case);
+
+        // As the nurse on the ward: every part there is, each readable, and nothing written yet.
+        $this->assertSame([
+            'parts' => [
+                'admission' => ['ready' => true, 'readable' => true],
+                'notes' => ['ready' => false, 'readable' => true, 'count' => 0],
+                'lab' => ['ready' => false, 'readable' => true, 'orders' => []],
+                'chart' => ['ready' => false, 'readable' => true, 'count' => 0],
+                'summary' => ['ready' => false, 'readable' => true, 'approved' => false],
+                'papers' => ['ready' => false, 'readable' => true, 'documents' => [], 'forms' => []],
+            ],
+            'stay' => ['from' => now()->subDays(2)->toDateString(), 'to' => today()->toDateString()],
+        ], $this->getJson("{$url}/booklet")->assertOk()->json());
+
+        // A note, a chart reading, the summary, the declaration, a certificate (and a cancelled one), a form, and lab
+        // orders: one during the stay, one from before it.
+        $this->postJson("{$url}/notes", ['kind' => 'clinical', 'noted_at' => now()->format('Y-m-d H:i'), 'body' => 'Afebrile today.'])->assertCreated();
+        $this->postJson("{$url}/chart/vitals", ['recorded_at' => now()->format('Y-m-d H:i'), 'pulse' => 82])->assertCreated();
+        $this->putJson("{$url}/summary", ['diagnosis' => 'Enteric fever'])->assertOk();
+        $this->postJson("{$url}/papers/declaration", ['payment' => 'direct'])->assertCreated();
+        $certificate = fn (array $more = []) => PatientDocument::create($more + [
+            'patient_id' => $admission->patient_id, 'admission_id' => $this->case, 'kind' => 'medical', 'title' => 'Medical certificate',
+            'body' => 'Advised rest for three days from today.', 'issued_on' => today(), 'doctor_id' => $this->doctor->id,
+        ]);
+        $kept = $certificate();
+        $certificate(['cancelled_at' => now(), 'cancel_reason' => 'Wrong dates']);
+        $form = FormRecord::create(['patient_id' => $admission->patient_id, 'admission_id' => $this->case, 'name' => 'Sample form', 'fields' => [], 'values' => []]);
+        $during = LabOrder::create(['patient_id' => $admission->patient_id, 'ordered_at' => now()->subDay(), 'status' => 'pending']);
+        LabOrder::create(['patient_id' => $admission->patient_id, 'ordered_at' => now()->subDays(3), 'status' => 'pending']);
+
+        $parts = $this->getJson("{$url}/booklet")->assertOk()->json('parts');
+        $this->assertSame(['ready' => true, 'readable' => true, 'count' => 1], $parts['notes']);
+        $this->assertSame(['ready' => true, 'readable' => true, 'orders' => [$during->id]], $parts['lab']);
+        $this->assertSame(['ready' => true, 'readable' => true, 'count' => 1], $parts['chart']);
+        $this->assertSame(['ready' => true, 'readable' => true, 'approved' => false], $parts['summary']);
+        // The admission papers print with the admission pages, not among the certificates; a cancelled one is left out.
+        $this->assertSame(['ready' => true, 'readable' => true, 'documents' => [$kept->id], 'forms' => [$form->id]], $parts['papers']);
+
+        // The desk may not open the bedside chart: nothing of it is given, not even how much there is.
+        Sanctum::actingAs(User::factory()->create(['role' => 'frontdesk']));
+        $parts = $this->getJson("{$url}/booklet")->assertOk()->json('parts');
+        $this->assertSame(['ready' => false, 'readable' => false, 'count' => 0], $parts['chart']);
+        $this->assertSame([true, true, [$kept->id]], [$parts['admission']['readable'], $parts['papers']['readable'], $parts['papers']['documents']]);
+
+        // The pharmacy reads no documents and no admission papers; the forms and notes stay open, as they are today.
+        Sanctum::actingAs(User::factory()->create(['role' => 'pharmacist']));
+        $parts = $this->getJson("{$url}/booklet")->assertOk()->json('parts');
+        $this->assertFalse($parts['admission']['readable']);
+        $this->assertSame(['ready' => true, 'readable' => false, 'documents' => [], 'forms' => [$form->id]], $parts['papers']);
+        $this->assertSame(['ready' => false, 'readable' => false, 'count' => 0], $parts['chart']);
+        $this->assertSame(1, $parts['notes']['count']);
+
+        // Opening it writes nothing: not a day's bed charge, not a line in the activity log.
+        Setting::updateOrCreate(['key' => BedCharges::SETTING], ['value' => ['auto' => true, 'from' => now()->subDays(5)->format('Y-m-d H:i:s')]]);
+        $this->travel(1)->days();
+        $before = [AdmissionCharge::withTrashed()->count(), AuditLog::count(), Admission::find($this->case)->bed_days_done];
+        Sanctum::actingAs($this->nurse);
+        $this->getJson("{$url}/booklet")->assertOk()->assertJsonPath('stay.to', today()->toDateString());
+        $this->assertSame($before, [AdmissionCharge::withTrashed()->count(), AuditLog::count(), Admission::find($this->case)->bed_days_done]);
+        // Opening the case itself does bring the bed charges up to date, as every IPD print does today.
+        $this->getJson($url)->assertOk();
+        $this->assertGreaterThan($before[0], AdmissionCharge::count());
     }
 
     public function test_the_stays_own_records_are_offered_for_the_summary(): void
