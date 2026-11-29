@@ -36,6 +36,17 @@ describe('who is offered notices', () => {
       'stock counts handed in for approval',
       'discharge summaries ready for your approval',
     ])
+    // A doctor's list as the server now sends it, in its order.
+    expect(noticesFor(person({ role: 'doctor', notices: ['appointment', 'lab', 'rep', 'admitted', 'task', 'leave', 'expense', 'summary', 'test'] }))).toEqual([
+      'new appointments and patients arriving',
+      'lab results ready to see',
+      'medical representatives waiting',
+      'patients admitted under you',
+      'tasks given to you',
+      'your leave being decided',
+      'your expenses being approved or turned down',
+      'discharge summaries ready for your approval',
+    ])
     expect(inWords(['tasks given to you'])).toBe('tasks given to you')
     expect(inWords(['a', 'b'])).toBe('a and b')
     expect(inWords(['a', 'b', 'c'])).toBe('a, b and c')

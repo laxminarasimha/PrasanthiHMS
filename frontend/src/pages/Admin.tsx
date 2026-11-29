@@ -11,13 +11,16 @@ import { PAYMENT_MODES, clock, longDate } from '../format'
 import { AdminList } from './AdminLists'
 import { usePartLoading } from '../loading'
 import { FormDesigner } from './FormDesigner'
+import { ConsentWordingSetup } from './ConsentWordingSetup'
+import { canLeave } from '../unsaved'
 import type { BillingPreferences, Clinic, PatientMerge, ReferralDoctor } from '../types'
 
-type Tab = 'clinic' | 'billing' | 'forms' | 'department' | 'payer' | 'vendor' | 'by' | 'to' | 'merge' | 'reading' | 'backups'
+type Tab = 'clinic' | 'billing' | 'forms' | 'wording' | 'department' | 'payer' | 'vendor' | 'by' | 'to' | 'merge' | 'reading' | 'backups'
 const TABS: [Tab, string][] = [
   ['clinic', 'Clinic details'],
   ['billing', 'Billing preferences'],
   ['forms', 'Forms'],
+  ['wording', 'Consent wording'],
   ['department', 'Departments'],
   ['payer', 'Insurers and payers'],
   ['vendor', 'Vendors'],
@@ -918,7 +921,8 @@ export function Admin() {
       </div>
       <div className="tabs flush gap-bottom">
         {tabs.map(([key, label]) => (
-          <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
+          // A tab with wording not yet saved (the consent wording) asks before it is closed for another.
+          <button key={key} className={tab === key ? 'active' : ''} onClick={() => tab !== key && canLeave() && setTab(key)}>
             {label}
           </button>
         ))}
@@ -927,6 +931,7 @@ export function Admin() {
         {tab === 'clinic' && <ClinicDetails />}
         {tab === 'billing' && <BillingPrefs />}
         {tab === 'forms' && <FormDesigner />}
+        {tab === 'wording' && <ConsentWordingSetup />}
         {(tab === 'department' || tab === 'payer' || tab === 'vendor') && <AdminList key={tab} kind={tab} />}
         {(tab === 'by' || tab === 'to') && <ReferralDoctors key={tab} direction={tab} />}
         {tab === 'merge' && <MergePatients />}

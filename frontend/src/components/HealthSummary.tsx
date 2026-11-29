@@ -22,10 +22,12 @@ type Props = {
   hideAllergies?: boolean
   /** When given, regular medicines can be copied into today's prescription. */
   onUseMedicines?: (medicines: { medicine: string; instructions: string | null }[]) => void
+  /** Told the allergies as saved, so a screen showing them elsewhere (an IPD case's header) shows the new ones at once. */
+  onAllergies?: (allergies: string | null) => void
 }
 
 /** The lasting facts of a patient's health, kept once and shown at every visit. */
-export function HealthSummary({ patientId, canEdit, hideAllergies, onUseMedicines }: Props) {
+export function HealthSummary({ patientId, canEdit, hideAllergies, onUseMedicines, onAllergies }: Props) {
   const [data, setData] = useState<Summary | null>(null)
   const [adding, setAdding] = useState<string | null>(null)
   const [form, setForm] = useState({ title: '', detail: '', since: '' })
@@ -79,7 +81,11 @@ export function HealthSummary({ patientId, canEdit, hideAllergies, onUseMedicine
               className="row"
               onSubmit={async (e) => {
                 e.preventDefault()
-                if (await run(api.put(`/patients/${patientId}/health/allergies`, { allergies }))) setAllergies(null)
+                const request = api.put<Summary>(`/patients/${patientId}/health/allergies`, { allergies })
+                if (await run(request)) {
+                  setAllergies(null)
+                  onAllergies?.((await request).data.allergies)
+                }
               }}
             >
               <input autoFocus value={allergies} maxLength={1000} placeholder="None known" onChange={(e) => setAllergies(e.target.value)} aria-label="Allergies" />

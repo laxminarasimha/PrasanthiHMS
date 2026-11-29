@@ -8,6 +8,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { SelectField, TextField } from '../components/Field'
 import { ReferredBy } from '../components/ReferredBy'
+import { PatientParticulars } from '../components/PatientParticulars'
 import { SameMobile } from '../components/SameMobile'
 import { AGE_UNITS, TITLES, downloadCsv, fullName, longDate, stampDate, today } from '../format'
 import type { Patient } from '../types'
@@ -25,8 +26,8 @@ const CHANNELS = ['Walk-in', 'Referral', 'Friend or family', 'Online search', 'C
 
 const blank = {
   title: '', age_unit: 'years', name: '', gender: '', age: '', date_of_birth: '', mobile: '', mobile_alt: '', email: '', blood_group: '',
-  preferred_language: '', address: '', city: '', pincode: '', care_of: '', occupation: '', referred_by: '',
-  channel: '', tag: '', existing_id: '',
+  preferred_language: '', address: '', city: '', pincode: '', care_of: '', care_of_relation: '', mother_name: '', marital_status: '',
+  occupation: '', religion: '', nationality: '', referred_by: '', channel: '', tag: '', existing_id: '',
 }
 type Form = typeof blank
 
@@ -268,7 +269,6 @@ export function Patients() {
             <TextField label="Email" type="email" value={form.email} onChange={set('email')} error={errors.email} />
             <SelectField label="Blood group" value={form.blood_group} onChange={set('blood_group')} options={BLOOD_GROUPS} placeholder="Not known" error={errors.blood_group} />
             <SelectField label="Preferred language" value={form.preferred_language} onChange={set('preferred_language')} options={LANGUAGES} placeholder="Select" error={errors.preferred_language} />
-            <TextField label="Care of (C/O)" value={form.care_of} onChange={set('care_of')} error={errors.care_of} />
           </div>
 
           <h3>Address</h3>
@@ -282,7 +282,7 @@ export function Patients() {
 
           <h3>Other details</h3>
           <div className="grid">
-            <TextField label="Occupation" value={form.occupation} onChange={set('occupation')} error={errors.occupation} />
+            <PatientParticulars value={form} onChange={(key, value) => set(key)(value)} errors={errors} />
             <ReferredBy value={form.referred_by} onChange={set('referred_by')} error={errors.referred_by} />
             <SelectField label="How they found us" value={form.channel} onChange={set('channel')} options={CHANNELS} placeholder="Select" error={errors.channel} />
             <TextField label="Tag" value={form.tag} onChange={set('tag')} error={errors.tag} />
