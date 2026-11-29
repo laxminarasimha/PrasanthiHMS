@@ -1613,6 +1613,14 @@ td strong { font-weight: 650; }
   .setup-pick { display: flex; margin-bottom: 14px; }
 }
 
+/* A screen opened for one patient: who it is for, always in view at its top, with the way back to everyone. */
+.context-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--brand-line); border-left: 4px solid var(--brand); border-radius: 10px; background: var(--brand-soft); }
+.context-banner > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.context-banner-label { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--brand-dark); }
+.context-banner strong { font-size: 1.05rem; overflow-wrap: anywhere; }
+.context-missing { margin: 0 0 8px; padding: 16px; border: 1px solid var(--danger-line); border-radius: 10px; background: var(--danger-soft); }
+.context-missing p { margin: 0 0 12px; }
+
 /* ---- Front desk: filters in labelled groups, money due at a glance, one-click arrival ---- */
 /* A part shown only on a phone (the Filters button), and parts folded away on a phone until that button opens them. */
 .phone-only { display: none; }

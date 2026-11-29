@@ -399,7 +399,7 @@ export function FrontDesk() {
                         </span>
                       )}
                       {a.consultation?.admit_advised_at && (
-                        <Link className="advice-chip admit" to="/ipd" title={`The doctor advised admission${a.consultation.admit_reason ? `: ${a.consultation.admit_reason}` : ''}. Open IPD to admit.`}>
+                        <Link className="advice-chip admit" to="/ipd" state={{ admit: a.patient }} title={`The doctor advised admission${a.consultation.admit_reason ? `: ${a.consultation.admit_reason}` : ''}. Opens the admission for this patient.`}>
                           Admit
                         </Link>
                       )}
@@ -413,7 +413,8 @@ export function FrontDesk() {
                           <button role="menuitem" onClick={() => open({ kind: 'vitals', appointment: a })}>
                             Vitals
                           </button>
-                          <Link role="menuitem" to="/lab" onClick={() => setMenu(null)}>
+                          {/* This patient's lab orders only, under a banner naming them: never the whole lab's list. */}
+                          <Link role="menuitem" to={`/lab?patient=${a.patient.id}`} onClick={() => setMenu(null)}>
                             Lab tests and results
                           </Link>
                           {a.consultation ? (
