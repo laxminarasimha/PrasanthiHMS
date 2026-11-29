@@ -1,6 +1,7 @@
 import type { Paper } from '../../printPaper'
 import type { Admission, AdmissionNote, DischargeSummary, LabOrder } from '../../types'
 import type { Chart } from './IpdChartPrint'
+import type { Mar } from './marTypes'
 
 /** The heading of a printed discharge summary: a summary not yet approved says so on paper. */
 export const summaryTitle = (s: Pick<DischargeSummary, 'approved_at'>) => `Discharge summary${s.approved_at ? '' : ' (draft, not yet approved)'}`
@@ -30,15 +31,19 @@ export function sheetTitle(sheet: AdmissionSheetKey, a: Pick<Admission, 'papers'
 /** The language an admission sheet's heading is printed in: the general consent's is that of the consent as issued. */
 export const sheetLanguage = (sheet: AdmissionSheetKey, a: Pick<Admission, 'papers'>): 'en' | 'te' => (sheet === 'general' ? (a.papers?.general?.language ?? 'en') : 'en')
 
-/** The parts of the case sheet that exist so far, in the booklet's order: the hospital's own papers come last. */
-export type PartKey = 'admission' | 'notes' | 'lab' | 'chart' | 'summary' | 'papers'
-export const PART_ORDER: PartKey[] = ['admission', 'notes', 'lab', 'chart', 'summary', 'papers']
+/**
+ * The parts of the case sheet that exist so far, in the booklet's order: the medication administration record follows
+ * the discharge summary, as on the booklet's last page, and the hospital's own papers come last.
+ */
+export type PartKey = 'admission' | 'notes' | 'lab' | 'chart' | 'summary' | 'mar' | 'papers'
+export const PART_ORDER: PartKey[] = ['admission', 'notes', 'lab', 'chart', 'summary', 'mar', 'papers']
 export const PART_LABEL: Record<PartKey, string> = {
   admission: 'Admission pages',
   notes: 'Notes',
   lab: 'Lab reports',
   chart: 'Chart: observations, medicines, intake and output',
   summary: 'Discharge summary',
+  mar: 'Medication administration record',
   papers: 'Certificates, letters and forms',
 }
 
@@ -52,22 +57,55 @@ export type BookletContents = {
     lab: BookletPart & { orders: number[] }
     chart: BookletPart & { count: number }
     summary: BookletPart & { approved: boolean }
+    /** `count`: the medicine orders of the stay. */
+    mar: BookletPart & { count: number }
     papers: BookletPart & { documents: number[]; forms: number[] }
   }
   stay: { from: string; to: string }
 }
 
+/** Every part as it reads when there is nothing in it to print and nothing this login may read. */
+const EMPTY_PARTS: BookletContents['parts'] = {
+  admission: { ready: false, readable: false },
+  notes: { ready: false, readable: false, count: 0 },
+  lab: { ready: false, readable: false, orders: [] },
+  chart: { ready: false, readable: false, count: 0 },
+  summary: { ready: false, readable: false, approved: false },
+  mar: { ready: false, readable: false, count: 0 },
+  papers: { ready: false, readable: false, documents: [], forms: [] },
+}
+
+/**
+ * The contents with every part this page knows of. A part the server does not name yet (a server one release behind
+ * the page, while a new release is being uploaded) reads as empty and unreadable: it is never ticked or asked for, and
+ * nothing on the page reads a part that is not there.
+ */
+export function withEveryPart(contents: BookletContents): BookletContents {
+  const sent: Partial<BookletContents['parts']> = contents.parts ?? {}
+  const part = <K extends PartKey>(key: K): BookletContents['parts'][K] => sent[key] ?? EMPTY_PARTS[key]
+  return {
+    ...contents,
+    parts: { admission: part('admission'), notes: part('notes'), lab: part('lab'), chart: part('chart'), summary: part('summary'), mar: part('mar'), papers: part('papers') },
+  }
+}
+
 /**
  * The parts to print, always in the booklet's order. `asked` is the address's ?parts=: left out, every part that has
- * something and may be read; a list, those of them; empty, none. A part with nothing in it, or one this login may not
- * read, is never chosen.
+ * something and may be read; a list, those of them; empty, none. A part with nothing in it, one this login may not
+ * read, or one the server did not name, is never chosen.
  */
 export function chosenParts(asked: string | null, parts: BookletContents['parts']): PartKey[] {
-  const usable = PART_ORDER.filter((key) => parts[key].ready && parts[key].readable)
+  const sent: Partial<BookletContents['parts']> = parts
+  const usable = PART_ORDER.filter((key) => Boolean(sent[key]?.ready && sent[key]?.readable))
   if (asked === null) return usable
   const wanted = asked.split(',').map((word) => word.trim())
   return usable.filter((key) => wanted.includes(key))
 }
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/
+
+/** A day asked for in the address, kept only when it is a YYYY-MM-DD date inside the stay; otherwise `fallback`. */
+export const dayOf = (value: string | null, stay: BookletContents['stay'], fallback: string) => (value && DAY.test(value) && value >= stay.from && value <= stay.to ? value : fallback)
 
 /** The margin Chrome leaves on plain paper when the page sets none. */
 export const PLAIN_MARGIN_MM = 10
@@ -105,4 +143,17 @@ export function chartBetween(chart: Chart, from: string, to: string): Chart {
     fluids: chart.fluids.filter((f) => onDays(f.recorded_at, from, to)),
     fluid_days: chart.fluid_days.filter((d) => onDays(d.date, from, to)),
   }
+}
+
+/**
+ * The medication administration record of the chosen days. The server files each dose on the day of the chart time it
+ * was given for (a 22:00 dose given after midnight stays on its evening), so days are kept by their own date, never by
+ * when a dose was given. The medicines listed are those with a row on one of the days: the server gives an order a row
+ * on every day it ran and on any day holding one of its entries, and a STAT only on its own day.
+ */
+export function marBetween(mar: Mar, from: string, to: string): Mar {
+  const days = mar.days.filter((day) => day.date >= from && day.date <= to)
+  const shown = new Set<number>()
+  for (const day of days) for (const row of day.rows) shown.add(row.order_id)
+  return { ...mar, days, orders: mar.orders.filter((o) => shown.has(o.id)) }
 }

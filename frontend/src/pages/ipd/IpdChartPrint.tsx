@@ -8,8 +8,44 @@ import type { Admission } from '../../types'
 
 type Who = { name: string } | null
 export type Vital = Reading & { id: number; pain_score: number | null; notes: string | null; recorder: Who }
-export type Dose = { id: number; given_at: string; status: 'given' | 'held' | 'refused'; remarks: string | null; giver: Who }
-export type Order = { id: number; kind: string; title: string; dose: string | null; route: string | null; frequency: string | null; instructions: string | null; started_at: string; stopped_at: string | null; orderer: Who; stopper: Who; doses: Dose[] }
+/** A dose on the chart. The medicine chart's fields are optional: a chart answered before them has none. */
+export type Dose = {
+  id: number
+  given_at: string
+  status: 'given' | 'held' | 'refused'
+  remarks: string | null
+  giver: Who
+  /** The chart time it was given for ("HH:mm", "PRN" or "STAT") and that time's day. */
+  slot?: string | null
+  slot_on?: string | null
+  /** The amount given of a dose decided at each time, as it was written ("8 units"). */
+  dose_given?: string | null
+}
+export type Order = {
+  id: number
+  kind: string
+  title: string
+  dose: string | null
+  route: string | null
+  frequency: string | null
+  instructions: string | null
+  started_at: string
+  stopped_at: string | null
+  orderer: Who
+  stopper: Who
+  doses: Dose[]
+  slots?: string[] | null
+  prn?: boolean | null
+  stat?: boolean | null
+  planned_stop_on?: string | null
+  dose_each_time?: boolean | null
+  /** A telephone order (T.O.): the doctor who gave it. The orderer is then whoever took it down. */
+  telephone_doctor_id?: number | null
+  telephone_doctor?: Who
+  confirmed_at?: string | null
+  confirmed_by?: number | null
+  confirmer?: Who
+}
 export type Fluid = { id: number; recorded_at: string; direction: 'in' | 'out'; kind: string; amount_ml: number; notes: string | null; recorder: Who }
 /** The bedside chart of a stay as the server sends it: newest first. */
 export type Chart = { vitals: Vital[]; orders: Order[]; fluids: Fluid[]; fluid_days: { date: string; in: number; out: number; balance: number }[] }
@@ -48,12 +84,19 @@ export function IpdChartPrint() {
   )
 }
 
+/** Who an order came from, for a telephone order: the doctor who gave it, who took it down, and whether it is confirmed. */
+const telephoneLine = (o: Order) =>
+  `T.O. from ${o.telephone_doctor?.name ?? 'a doctor'}, ${at(o.started_at)} (taken by ${o.orderer?.name ?? 'not known'}; ${o.confirmed_at ? `confirmed${o.confirmer?.name ? ` by ${o.confirmer.name}` : ''} ${at(o.confirmed_at)}` : 'not yet confirmed'})`
+
 /**
  * The bedside chart below its heading, oldest first: whose it is, the observations with their graphs, the orders with
- * every dose, and intake and output. Used by the chart print and by the case sheet.
+ * every dose, and intake and output. Used by the chart print and by the case sheet. When the case sheet prints the
+ * medication administration record with it, `medicines` is false: the medicines and their doses are on that record,
+ * so they are not printed twice, and only the other orders are listed here.
  */
-export function ChartBody({ a, chart }: { a: Admission; chart: Chart }) {
+export function ChartBody({ a, chart, medicines = true }: { a: Admission; chart: Chart; medicines?: boolean }) {
   const oldestFirst = <T,>(rows: T[]) => [...rows].reverse()
+  const listed = medicines ? chart.orders : chart.orders.filter((o) => o.kind !== 'medicine')
 
   return (
     <>
@@ -118,14 +161,21 @@ export function ChartBody({ a, chart }: { a: Admission; chart: Chart }) {
       <section>
         <h3>Orders and medicines given</h3>
         {chart.orders.length === 0 && <p>No orders written.</p>}
-        {[...chart.orders].sort((x, y) => x.started_at.localeCompare(y.started_at)).map((o) => (
+        {listed.length < chart.orders.length && <p>Medicines and every dose: see the medication administration record.</p>}
+        {[...listed].sort((x, y) => x.started_at.localeCompare(y.started_at)).map((o) => (
           <div key={o.id} className="print-order">
             <p>
               <strong>{o.title}</strong> {[o.dose, o.route, o.frequency].filter(Boolean).join(' · ')}
               {o.instructions ? ` · ${o.instructions}` : ''}
               <br />
               <small>
-                Ordered {at(o.started_at)} by {o.orderer?.name ?? 'a doctor'}
+                {typeof o.telephone_doctor_id === 'number' ? (
+                  telephoneLine(o)
+                ) : (
+                  <>
+                    Ordered {at(o.started_at)} by {o.orderer?.name ?? 'a doctor'}
+                  </>
+                )}
                 {o.stopped_at ? `; stopped ${at(o.stopped_at)} by ${o.stopper?.name ?? 'a doctor'}` : ''}
               </small>
             </p>
@@ -135,7 +185,10 @@ export function ChartBody({ a, chart }: { a: Admission; chart: Chart }) {
                   {oldestFirst(o.doses).map((d) => (
                     <tr key={d.id}>
                       <td>{at(d.given_at)}</td>
-                      <td>{DOSE[d.status]}</td>
+                      <td>
+                        {DOSE[d.status]}
+                        {d.dose_given ? ` · ${d.dose_given}` : null}
+                      </td>
                       <td>{d.remarks ?? ''}</td>
                       <td>{d.giver?.name ?? ''}</td>
                     </tr>

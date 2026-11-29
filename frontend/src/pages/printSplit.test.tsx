@@ -148,6 +148,50 @@ describe('the inpatient chart print', () => {
     page.shows('Still admitted · General Ward · Room 12 · Bed 3')
   })
 
+  it('names the doctor a telephone order came from, who took it down and whether it is confirmed, and the amount given of a dose decided at each time', async () => {
+    const phoned = {
+      id: 9,
+      kind: 'medicine',
+      title: 'Inj Sample Insulin',
+      dose: null,
+      route: 'SC',
+      frequency: 'TDS',
+      instructions: 'Sample sliding scale',
+      started_at: '2026-11-25 21:40',
+      stopped_at: null,
+      orderer: who,
+      stopper: null,
+      slots: ['06:00', '14:00', '22:00'],
+      prn: null,
+      stat: null,
+      planned_stop_on: null,
+      dose_each_time: true,
+      telephone_doctor_id: 2,
+      telephone_doctor: { name: 'Dr Sample Rao' },
+      confirmed_at: null,
+      confirmed_by: null,
+      confirmer: null,
+      doses: [{ id: 33, given_at: '2026-11-25 22:05', status: 'given', remarks: null, giver: who, slot: '22:00', slot_on: '2026-11-25', dose_given: '8 units' }],
+    }
+    const confirmed = { ...phoned, id: 10, title: 'Inj Sample Ondansetron', dose: '4 mg', route: 'IV', frequency: 'STAT', instructions: null, slots: [], stat: true, dose_each_time: false, started_at: '2026-11-25 21:45', confirmed_at: '2026-11-26 09:00', confirmed_by: 2, confirmer: { name: 'Dr Sample Rao' }, doses: [] }
+    answers = { ...shared, '/ipd/admissions/5': admission(), '/ipd/admissions/5/chart': { ...chart, orders: [phoned, confirmed, ...chart.orders] } }
+    const page = await open('/ipd/5/chart/print', '/ipd/:id/chart/print', <IpdChartPrint />)
+    await printsAfter(700)
+    // The nurse who took a telephone order down is never printed as the one who ordered it; the older orders keep their words.
+    expect([...page.root.querySelectorAll('.print-order small')].map((line) => line.textContent)).toEqual([
+      'Ordered 24 Nov 2026 9:30 AM by Dr Sample Rao; stopped 25 Nov 2026 9:00 AM by Dr Sample Rao',
+      'Ordered 24 Nov 2026 10:30 AM by Dr Sample Rao',
+      'T.O. from Dr Sample Rao, 25 Nov 2026 9:40 PM (taken by Sample Nurse; not yet confirmed)',
+      'T.O. from Dr Sample Rao, 25 Nov 2026 9:45 PM (taken by Sample Nurse; confirmed by Dr Sample Rao 26 Nov 2026 9:00 AM)',
+    ])
+    // The amount sits with the word in the dose's own row: no column is added.
+    const insulin = [...page.root.querySelectorAll('.print-order')][2]
+    expect([...insulin.querySelectorAll('tbody tr td')].map((td) => td.textContent)).toEqual(['25 Nov 2026 10:05 PM', 'Given · 8 units', '', 'Sample Nurse'])
+    // A fixture of its own for the telephone order and the amount given (case sheet stage 2): the first fixture's
+    // fingerprint above is unchanged, since a chart without them prints exactly as before.
+    expect(page.print()).toBe('03587d78')
+  })
+
   it('says who it is for when the chart cannot be read', async () => {
     answers = { ...shared, '/ipd/admissions/5': admission() }
     const page = await open('/ipd/5/chart/print', '/ipd/:id/chart/print', <IpdChartPrint />)

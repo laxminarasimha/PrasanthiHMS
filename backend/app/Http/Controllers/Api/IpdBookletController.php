@@ -35,6 +35,8 @@ class IpdBookletController extends Controller
         $chart = $chartReadable
             ? AdmissionVital::where('admission_id', $admission->id)->count() + AdmissionOrder::where('admission_id', $admission->id)->count() + AdmissionFluid::where('admission_id', $admission->id)->count()
             : 0;
+        // The medication administration record: every medicine ordered in the stay, stopped or not, under the chart's own rule.
+        $medicines = $chartReadable ? AdmissionOrder::where('admission_id', $admission->id)->where('kind', 'medicine')->count() : 0;
         $summary = DischargeSummary::where('admission_id', $admission->id)->first(['id', 'approved_at']);
         // The stay's certificates and letters; the admission papers are printed with the admission pages, not here.
         $documents = $papersReadable
@@ -49,6 +51,8 @@ class IpdBookletController extends Controller
                 'lab' => ['ready' => $orders !== [], 'readable' => true, 'orders' => $orders],
                 'chart' => ['ready' => $chart > 0, 'readable' => $chartReadable, 'count' => $chart],
                 'summary' => ['ready' => $summary !== null, 'readable' => true, 'approved' => $summary?->approved_at !== null],
+                // The booklet's medicine record follows the discharge summary; the hospital's own papers still come last.
+                'mar' => ['ready' => $medicines > 0, 'readable' => $chartReadable, 'count' => $medicines],
                 'papers' => ['ready' => $documents !== [] || $forms !== [], 'readable' => $papersReadable, 'documents' => $documents, 'forms' => $forms],
             ],
             'stay' => ['from' => $admission->admitted_at->toDateString(), 'to' => ($admission->discharged_at ?? now())->toDateString()],
