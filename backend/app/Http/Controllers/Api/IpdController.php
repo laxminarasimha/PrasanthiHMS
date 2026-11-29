@@ -66,6 +66,11 @@ class IpdController extends Controller
         return response()->json(Bed::create($data + ['branch_id' => $request->user()->branch_id]), 201);
     }
 
+    /**
+     * Changes a bed in Setup. When the bed is given a room, the patient lying in it now has that room written on their
+     * bed history, if none was recorded when they came into the bed (it had no room then), so their admission pages
+     * print it. A room already recorded there stays as it was, and so does every bed a patient has left.
+     */
     public function updateBed(Request $request, Bed $bed): JsonResponse
     {
         $data = $this->bedData($request, $bed);
@@ -74,9 +79,35 @@ class IpdController extends Controller
             throw ValidationException::withMessages(['is_active' => 'This bed is occupied. Discharge or move the patient first.']);
         }
 
-        $bed->update($data);
+        DB::transaction(function () use ($bed, $data) {
+            $bed->update($data);
+            if (filled($data['room'] ?? null)) {
+                $this->roomOnOpenStay($bed);
+            }
+        });
 
         return response()->json($bed);
+    }
+
+    /**
+     * Writes the bed's room on the bed history of the patient in it now, where that history has no room. Each stay it
+     * is written on gets a line in its patient's record; the usual line for the bed's own change is still written too.
+     */
+    private function roomOnOpenStay(Bed $bed): void
+    {
+        $open = AdmissionBed::where('bed_id', $bed->id)->whereNull('to_at')->where(fn ($q) => $q->whereNull('room')->orWhere('room', ''))
+            ->whereIn('admission_id', Admission::where('status', 'admitted')->select('id'))->get();
+        if ($open->isEmpty()) {
+            return;
+        }
+        $stays = Admission::whereIn('id', $open->pluck('admission_id'))->get(['id', 'patient_id', 'ipd_no'])->keyBy('id');
+        foreach ($open as $row) {
+            $row->update(['room' => $bed->room]);
+            $stay = $stays->get($row->admission_id);
+            AuditLog::record('ipd.updated', $stay?->patient_id, $stay, "IPD {$stay?->ipd_no}: Room {$bed->room} added to the bed history: "
+                .Bed::label($row->ward, null, $row->bed_no).' was given that room in Setup');
+        }
+        AuditLog::$written = false; // the usual line for the bed's own change is still written as well
     }
 
     /**
@@ -346,7 +377,8 @@ class IpdController extends Controller
         ], ['aadhaar_no.regex' => 'An Aadhaar number has 12 digits.']);
         $data = AdmissionPapers::stayFields($data);
         $labels = self::CASE_LABELS + AdmissionPapers::STAY_LABELS;
-        $before = $admission->only(array_keys($labels));
+        $facts = fn () => $admission->only(array_keys(self::CASE_LABELS)) + AdmissionPapers::stayFacts($admission);
+        $before = $facts();
 
         if (isset($data['discount'])) {
             $this->refuseIfBillApproved($admission);
@@ -373,7 +405,7 @@ class IpdController extends Controller
             }
         });
         // Only what changed is named; a save that changed nothing is left to the usual line.
-        if ($summary = AuditLog::changed($labels, $before, $admission->only(array_keys($labels)))) {
+        if ($summary = AuditLog::changed($labels, $before, $facts())) {
             AuditLog::record('ipd.updated', $admission->patient_id, $admission, "IPD {$admission->ipd_no}: {$summary}");
         }
 
@@ -796,6 +828,8 @@ class IpdController extends Controller
             'attendant_relation' => ['nullable', 'string', 'max:30'],
             // Only when it is not the patient's own address.
             'attendant_address' => ['nullable', 'string', 'max:255'],
+            // Whether the attendant lives at the patient's address: true, false, or empty when nobody has been asked.
+            'attendant_same_address' => ['nullable', 'boolean'],
             // Empty: the doctor's own department. It is never copied from the doctor.
             'department' => ['nullable', 'string', 'max:255'],
             'referred_by' => ['nullable', 'string', 'max:255'],

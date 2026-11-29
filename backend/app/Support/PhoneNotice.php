@@ -74,7 +74,7 @@ final class PhoneNotice
         $doctor = $user->role === Role::Doctor;
         $kinds = array_keys(array_filter([
             // A doctor's own patients and visitors. A patient is admitted under a doctor whether or not the doctor
-            // works in the IPD screens, and reading the case is open to them.
+            // works in the IPD screens; one who does not is sent to the patient's page, which they can open, not the case.
             self::APPOINTMENT => $doctor,
             self::LAB => $doctor,
             self::REP => $doctor,
@@ -343,7 +343,8 @@ final class PhoneNotice
     /**
      * The doctor of a new IPD case is told when someone else admits the patient under them: the patient's name, the
      * case number and the bed. Nothing of the reason and nothing medico-legal. Not when the doctor admits the patient
-     * themself.
+     * themself. The notice opens the case for a doctor who works in the IPD screens, and the patient's page for one who
+     * does not, since the case page is closed to them on the screens.
      */
     public static function admittedUnder(Admission $admission, User $by): void
     {
@@ -354,11 +355,12 @@ final class PhoneNotice
             }
             $admission->loadMissing(['patient:id,title,name', 'bed:id,ward,bed_no,room']);
             $bed = $admission->bed ? Bed::label($admission->bed->ward, $admission->bed->room, $admission->bed->bed_no) : 'No bed yet';
+            $doctor = User::find((int) $admission->doctor_id);
 
             self::later((int) $admission->doctor_id, [
                 'title' => 'Admitted under you',
                 'body' => implode(' · ', [$admission->patient?->name ?? 'A patient', $admission->ipd_no, $bed]),
-                'url' => '/ipd/'.$admission->id,
+                'url' => $doctor?->allows('canWorkIpd') ? '/ipd/'.$admission->id : '/patients/'.$admission->patient_id,
                 'tag' => 'admitted-'.$admission->id,
                 'kind' => self::ADMITTED,
             ]);

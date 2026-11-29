@@ -106,6 +106,14 @@ class PatientTest extends TestCase
         $this->putJson("/api/patients/{$id}", $basics)->assertOk();
         $this->assertSame(1, AuditLog::where('patient_id', $id)->where('action', 'patient.updated')->count());
         $this->assertSame('Saved patient details with no change', AuditLog::where('patient_id', $id)->where('action', 'change')->latest('id')->value('summary'));
+
+        // Only how they found us and the tag changed: named in the form's own words, and never written down as "no change".
+        $this->putJson("/api/patients/{$id}", $basics + ['channel' => 'Referral', 'tag' => 'Staff family'])->assertOk()->assertJsonPath('channel', 'Referral')->assertJsonPath('tag', 'Staff family');
+        $this->assertSame('Changed: How they found us, Tag', AuditLog::where('patient_id', $id)->where('action', 'patient.updated')->latest('id')->value('summary'));
+        $this->assertSame(1, AuditLog::where('patient_id', $id)->where('action', 'change')->count());
+        $this->putJson("/api/patients/{$id}", $basics + ['channel' => 'Referral', 'tag' => 'VIP'])->assertOk();
+        $this->assertSame('Changed: Tag', AuditLog::where('patient_id', $id)->where('action', 'patient.updated')->latest('id')->value('summary'));
+        $this->assertSame(1, AuditLog::where('patient_id', $id)->where('action', 'change')->count());
     }
 
     public function test_relation_and_marital_status_are_one_of_the_choices_the_screens_are_given(): void
