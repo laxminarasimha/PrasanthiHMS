@@ -18,6 +18,7 @@ import { FromApp } from '../components/FromApp'
 import { dayIn, useKeptInAddress } from '../rangeInAddress'
 import { ask } from '../questions'
 import { PanelClose, SidePanel } from '../components/SidePanel'
+import { useListCards } from '../listCards'
 
 type DayList = { data: Appointment[]; counts: Partial<Record<AppointmentStatus, number>> }
 type Department = 'all' | 'appointment' | 'lab' | 'other'
@@ -48,6 +49,8 @@ function BillChip({ label, total, due, movedToIpd, onOpen }: { label?: string; t
 }
 
 export function FrontDesk() {
+  // Narrower than a laptop's list (a tablet, a phone), each patient is a card instead of a squeezed row.
+  const [listBox, cards] = useListCards()
   // The day, filters and search open as the address has them, so Back from a patient and a refresh keep the view.
   const [params] = useSearchParams()
   const [date, setDate] = useState(() => dayIn(params) ?? today())
@@ -303,9 +306,10 @@ export function FrontDesk() {
 
         {notice && <p className="notice">{notice}</p>}
 
-        <div className="table-wrap">
+        <div ref={listBox} className={`table-wrap ${cards ? 'as-cards' : 'sticky-head'}`}>
           {/* Long names, doctors and services wrap inside their column, and "More" stays at the right edge, so the
-              list fits the screen without scrolling sideways even with a panel open beside it. */}
+              list fits the screen without scrolling sideways even with a panel open beside it. Narrower still, each
+              patient is a card. */}
           <table className={`desk-table ${beside ? 'beside-panel' : ''}`}>
             <thead>
               <tr>
@@ -347,7 +351,7 @@ export function FrontDesk() {
                         + Bill
                       </button>
                     </td>
-                    <td className="mono">
+                    <td className="mono time">
                       {clock(a.scheduled_at)}
                       {a.token_no && <small className="muted block">Token {a.token_no}</small>}
                       <FromApp via={a.booked_via} block />
@@ -468,8 +472,8 @@ export function FrontDesk() {
                       ))}
                       <small className="muted block">{bills.map(madeOf).join(' · ')}</small>
                     </td>
-                    <td className="mono">{stampTime(bills[0].created_at)}</td>
-                    <td />
+                    <td className="mono time">{stampTime(bills[0].created_at)}</td>
+                    <td className="status-cell" />
                     <td className="doctor" />
                     <td className="advice" />
                     <td className="menu-cell" />

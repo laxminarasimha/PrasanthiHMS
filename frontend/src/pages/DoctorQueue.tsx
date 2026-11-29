@@ -11,6 +11,7 @@ import { useNotice } from '../notices'
 import { DoctorLink } from '../components/DoctorLink'
 import { FromApp } from '../components/FromApp'
 import { dayIn, useKeptInAddress } from '../rangeInAddress'
+import { useListCards } from '../listCards'
 
 /** Minutes since the patient arrived, shown only while they are still waiting. */
 function waiting(entry: QueueEntry, now: number) {
@@ -20,6 +21,8 @@ function waiting(entry: QueueEntry, now: number) {
 }
 
 export function DoctorQueue() {
+  // Narrower than a laptop's list, each patient is a card instead of a squeezed row.
+  const [listBox, cards] = useListCards()
   const { user } = useAuth()
   const isDoctor = user?.role === 'doctor'
   // The day, doctor and search open as the address has them, so Back from a visit and a refresh keep the view.
@@ -120,8 +123,8 @@ export function DoctorQueue() {
           {reps.join(', ')}. <Link to="/reps">See them, or ask them to come another day</Link>
         </p>
       )}
-      <div className="table-wrap">
-        <table>
+      <div ref={listBox} className={`table-wrap ${cards ? 'as-cards' : 'sticky-head'}`}>
+        <table className="queue-table">
           <thead>
             <tr>
               <th>Time</th>
@@ -138,13 +141,13 @@ export function DoctorQueue() {
           <tbody>
             {shown?.map((q) => (
               <tr key={q.id} className={`static ${q.status === 'booked' ? 'not-here' : ''} ${q.status === 'reviewed' ? 'done' : ''}`}>
-                <td className="mono">
+                <td className="mono time">
                   {clock(q.scheduled_at)}
                   {q.token_no && <small className="muted block">Token {q.token_no}</small>}
                   {q.is_follow_up && <small className="muted block">Follow-up</small>}
                   <FromApp via={q.booked_via} block />
                 </td>
-                <td className="fit-wrap">
+                <td className="fit-wrap who">
                   {/* The name opens the pad too, so a phone needs no sideways scrolling to reach the button. */}
                   <Link className="link" to={`/visits/${q.id}`}>
                     {q.patient.name}
@@ -153,12 +156,12 @@ export function DoctorQueue() {
                     <PatientLink id={q.patient.id}>{q.patient.uhid}</PatientLink> · {q.patient.age_label} / {q.patient.gender.charAt(0).toUpperCase()}
                   </small>
                 </td>
-                {!isDoctor && <td className="wrap"><DoctorLink id={q.doctor.id}>{q.doctor.name}</DoctorLink></td>}
-                <td className="wrap">{q.service?.name ?? '—'}</td>
-                <td>{q.last_visit ? longDate(q.last_visit) : 'First visit'}</td>
-                <td className="num">{q.visits}</td>
-                <td>{waiting(q, now)}</td>
-                <td>
+                {!isDoctor && <td className="wrap doctor"><DoctorLink id={q.doctor.id}>{q.doctor.name}</DoctorLink></td>}
+                <td className="wrap purpose" data-label="For">{q.service?.name ?? '—'}</td>
+                <td className="last" data-label="Last visit">{q.last_visit ? longDate(q.last_visit) : 'First visit'}</td>
+                <td className="num visits" data-label="Visits">{q.visits}</td>
+                <td className="wait" data-label="Waiting">{waiting(q, now)}</td>
+                <td className="status">
                   {q.status === 'ongoing' && q.awaiting_reports ? (
                     <>
                       <span className="pill status-arrived">Waiting for lab reports</span>
@@ -170,7 +173,7 @@ export function DoctorQueue() {
                   )}
                   {q.vitals_ready && q.status !== 'reviewed' && <small className="settled block">Vitals taken</small>}
                 </td>
-                <td className="num">
+                <td className="num act">
                   <Link className={q.status === 'reviewed' ? 'btn ghost' : 'btn primary'} to={`/visits/${q.id}`}>
                     {q.status === 'reviewed' ? 'View' : q.consultation ? 'Continue' : 'Visit pad'}
                   </Link>

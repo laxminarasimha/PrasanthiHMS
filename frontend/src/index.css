@@ -305,6 +305,28 @@ input[aria-invalid='true'], select[aria-invalid='true'] { border-color: var(--da
 
 /* Tables */
 .table-wrap { overflow-x: auto; }
+/* A long list read on a laptop (the front desk's day, the lab, the doctor's queue, the inventory): its column
+   headings stay in sight under the top bar while the page scrolls. Such a list never scrolls sideways; one that
+   would not fit is shown as cards instead (listCards.ts). */
+.table-wrap.sticky-head { overflow: visible; }
+.table-wrap.sticky-head > table > thead th { position: sticky; top: var(--bar-h); z-index: 3; }
+/* The same lists when narrow (listCards.ts): each row is a card, the cells one under another in the order that suits
+   the list (set for each list below), a cell that needs saying what it is carries its own small heading, and every
+   button and choice is big enough for a finger. */
+.table-wrap.as-cards { overflow: visible; }
+.as-cards > table, .as-cards > table > tbody { display: block; width: 100%; }
+.as-cards > table > thead { display: none; }
+.as-cards > table > tbody > tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: start; padding: 14px 4px; border-bottom: 1px solid var(--border); }
+.as-cards > table > tbody > tr:last-child { border-bottom: 0; }
+.as-cards > table > tbody > tr > td { display: block; padding: 0; border: 0; text-align: left; white-space: normal; min-width: 0; max-width: none; overflow-wrap: anywhere; }
+.as-cards > table > tbody > tr > td:empty { display: none; }
+.as-cards > table > tbody > tr.empty { display: block; }
+.as-cards > table > tbody > tr.empty > td { text-align: center; padding: 18px 0; }
+.as-cards td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 1px; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.as-cards td .btn, .as-cards td select, .as-cards td .bill-add, .as-cards td .bill-chip, .as-cards td .advice-chip { min-height: 44px; }
+.as-cards td .bill-add, .as-cards td .bill-chip, .as-cards td .advice-chip { display: inline-flex; align-items: center; }
+.as-cards td .bill-add { padding: 0 14px; border-radius: 22px; }
+.as-cards td .btn.small-btn { padding-left: 14px; padding-right: 14px; }
 table { width: 100%; border-collapse: collapse; }
 th { text-align: left; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); padding: 10px 12px; background: var(--stripe-1); border-bottom: 1px solid var(--border); white-space: nowrap; }
 th:first-child { border-radius: 8px 0 0 8px; }
@@ -997,6 +1019,7 @@ td.wrap.wide { max-width: 640px; }
 @media print {
   .topbar { position: static; border: 0; }
   :not(.table-wrap) > table { display: table; }
+  .table-wrap.sticky-head > table > thead th { position: static; }
 }
 
 /* Appointment calendar */
@@ -1860,22 +1883,16 @@ table.compact td.lab-last { white-space: nowrap; font-variant-numeric: tabular-n
   .lab-test td .row { flex-wrap: wrap; gap: 4px 6px; }
   .print-bar .grow { flex-basis: 100%; }
 }
-@media screen and (max-width: 700px) {
-  /* On a phone each order is a card, so the next step and its button are on screen without sliding a table. */
-  .lab-list thead { display: none; }
-  .lab-list table, .lab-list tbody { display: block; width: 100%; }
-  .lab-list tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "patient order" "tests tests" "step bill" "act act"; gap: 6px 12px; padding: 12px 4px; border-bottom: 1px solid var(--border); }
-  .lab-list tbody tr.empty { display: block; }
-  .lab-list tbody td { display: block; padding: 0; border: 0; text-align: left; white-space: normal; }
-  .lab-list tbody td:nth-child(1) { grid-area: order; text-align: right; }
-  .lab-list tbody td:nth-child(2) { grid-area: patient; }
-  .lab-list tbody td:nth-child(3) { grid-area: tests; }
-  .lab-list tbody td:nth-child(4) { grid-area: step; }
-  .lab-list tbody td:nth-child(5) { grid-area: bill; text-align: right; }
-  .lab-list tbody td:nth-child(6) { grid-area: act; }
-  .lab-list tbody td:nth-child(6) .btn { width: 100%; }
-  .lab-list tbody tr.empty td { grid-area: auto; text-align: center; padding: 18px 0; }
-}
+/* Narrow (a phone, a tablet, or beside an open panel), each patient's orders are a card (listCards.ts), so the
+   tests read one to a line and the next step and its button are on screen without sliding a table. */
+.lab-list .as-cards tbody tr { grid-template-areas: "patient order" "tests tests" "step bill" "act act"; }
+.lab-list .as-cards tbody td:nth-child(1) { grid-area: order; text-align: right; }
+.lab-list .as-cards tbody td:nth-child(2) { grid-area: patient; }
+.lab-list .as-cards tbody td:nth-child(3) { grid-area: tests; }
+.lab-list .as-cards tbody td:nth-child(4) { grid-area: step; }
+.lab-list .as-cards tbody td.col-bill { display: block; grid-area: bill; text-align: right; }
+.lab-list .as-cards tbody td:nth-child(6) { grid-area: act; }
+.lab-list .as-cards tbody td:nth-child(6) .btn { display: flex; width: 100%; max-width: 360px; margin-left: auto; align-items: center; justify-content: center; }
 
 /* IPD bed board */
 .view-switch { margin-left: auto; }
@@ -2155,6 +2172,18 @@ th.sortable button:focus-visible { outline: 3px solid var(--ring); outline-offse
 /* On a small laptop or a tablet the two least-read columns give way (both are in Details and in the export). */
 @media (max-width: 1000px) { .inventory-table .col-gst { display: none; } }
 @media (max-width: 860px) { .inventory-table .col-price { display: none; } }
+/* As cards: the medicine across the top, then batch and expiry, stock and MRP side by side, and its two changes. */
+.as-cards .inventory-table tbody tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "name name" "batch expiry" "units mrp" "price gst" "act act"; }
+.as-cards .inventory-table td.name { grid-area: name; min-width: 0; }
+.as-cards .inventory-table td.batch { grid-area: batch; min-width: 0; max-width: none; }
+.as-cards .inventory-table td.expiry { grid-area: expiry; }
+.as-cards .inventory-table td.units { grid-area: units; }
+.as-cards .inventory-table td.mrp { grid-area: mrp; }
+.as-cards .inventory-table td.col-price { grid-area: price; }
+.as-cards .inventory-table td.col-gst { grid-area: gst; }
+.as-cards .inventory-table td.stock-actions { display: flex; flex-wrap: wrap; gap: 8px; grid-area: act; position: static; box-shadow: none; background: none; }
+.as-cards .inventory-table td.stock-actions .link { display: inline-flex; align-items: center; min-height: 44px; margin: 0; padding: 0 12px; border: 1px solid var(--field-line); border-radius: 8px; }
+.as-cards .inventory-table .stock-actions.under-name { display: none; }
 
 /* Money by how it was paid: cash (handed over by staff) and UPI (straight to the bank) stand out from the rest. */
 .money-by-mode { margin: 6px 0 10px; }
@@ -2186,6 +2215,29 @@ th.sortable button:focus-visible { outline: 3px solid var(--ring); outline-offse
    is closed. They come back on a wide screen. */
 @media (max-width: 1540px) { .desk-table.beside-panel .advice { display: none; } }
 @media (max-width: 1420px) { .desk-table.beside-panel .doctor { display: none; } }
+/* As cards: who and the menu, then the time and the status, then the doctor, the bills and the doctor's advice. */
+.as-cards .desk-table tbody tr { grid-template-areas: "who menu" "time status" "doctor doctor" "bills bills" "advice advice"; }
+.as-cards .desk-table td.who { grid-area: who; min-width: 0; }
+.as-cards .desk-table td.bills { grid-area: bills; min-width: 0; }
+.as-cards .desk-table td.time { grid-area: time; }
+.as-cards .desk-table td.status-cell { grid-area: status; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
+.as-cards .desk-table td.status-cell .btn { margin: 0; }
+.as-cards .desk-table td.status-cell small.block { flex-basis: 100%; text-align: right; }
+.as-cards .desk-table td.doctor:not(:empty) { display: block; grid-area: doctor; min-width: 0; }
+.as-cards .desk-table td.advice:not(:empty) { display: flex; flex-wrap: wrap; gap: 6px; grid-area: advice; min-width: 0; }
+.as-cards .desk-table td.menu-cell { grid-area: menu; position: static; box-shadow: none; background: none; }
+/* The doctor's queue as cards: who and when, the doctor and what for, the status and the wait, then the button. */
+.as-cards .queue-table tbody tr { grid-template-areas: "who time" "doctor purpose" "status wait" "last visits" "act act"; }
+.as-cards .queue-table td.who { grid-area: who; min-width: 0; }
+.as-cards .queue-table td.time { grid-area: time; text-align: right; }
+.as-cards .queue-table td.doctor { grid-area: doctor; }
+.as-cards .queue-table td.purpose { grid-area: purpose; text-align: right; }
+.as-cards .queue-table td.status { grid-area: status; }
+.as-cards .queue-table td.wait { grid-area: wait; text-align: right; }
+.as-cards .queue-table td.last { grid-area: last; }
+.as-cards .queue-table td.visits { grid-area: visits; text-align: right; }
+.as-cards .queue-table td.act { grid-area: act; }
+.as-cards .queue-table td.act .btn { display: flex; width: 100%; max-width: 360px; margin-left: auto; align-items: center; justify-content: center; }
 
 /* A cell that holds a name or other free text is marked fit-wrap in every list: it breaks onto more lines instead of
    pushing the table wider than the screen. (td.wrap does the same for long sentences, with a width limit.)

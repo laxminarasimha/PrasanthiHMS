@@ -15,6 +15,7 @@ import { testLabel } from '../labName'
 import { useSearchParams } from 'react-router-dom'
 import { dayIn, useKeptInAddress } from '../rangeInAddress'
 import { PatientLink } from '../components/PatientLink'
+import { useListCards } from '../listCards'
 
 /** `day` is the window with all of one patient's orders of a day; its key names the patient and the day. */
 type Panel = { kind: 'new' } | { kind: 'results'; orderId: number } | { kind: 'bill'; billId: number } | { kind: 'day'; key: string } | null
@@ -23,6 +24,8 @@ const minutesBetween = (from: string, to: number) => Math.max(0, Math.round((to 
 const span = (minutes: number) => (minutes < 60 ? `${minutes} min` : minutes < 1440 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${Math.floor(minutes / 1440)} d ${Math.floor((minutes % 1440) / 60)} h`)
 
 export function Lab() {
+  // Narrow (a phone, a tablet, or beside an open panel), each patient's orders are a card instead of a squeezed row.
+  const [listBox, cards] = useListCards()
   const { user } = useAuth()
   const canRun = Boolean(user?.can_run_lab)
   // The day, search and step open as the address has them, so Back from a patient and a refresh keep the view.
@@ -223,7 +226,7 @@ export function Lab() {
 
         {notice && <p className="notice">{notice}</p>}
 
-        <div className="table-wrap">
+        <div ref={listBox} className={`table-wrap ${cards ? 'as-cards' : 'sticky-head'}`}>
           <table>
             <thead>
               <tr>
