@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { api, type FieldErrors } from '../../api'
+import { api, shownOnScreen, type FieldErrors } from '../../api'
 import { ChoiceChips } from '../../components/ChoiceChips'
 import { Popup } from '../../components/Popup'
 import { clock, nowLocal } from '../../format'
@@ -148,7 +148,7 @@ export function IpdMar({ chart, url, offset, write, canOrder, canTelephone, user
     (date: string) => {
       setOlder((o) => ({ ...o, [date]: 'loading' }))
       api
-        .get<Mar>(`${url}/mar`, { params: { from: date, to: date } })
+        .get<Mar>(`${url}/mar`, { params: { from: date, to: date }, ...shownOnScreen })
         .then((res) => setOlder((o) => ({ ...o, [date]: res.data })))
         .catch(() => setOlder((o) => ({ ...o, [date]: 'failed' })))
     },

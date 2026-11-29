@@ -39,6 +39,7 @@ vi.mock('../../api', () => ({
   // As the real one: the first message of each field, or one message for the whole form.
   fieldErrors: (err: { response?: { data?: { errors?: Record<string, string[]>; message?: string } } }) =>
     err.response?.data?.errors ? Object.fromEntries(Object.entries(err.response.data.errors).map(([k, v]) => [k, v[0]])) : { _: err.response?.data?.message ?? 'Something went wrong. Please try again.' },
+  shownOnScreen: { shownOnScreen: true },
 }))
 let user: Record<string, unknown> = {}
 vi.mock('../../auth', () => ({ useAuth: () => ({ user }) }))

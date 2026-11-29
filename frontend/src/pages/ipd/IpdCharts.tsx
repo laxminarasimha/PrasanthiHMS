@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { AxiosError } from 'axios'
-import { api, fieldErrors } from '../../api'
+import { api, fieldErrors, shownOnScreen } from '../../api'
 import { ObservationGraphs } from '../../components/ObservationGraphs'
 import { longDate, nowLocal, today } from '../../format'
 import { useChoiceInAddress } from '../../rangeInAddress'
@@ -94,7 +94,8 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
   const readChart = useCallback(async (): Promise<Look> => {
     const ticket = ++asked.current
     try {
-      const res = await api.get<BedsideChart>(url)
+      // This screen says itself when the chart could not be read (or brought up to date), so the app-wide notice leaves it out.
+      const res = await api.get<BedsideChart>(url, shownOnScreen)
       if (fresh(ticket)) take(res.data)
       setFailed(null)
       return 'ok'
@@ -136,7 +137,7 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
     const days = held && !held.open ? { from: held.from, to: held.to } : { from: addDays(day, -1), to: day }
     const ticket = ++asked.current
     try {
-      const res = await api.get<Mar>(`${url}/mar`, { params: days })
+      const res = await api.get<Mar>(`${url}/mar`, { params: days, ...shownOnScreen })
       if (fresh(ticket) && res.data && Array.isArray(res.data.days)) {
         setChart((c) => c && { ...c, mar: res.data })
         setOffset(clockOffset(res.data.now, Date.now()))

@@ -21,6 +21,7 @@ vi.mock('../../api', () => ({
   // As the real one: the first message of each field, or one message for the whole form.
   fieldErrors: (err: { response?: { data?: { errors?: Record<string, string[]>; message?: string } } }) =>
     err.response?.data?.errors ? Object.fromEntries(Object.entries(err.response.data.errors).map(([k, v]) => [k, v[0]])) : { _: err.response?.data?.message ?? 'Something went wrong. Please try again.' },
+  shownOnScreen: { shownOnScreen: true },
 }))
 
 afterEach(() => {
@@ -388,7 +389,7 @@ describe('recording a dose in a cell of the medicine chart', () => {
     fireEvent.click(inDialog('Given now'))
     expect(await within(dialog()).findByText(refused)).toBeTruthy()
     expect(within(dialog()).getByText('Given 10:05 AM by Sr. Sample')).toBeTruthy()
-    expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart')
+    expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart', { shownOnScreen: true })
     const second = inDialog('Yes, a second dose was given') as HTMLButtonElement
     expect(second.disabled).toBe(true)
 
@@ -539,7 +540,7 @@ describe('recording a dose in a cell of the medicine chart', () => {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(screen.queryByText('Close without saving?')).toBeNull()
-    await waitFor(() => expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart/mar', { params: { from: '2026-11-28', to: '2026-11-29' } }))
+    await waitFor(() => expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart/mar', { params: { from: '2026-11-28', to: '2026-11-29' }, shownOnScreen: true }))
     expect(post).not.toHaveBeenCalled()
   })
 
@@ -581,7 +582,7 @@ describe('recording a dose in a cell of the medicine chart', () => {
     get.mockClear()
     fireEvent.click(inDialog('Given now'))
     expect(await within(dialog()).findByText('This dose could not be placed on the chart. Record it with the time it was given.')).toBeTruthy()
-    expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart')
+    expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart', { shownOnScreen: true })
   })
 })
 
@@ -656,7 +657,7 @@ describe('the rest of the medicine chart', () => {
     get.mockClear()
     fireEvent.click(within(strip).getByRole('button', { name: 'Confirm' }))
     expect(await within(strip).findByText('This telephone order was already confirmed.')).toBeTruthy()
-    expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart')
+    expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart', { shownOnScreen: true })
   })
 
   it('shows the medicines as a plain list when the chart could not be worked out, never an empty grid', async () => {
@@ -1010,7 +1011,7 @@ describe('staying current', () => {
     get.mockImplementation((url: string) => Promise.resolve({ data: url.endsWith('/chart/mar') ? fresh : chart }))
     window.dispatchEvent(new CustomEvent(ARRIVED, { detail: 'stat' }))
     await afterGathering()
-    expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart/mar', { params: { from: '2026-11-28', to: '2026-11-29' } })
+    expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart/mar', { params: { from: '2026-11-28', to: '2026-11-29' }, shownOnScreen: true })
     expect(await cellButton(/^STAT 9:31 AM: Due/)).toBeTruthy()
   })
 
@@ -1045,7 +1046,7 @@ describe('staying current', () => {
       { date: '2026-12-01', rows: [row(1, { '10:00': cell('2026-12-01 10:00', null, { state: 'done', doses: [dose({ id: 62, given_at: '2026-12-01 10:02', slot_on: '2026-12-01' })] }) })] },
     ],
   })
-  const CLOSED_DAYS = { params: { from: '2026-11-30', to: '2026-12-01' } }
+  const CLOSED_DAYS = { params: { from: '2026-11-30', to: '2026-12-01' }, shownOnScreen: true }
 
   it('keeps a closed case’s two days when a window closes: it reads those days again, never yesterday and today', async () => {
     const mar = closedMar()
@@ -1098,8 +1099,8 @@ describe('staying current', () => {
     window.dispatchEvent(new CustomEvent(ARRIVED, { detail: 'stat' }))
     await afterGathering()
 
-    expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart/mar', { params: { from: '2026-11-29', to: '2026-11-30' } })
-    await waitFor(() => expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart/mar', { params: { from: '2026-11-28', to: '2026-11-28' } }))
+    expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart/mar', { params: { from: '2026-11-29', to: '2026-11-30' }, shownOnScreen: true })
+    await waitFor(() => expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart/mar', { params: { from: '2026-11-28', to: '2026-11-28' }, shownOnScreen: true }))
     expect(await cellButton(/^10 AM: Given, SN 10:02 AM/)).toBeTruthy()
     expect(screen.getByRole('button', { name: /^10 PM: Given, SN 10:04 PM/ })).toBeTruthy()
     // Neither tab is that day now; the box of another day names it.
@@ -1132,7 +1133,7 @@ describe('staying current', () => {
     answerIt({ data: stopped })
     expect(await screen.findByText('Inj Sample 1 g stopped.')).toBeTruthy()
     await waitFor(() => expect(get).toHaveBeenCalledTimes(1))
-    expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart/mar', { params: { from: '2026-11-28', to: '2026-11-29' } })
+    expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart/mar', { params: { from: '2026-11-28', to: '2026-11-29' }, shownOnScreen: true })
     await afterGathering()
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
     expect(screen.getByText(/stopped 9:31 AM by Dr Sample Rao/)).toBeTruthy()
@@ -1153,7 +1154,7 @@ describe('staying current', () => {
     refuseIt(refusal({ order: 'This telephone order was already confirmed.' }))
     expect(await within(strip).findByText('This telephone order was already confirmed.')).toBeTruthy()
     await afterGathering()
-    expect(get.mock.calls).toEqual([['/ipd/admissions/5/chart']])
+    expect(get.mock.calls).toEqual([['/ipd/admissions/5/chart', { shownOnScreen: true }]])
   })
 
   it('stops at a refusal: the chart is no longer this login’s', async () => {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { AxiosError } from 'axios'
-import { api } from '../../api'
+import { api, shownOnScreen } from '../../api'
 import { bedName, clock, fullName } from '../../format'
 import { useNotice } from '../../notices'
 import { clockOffset, serverMs } from './chartClock'
@@ -29,7 +29,8 @@ export function IpdWard() {
   const load = useCallback(() => {
     if (refused.current) return
     api
-      .get<Ward>('/ipd/ward')
+      // The Ward view says itself when it could not be brought up to date, so the app-wide notice leaves it out.
+      .get<Ward>('/ipd/ward', shownOnScreen)
       .then((res) => {
         // An answer this screen cannot read is not shown as an empty ward.
         if (!res.data || !Array.isArray(res.data.beds)) return

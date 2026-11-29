@@ -10,6 +10,7 @@ const get = vi.fn()
 vi.mock('../../api', () => ({
   api: { get: (...args: unknown[]) => get(...args), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
   fieldErrors: () => ({ _: 'Something went wrong. Please try again.' }),
+  shownOnScreen: { shownOnScreen: true },
 }))
 let user: Record<string, unknown> = {}
 vi.mock('../../auth', () => ({ useAuth: () => ({ user }) }))
