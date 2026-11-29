@@ -22,6 +22,8 @@ import { PatientLink } from '../../components/PatientLink'
 import { DoctorLink } from '../../components/DoctorLink'
 import { AdmissionPapersCard } from './AdmissionPapersCard'
 import { personWithRelation } from './admissionPapers'
+import { chartsIpd } from '../../access'
+import { caseTabsFor, usualCaseTab, usualChartPart, type CaseTab } from './caseTabs'
 
 const CLOSE_OPTIONS = ['discharged', 'lama', 'dama', 'absconded', 'died'].map((s) => ({
   value: s,
@@ -32,11 +34,6 @@ const PAYMENT_TYPES = [
   { value: 'payment', label: 'Payment' },
   { value: 'refund', label: 'Refund' },
 ]
-const CASE_TABS = ['bill', 'notes', 'charts', 'consultants', 'summary', 'results', 'files', 'forms'] as const
-type CaseTab = (typeof CASE_TABS)[number]
-/** The charts are written by those who consult; nobody else is taken to them, even by a link. */
-const NOT_CHARTS = CASE_TABS.filter((t) => t !== 'charts')
-
 /** How long one bed was occupied, in days and hours. */
 const stayLength = (from: string, to: string | null) => {
   const hours = Math.max(0, Math.round(((to ? new Date(to.replace(' ', 'T')) : new Date()).getTime() - new Date(from.replace(' ', 'T')).getTime()) / 3600000))
@@ -71,8 +68,9 @@ export function IpdCase() {
   const [closing, setClosing] = useState({ status: 'discharged', discharged_at: nowLocal() })
   const { user } = useAuth()
   // The open tab is kept in the address, so a link can open the case at it: a notice that a discharge summary is
-  // ready opens it at the summary. With none named, the case opens at the bill, as it always has.
-  const [tab, setTab] = useChoiceInAddress<CaseTab>('tab', 'bill', user?.can_consult ? CASE_TABS : NOT_CHARTS)
+  // ready opens it at the summary. With none named, the ward's nurses open at the chart and everyone else at the bill.
+  const [tab, setTab] = useChoiceInAddress<CaseTab>('tab', usualCaseTab(user), caseTabsFor(user))
+  const charts = chartsIpd(user)
   const [templates, setTemplates] = useState<IpdBillTemplate[]>([])
   const [bedId, setBedId] = useState('')
   const [outstanding, setOutstanding] = useState<OutstandingBill[]>([])
@@ -89,13 +87,19 @@ export function IpdCase() {
   }
 
   useEffect(() => {
-    api.get<Admission>(`/ipd/admissions/${id}`).then((res) => apply(res.data))
-    api.get<IpdService[]>('/ipd/services').then((res) => setServices(res.data))
-    api.get<Bed[]>('/ipd/beds').then((res) => setBeds(res.data))
-    api.get<IpdBillTemplate[]>('/ipd/templates').then((res) => setTemplates(res.data))
+    // An answer for a case no longer in the address (a notice opened another patient meanwhile) is dropped.
+    let live = true
+    api.get<Admission>(`/ipd/admissions/${id}`).then((res) => live && apply(res.data))
+    api.get<IpdService[]>('/ipd/services').then((res) => live && setServices(res.data))
+    api.get<Bed[]>('/ipd/beds').then((res) => live && setBeds(res.data))
+    api.get<IpdBillTemplate[]>('/ipd/templates').then((res) => live && setTemplates(res.data))
+    return () => {
+      live = false
+    }
   }, [id])
 
-  if (!admission) return <p className="loading">Loading case…</p>
+  // Until the case in the address has come, nothing of the one before is shown: never another patient's chart or bill.
+  if (!admission || String(admission.id) !== id) return <p className="loading">Loading case…</p>
 
   const url = `/ipd/admissions/${admission.id}`
   const open = admission.status === 'admitted'
@@ -268,7 +272,7 @@ export function IpdCase() {
           <button className={tab === 'notes' ? 'active' : ''} onClick={() => canLeave() && setTab('notes')}>
             Notes
           </button>
-          {user?.can_consult && (
+          {charts && (
             <button className={tab === 'charts' ? 'active' : ''} onClick={() => canLeave() && setTab('charts')}>
               Charts
             </button>
@@ -290,7 +294,18 @@ export function IpdCase() {
           </button>
         </div>
 
-        {tab === 'charts' && <IpdCharts admissionId={admission.id} userId={user?.id} canChart={Boolean(user?.can_consult)} canOrder={Boolean(user?.can_approve_ipd)} />}
+        {tab === 'charts' && (
+          <IpdCharts
+            key={admission.id}
+            admissionId={admission.id}
+            userId={user?.id}
+            canChart={charts}
+            canOrder={Boolean(user?.can_approve_ipd)}
+            canTelephone={charts && !user?.can_approve_ipd}
+            usualPart={usualChartPart(user)}
+            caseDoctor={admission.doctor}
+          />
+        )}
         {tab === 'consultants' && <IpdConsultants admissionId={admission.id} canEdit={canEdit} minDate={admission.admitted_at.slice(0, 10)} maxDate={admission.discharged_at?.slice(0, 10)} />}
         {tab === 'results' && <IpdInvestigations admission={admission} canOrder={canEdit} onOrdered={() => api.get<Admission>(url).then((res) => apply(res.data))} />}
         {tab === 'forms' && <FormsPanel url={`/ipd/admissions/${admission.id}/forms`} use="ipd" canEdit={canEdit} />}

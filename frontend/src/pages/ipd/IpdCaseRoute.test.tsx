@@ -1,0 +1,139 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Admission } from '../../types'
+import { IpdCase } from './IpdCase'
+
+const get = vi.fn()
+vi.mock('../../api', () => ({
+  api: { get: (...args: unknown[]) => get(...args), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
+  fieldErrors: () => ({ _: 'Something went wrong. Please try again.' }),
+}))
+let user: Record<string, unknown> = {}
+vi.mock('../../auth', () => ({ useAuth: () => ({ user }) }))
+// The chart says only whose it is: what matters here is which patient's chart is drawn, and when.
+vi.mock('./IpdCharts', () => ({ IpdCharts: ({ admissionId }: { admissionId: number }) => <p>Chart of case {admissionId}</p> }))
+vi.mock('./AdmissionPapersCard', () => ({ AdmissionPapersCard: () => null }))
+
+afterEach(() => {
+  cleanup()
+  get.mockReset()
+})
+
+const nurse = { id: 9, name: 'Sample Nurse', role: 'nurse', can_ipd: true, can_chart_ipd: true, can_consult: true, can_front_desk: true }
+const desk = { id: 2, name: 'Sample Desk', role: 'frontdesk', can_ipd: true, can_chart_ipd: false, can_front_desk: true }
+
+const stay = (id: number, name: string): Admission =>
+  ({
+    id,
+    ipd_no: `IPD-000${id}`,
+    status: 'admitted',
+    admitted_at: '2026-11-28 18:00',
+    discharged_at: null,
+    reason: null,
+    attendant_name: null,
+    attendant_phone: null,
+    discharge_summary: null,
+    bill_approved_at: null,
+    total: 0,
+    discount: 0,
+    net: 0,
+    paid: 0,
+    due: 0,
+    patient: { id: 100 + id, uhid: `PH00000${id}`, name, gender: 'female', age: 50, age_label: '50y', title: null, mobile: '9000000000', address: null, city: null, blood_group: null },
+    doctor: { id: 3, name: 'Dr Sample Rao' },
+    bed: null,
+    charges: [],
+    bills: [],
+    payments: [],
+  }) as unknown as Admission
+
+/** A case answer held back until the test lets it go, as a slow line would. */
+function later<T>() {
+  let give: (value: T) => void = () => undefined
+  const promise = new Promise<T>((resolve) => {
+    give = resolve
+  })
+  return { promise, give }
+}
+
+function GoTo({ to }: { to: string }) {
+  const navigate = useNavigate()
+  return (
+    <button type="button" onClick={() => navigate(to)}>
+      Open {to}
+    </button>
+  )
+}
+function Where() {
+  const at = useLocation()
+  return <p data-testid="where">{at.pathname + at.search}</p>
+}
+
+const openCase = (address: string, cases: Record<string, Promise<{ data: Admission }>>) => {
+  get.mockImplementation((url: string) => cases[url] ?? Promise.resolve({ data: [] }))
+  return render(
+    <MemoryRouter initialEntries={[address]}>
+      <Routes>
+        <Route
+          path="/ipd/:id"
+          element={
+            <>
+              <IpdCase />
+              <GoTo to="/ipd/5" />
+              <Where />
+            </>
+          }
+        />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+describe('a case page moved to another patient', () => {
+  it('shows the loading line until the new case comes, never the previous patient’s chart', async () => {
+    user = nurse
+    const five = later<{ data: Admission }>()
+    openCase('/ipd/7', { '/ipd/admissions/7': Promise.resolve({ data: stay(7, 'Seven Sample') }), '/ipd/admissions/5': five.promise })
+    expect(await screen.findByText('Chart of case 7')).toBeTruthy()
+    expect(screen.getByText('Seven Sample')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open /ipd/5' }))
+    expect(screen.getByText('Loading case…')).toBeTruthy()
+    expect(screen.queryByText('Chart of case 7')).toBeNull()
+    expect(screen.queryByText('Seven Sample')).toBeNull()
+
+    await act(async () => five.give({ data: stay(5, 'Five Sample') }))
+    expect(await screen.findByText('Chart of case 5')).toBeTruthy()
+    expect(screen.getByText('Five Sample')).toBeTruthy()
+  })
+
+  it('drops the answer for the case left behind when it comes last', async () => {
+    user = nurse
+    const seven = later<{ data: Admission }>()
+    openCase('/ipd/7', { '/ipd/admissions/7': seven.promise, '/ipd/admissions/5': Promise.resolve({ data: stay(5, 'Five Sample') }) })
+    expect(screen.getByText('Loading case…')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Open /ipd/5' }))
+    expect(await screen.findByText('Chart of case 5')).toBeTruthy()
+    await act(async () => seven.give({ data: stay(7, 'Seven Sample') }))
+    expect(screen.queryByText('Seven Sample')).toBeNull()
+    expect(screen.getByText('Chart of case 5')).toBeTruthy()
+  })
+})
+
+describe('which tab a case opens at', () => {
+  it('opens at the chart for a nurse, and at the bill for the front desk, who never gets the chart even by a link', async () => {
+    user = nurse
+    openCase('/ipd/7', { '/ipd/admissions/7': Promise.resolve({ data: stay(7, 'Seven Sample') }) })
+    expect(await screen.findByText('Chart of case 7')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Charts' }).className).toBe('active')
+    cleanup()
+
+    user = desk
+    openCase('/ipd/7?tab=charts', { '/ipd/admissions/7': Promise.resolve({ data: stay(7, 'Seven Sample') }) })
+    expect(await screen.findByText('Seven Sample')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Charts' })).toBeNull()
+    expect(screen.queryByText('Chart of case 7')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Bill' }).className).toBe('active')
+  })
+})
