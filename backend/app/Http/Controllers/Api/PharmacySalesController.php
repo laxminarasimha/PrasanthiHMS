@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\MoneyInOneStep;
 use App\Models\Admission;
 use App\Models\AdmissionCharge;
 use App\Models\Consultation;
@@ -289,7 +290,7 @@ class PharmacySalesController extends Controller
             // What has been settled beyond what the bill is now worth. The part that was put on an IPD bill was never
             // paid at the counter, so it comes off the IPD bill first; only what is left over is handed back as money.
             $over = round($sale->paid + $sale->ipd_transfer - ($sale->total - $sale->returned), 2);
-            $offIpd = $over > 0 && $sale->ipd_transfer > 0 ? $this->takeOffIpdBill($sale, min($over, (float) $sale->ipd_transfer), $request->user()->id) : 0.0;
+            $offIpd = $over > 0 && $sale->ipd_transfer > 0 ? $this->takeOffIpdBill($sale, min($over, (float) $sale->ipd_transfer), $request) : 0.0;
             $sale->ipd_transfer = round($sale->ipd_transfer - $offIpd, 2);
             $worth = max(0, $sale->total - $sale->returned - $sale->ipd_transfer);
             $refund = round(max(0, $sale->paid - $worth), 2);
@@ -359,14 +360,23 @@ class PharmacySalesController extends Controller
      * Medicines taken back from a bill that was moved onto an inpatient's bill: the IPD bill gets a line
      * taking the amount off again, dated today, so earlier printed bills and closed days stay as they were.
      * Returns how much came off.
+     *
+     * The IPD case was held at the very start of this request's step (MoneyInOneStep, see Admission::hold), before the
+     * bill or anything else was read, so the case's lines read here are as they are now and its totals come out right.
      */
-    private function takeOffIpdBill(PharmacySale $sale, float $amount, int $userId): float
+    private function takeOffIpdBill(PharmacySale $sale, float $amount, Request $request): float
     {
+        // Read locked, as it is this instant, so a bill put on an IPD bill a moment ago is never missed (and then refused below).
         $charge = AdmissionCharge::where('source_type', 'pharmacy')->where('source_id', $sale->id)->latest('id')->lockForUpdate()->first();
-        $admission = $charge ? Admission::whereKey($charge->admission_id)->lockForUpdate()->first() : null;
-        if (! $admission) {
+        if (! $charge) {
             return 0.0;
         }
+        // A bill put on an IPD bill (or moved off one) in the instant after this request was sent: its case was not held
+        // first, so its totals could miss another line saved at the same moment. Taken back once more, it is.
+        if (MoneyInOneStep::heldCase($request) !== (int) $charge->admission_id) {
+            throw ValidationException::withMessages(['items' => 'This bill was put on an IPD bill a moment ago. Take the medicines back again.']);
+        }
+        $admission = Admission::hold($charge->admission_id);
         if ($admission->bill_approved_at) {
             throw ValidationException::withMessages(['items' => "This bill is on IPD bill {$admission->ipd_no}, which has been approved. Withdraw the approval there first, then take the medicines back."]);
         }
@@ -381,7 +391,7 @@ class PharmacySalesController extends Controller
             'quantity' => 1,
             'unit_price' => -$amount,
             'amount' => -$amount,
-            'created_by' => $userId,
+            'created_by' => $request->user()->id,
             'source_type' => 'pharmacy_return',
             'source_id' => $sale->id,
         ]);

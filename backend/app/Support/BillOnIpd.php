@@ -16,7 +16,10 @@ use Illuminate\Validation\ValidationException;
  */
 class BillOnIpd
 {
-    /** Puts what is still owed on the bill onto the IPD bill. `$on` is the day of the IPD line; left out, the bill's own day. */
+    /**
+     * Puts what is still owed on the bill onto the IPD bill. `$on` is the day of the IPD line; left out, the bill's own day.
+     * The case must be held first (Admission::hold).
+     */
     public static function put(Admission $admission, Bill $bill, int $userId, ?string $on = null): ?AdmissionCharge
     {
         $due = round((float) $bill->due, 2);

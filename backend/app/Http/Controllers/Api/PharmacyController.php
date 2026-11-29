@@ -731,8 +731,10 @@ class PharmacyController extends Controller
         $at = EarlierDay::at($data['sold_on'] ?? null);
 
         $sale = DB::transaction(function () use ($data, $request, $at) {
-            // The case is held while this is saved, so it cannot be closed or its bill approved half-way through.
-            $admission = isset($data['admission_id']) ? Admission::whereKey($data['admission_id'])->lockForUpdate()->first() : null;
+            // The case is held while this is saved, so it cannot be closed or its bill approved half-way through. It was held
+            // at the very start of the request's step, before the checks above read anything (MoneyInOneStep, see
+            // Admission::hold), so it is read here as it is now and its totals take in every line saved before.
+            $admission = isset($data['admission_id']) ? Admission::hold($data['admission_id']) : null;
             if ($admission) {
                 if ($admission->status !== 'admitted') {
                     throw ValidationException::withMessages(['admission_id' => 'This patient is no longer admitted. Take the money at the counter, or reopen the case.']);

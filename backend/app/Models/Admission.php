@@ -153,13 +153,31 @@ class Admission extends Model
         return round($this->net - $this->paid, 2);
     }
 
-    /** Recomputes the stored totals from the charge and payment rows. */
     /** Every bed of this stay, in order: where the patient was, from when, until when. */
     public function bedStays(): HasMany
     {
         return $this->hasMany(AdmissionBed::class)->orderBy('from_at')->orderBy('id');
     }
 
+    /**
+     * The case as it is this instant, held until the database step it is read in is saved or given up.
+     *
+     * Anything that changes what a case is charged or has paid holds the case before it reads anything else in its step.
+     * MySQL answers every plain read in a step as of the first of them (repeatable read), so totals read after the hold
+     * include every charge and payment another request saved before it, and a second save on the same case waits here
+     * until the first is done. The sums are never locked themselves: a locked read of lines that do not exist yet also
+     * holds the gaps where they would go, which can deadlock with another request adding a line.
+     *
+     * A request under MoneyInOneStep has its case held by that at the very start; holding it again later in the request
+     * only reads it as it is now. The case's own saves outside it (details and discount, discharge, the discharge time)
+     * and the daily bed charge hold it first in their own step.
+     */
+    public static function hold(int $id): self
+    {
+        return static::whereKey($id)->lockForUpdate()->firstOrFail();
+    }
+
+    /** Recomputes the stored totals from the charge and payment rows. The case must be held first (see hold()). */
     public function recalculate(): void
     {
         $this->total = round((float) $this->charges()->sum('amount'), 2);
