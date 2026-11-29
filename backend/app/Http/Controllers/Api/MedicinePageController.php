@@ -48,7 +48,7 @@ class MedicinePageController extends Controller
                 'ours' => $p->medicine_id === $medicine->id, 'reps' => $p->company?->reps->map(fn ($r) => ['name' => $r->name, 'mobile' => $r->mobile])->values() ?? []]);
 
         return response()->json([
-            'medicine' => $medicine->only(['id', 'name', 'composition', 'type', 'manufacturer', 'category', 'is_scheduled', 'hsn_code', 'gst_percent', 'units_per_pack', 'reorder_level', 'desired_stock', 'is_active', 'rack_no', 'box_no'])
+            'medicine' => $medicine->only(['id', 'name', 'composition', 'type', 'manufacturer', 'category', 'sub_category', 'ved', 'sde', 'fsn', 'preferred_stockist_id', 'is_scheduled', 'hsn_code', 'gst_percent', 'units_per_pack', 'reorder_level', 'desired_stock', 'is_active', 'rack_no', 'box_no'])
                 + ['drugs' => $medicine->ingredients->map(fn ($d) => ['id' => $d->id, 'name' => $d->name, 'strength' => $d->pivot->strength])->values()],
             'on_shelf' => (int) $onShelf->sum('units_in_stock'),
             'batches' => $onShelf->map(fn (StockBatch $b) => [

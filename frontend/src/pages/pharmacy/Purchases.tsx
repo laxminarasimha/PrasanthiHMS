@@ -3,7 +3,7 @@ import { NewMedicine } from '../../components/NewMedicine'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, fieldErrors } from '../../api'
-import { canLeave, UnsavedGuard } from '../../unsaved'
+import { leaveThen, UnsavedGuard } from '../../unsaved'
 import { useAuth } from '../../auth'
 import { SelectField, TextField } from '../../components/Field'
 import { PharmacyTabs } from '../../components/PharmacyTabs'
@@ -502,7 +502,7 @@ export function PharmacyPurchases() {
         <form className="card" onSubmit={save} noValidate>
           <div className="toolbar">
             <h1 className="grow">{editing ? `Correct invoice ${editing.invoice_no}` : 'Add purchase invoice'}</h1>
-            <button type="button" className="btn ghost" onClick={() => canLeave() && setAdding(false)}>
+            <button type="button" className="btn ghost" onClick={() => leaveThen(() => setAdding(false))}>
               Cancel
             </button>
           </div>

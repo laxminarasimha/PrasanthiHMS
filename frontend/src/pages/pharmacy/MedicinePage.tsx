@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../../api'
+import { useAuth } from '../../auth'
+import { MedicineForm } from '../../components/MedicineForm'
 import { MedicineLink } from '../../components/MedicineLink'
 import { PatientLink } from '../../components/PatientLink'
 import { PharmacyTabs } from '../../components/PharmacyTabs'
@@ -10,6 +12,7 @@ import { StockistLink } from '../../components/RecordLinks'
 type Page = {
   medicine: {
     id: number; name: string; composition: string | null; type: string | null; manufacturer: string | null; category: string | null; is_scheduled: boolean
+    sub_category: string | null; ved: string | null; sde: string | null; fsn: string | null; preferred_stockist_id: number | null
     hsn_code: string | null; gst_percent: number | null; units_per_pack: number | null; reorder_level: number | null; desired_stock: number | null; is_active: boolean
     rack_no: string | null; box_no: string | null; drugs: { id: number; name: string; strength: string | null }[]
   }
@@ -27,10 +30,14 @@ const expiresSoon = (d: string | null) => Boolean(d) && new Date(d!).getTime() -
 /** One medicine on one page, opened from its name anywhere in the pharmacy. */
 export function MedicinePage() {
   const { id } = useParams()
+  const { user } = useAuth()
   const [page, setPage] = useState<Page | null>(null)
   const [failed, setFailed] = useState('')
+  // The medicine's details are changed here, in a window over this page, which then shows them at once.
+  const [editing, setEditing] = useState(false)
+  const [notice, setNotice] = useState('')
 
-  useEffect(() => {
+  const load = useCallback(() => {
     api
       .get<Page>(`/pharmacy/medicines/${id}/page`)
       .then((res) => {
@@ -39,6 +46,7 @@ export function MedicinePage() {
       })
       .catch(() => setFailed('Could not open this medicine.'))
   }, [id])
+  useEffect(load, [load])
 
   const m = page?.medicine
   const place = m ? placeLabel(m.rack_no, m.box_no) : ''
@@ -59,10 +67,31 @@ export function MedicinePage() {
               <Link className="btn ghost" to={`/pharmacy/audit?tab=history&medicine=${m.id}`}>
                 Stock history
               </Link>
-              <Link className="btn ghost" to={`/pharmacy/medicines?q=${encodeURIComponent(m.name)}&edit=${m.id}`}>
-                Edit
-              </Link>
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => {
+                  setNotice('')
+                  setEditing(true)
+                }}
+              >
+                {user?.can_run_pharmacy ? 'Edit' : 'All details'}
+              </button>
             </div>
+            {notice && <p className="notice">{notice}</p>}
+            {editing && (
+              <MedicineForm
+                medicine={m}
+                as="popup"
+                canEdit={Boolean(user?.can_run_pharmacy)}
+                onClose={() => setEditing(false)}
+                onSaved={(name) => {
+                  setEditing(false)
+                  setNotice(`${name} was updated.`)
+                  load()
+                }}
+              />
+            )}
             <p className="muted">
               {[m.type, m.manufacturer, m.category, m.units_per_pack ? `${m.units_per_pack} in a pack` : null, m.hsn_code ? `HSN ${m.hsn_code}` : null, m.gst_percent !== null ? `GST ${m.gst_percent}%` : null]
                 .filter(Boolean)
