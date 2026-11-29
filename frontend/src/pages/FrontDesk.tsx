@@ -77,6 +77,10 @@ export function FrontDesk() {
   const [walkInPatient, setWalkInPatient] = useState<Patient | null>(null)
   // Show only the people who still owe money.
   const [duesOnly, setDuesOnly] = useState(() => params.get('dues') === '1')
+  // On a phone the filters are folded away until asked for; how many are set shows on the button that opens them.
+  const [folded, setFolded] = useState(true)
+  const filtersOn = [query, doctorId, department !== 'all', status].filter(Boolean).length
+  const fold = folded ? 'phone-fold' : 'phone-fold open'
   useKeptInAddress({ day: date === today() ? '' : date, doctor: doctorId, kind: department === 'all' ? '' : department, status, dues: duesOnly ? '1' : '', q: query })
   // The time the list was last fetched: waiting times are counted up to it.
   const [asOf, setAsOf] = useState(0)
@@ -226,7 +230,9 @@ export function FrontDesk() {
       <section className="card">
         {/* Beside a panel the heading goes (the menu and the tabs above already say where this is) and the small tools
             join the buttons' row, so the list starts two rows higher instead of four. */}
-        <div className={`toolbar${beside ? ' desk-beside' : ''}`}>
+        {/* On a phone only the day and the two ways to add stay in view; the search, the doctor, the chips and the small
+            tools fold behind "Filters", so the day's patients start near the top of the screen. */}
+        <div className={`toolbar desk-head${beside ? ' desk-beside' : ''}`}>
           {!beside && <h1>Front Desk</h1>}
           <input type="date" className="date" value={date} onChange={(e) => setDate(e.target.value || today())} aria-label="Day" />
           {date !== today() && (
@@ -234,9 +240,12 @@ export function FrontDesk() {
               Today
             </button>
           )}
-          <input ref={filterBox} className="search" type="search" placeholder="Filter by patient name, mobile or ID (press / )" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <button type="button" className={`btn ghost phone-only${folded ? '' : ' on'}`} onClick={() => setFolded(!folded)} aria-expanded={!folded}>
+            Filters{filtersOn > 0 && <span className="count">{filtersOn}</span>}
+          </button>
+          <input ref={filterBox} className={`search ${fold}`} type="search" placeholder="Filter by patient name, mobile or ID (press / )" value={query} onChange={(e) => setQuery(e.target.value)} />
           {doctors.length > 1 && (
-            <select className="narrow" value={doctorId} onChange={(e) => setDoctorId(e.target.value)} aria-label="Doctor">
+            <select className={`narrow ${fold}`} value={doctorId} onChange={(e) => setDoctorId(e.target.value)} aria-label="Doctor">
               <option value="">All doctors</option>
               {doctors.map((d) => (
                 <option key={d.id} value={d.id}>
@@ -253,17 +262,17 @@ export function FrontDesk() {
           </button>
           {beside && <span className="toolbar minor desk-tools">{tools}</span>}
         </div>
-        {!beside && <div className="toolbar minor">{tools}</div>}
+        {!beside && <div className={`toolbar minor ${fold}`}>{tools}</div>}
 
         <div className={`desk-filters${beside ? ' beside' : ''}`}>
-          <div className="tabs flush" role="group" aria-label="Kind of bill">
+          <div className={`tabs flush ${fold}`} role="group" aria-label="Kind of bill">
             {DEPARTMENTS.map(([key, label]) => (
               <button key={key} className={department === key ? 'active' : ''} onClick={() => setDepartment(key)}>
                 {label}
               </button>
             ))}
           </div>
-          <div className="tabs flush" role="group" aria-label="Status of the visit">
+          <div className={`tabs flush ${fold}`} role="group" aria-label="Status of the visit">
             <button className={status === '' ? 'active' : ''} onClick={() => setStatus('')}>
               All <span>{total}</span>
             </button>

@@ -640,6 +640,16 @@ tr.added-line td { background: var(--ok-soft); }
 .backup-alert a { flex: 1; color: inherit; text-decoration: none; }
 .backup-alert:hover { background: var(--brand-soft); }
 @media print { .backup-alert { display: none; } }
+/* On a phone the reminders above a screen take one line each, so the screen's own work starts near the top: the
+   backup reminder's words end in "…" (a tap opens it in full on the backups page), and the install offer keeps only
+   its heading and buttons until "Show me how" is pressed. */
+@media screen and (max-width: 640px) {
+  .backup-alert { gap: 10px; margin-bottom: 10px; padding: 7px 12px; font-size: 0.86rem; }
+  .backup-alert a { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .install-hint:not(.how) { flex-wrap: nowrap; margin-bottom: 10px; padding: 8px 12px; }
+  .install-hint:not(.how) > div:first-child > span { display: none; }
+  .install-hint .btn { min-height: 34px; padding: 5px 12px; }
+}
 @media (max-width: 1000px) { .panel.narrow { width: 100%; } }
 @media screen and (max-width: 700px) { .grid.three, .grid.four { grid-template-columns: 1fr; } }
 .receipt table { font-size: 0.88rem; }
@@ -1604,6 +1614,15 @@ td strong { font-weight: 650; }
 }
 
 /* ---- Front desk: filters in labelled groups, money due at a glance, one-click arrival ---- */
+/* A part shown only on a phone (the Filters button), and parts folded away on a phone until that button opens them. */
+.phone-only { display: none; }
+@media screen and (max-width: 640px) {
+  .phone-only { display: inline-flex; }
+  .phone-only.on { background: var(--brand-soft); border-color: var(--brand); }
+  .phone-fold:not(.open) { display: none; }
+  .desk-head h1 { display: none; }
+  .desk-head .date { flex: 1 1 140px; min-width: 0; }
+}
 .desk-filters { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 14px; }
 /* Beside a panel the money still owed goes up beside the kinds of bill, and the visits' states take the line under. */
 .desk-filters.beside > .dues-toggle { order: 1; }
