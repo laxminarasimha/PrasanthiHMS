@@ -8,7 +8,7 @@ import { SelectField, TextField } from '../components/Field'
 import { PAYMENT_MODES, longDate, modeLabel, rupees, today } from '../format'
 import { useLoadOnChange } from '../loading'
 import { useNotice } from '../notices'
-import { useChoiceInAddress, useRangeInAddress } from '../rangeInAddress'
+import { useAskedRecord, useBringIntoView, useChoiceInAddress, useRangeInAddress } from '../rangeInAddress'
 import { useUnsaved } from '../unsaved'
 import { saveFile } from '../workforce/sensitiveStep'
 import { EXPENSE_STATUS_CLASS, EXPENSE_STATUS_LABEL, approvalHint, ordinal, type Expense, type ExpenseList, type Heading } from './expenseRules'
@@ -59,6 +59,9 @@ export function Expenses() {
   // being written stays as it is.
   useNotice(['expense'], load)
   const shown = data?.show === list ? data : null
+  // An expense opened from a To do card: brought into view and marked, with its Approve or Pay on its row.
+  const asked = useAskedRecord('expense')
+  useBringIntoView(asked ? `expense-${asked}` : null, Boolean(shown))
   const vendors = useVendors()
 
   useUnsaved(Boolean(form && (form.amount !== '' || form.category !== '' || form.paid_to !== '')) && !form?.id, 'This expense is not saved yet. Leave without saving it?')
@@ -233,7 +236,7 @@ export function Expenses() {
                 </thead>
                 <tbody>
                   {shown?.rows.map((r) => (
-                    <tr key={r.id} className={`static ${r.cancelled_at ? 'faded' : ''} ${form?.id === r.id || acting?.row.id === r.id ? 'selected' : ''}`}>
+                    <tr key={r.id} id={`expense-${r.id}`} className={`static ${r.cancelled_at ? 'faded' : ''} ${form?.id === r.id || acting?.row.id === r.id ? 'selected' : ''}${r.id === asked ? ' asked' : ''}`}>
                       <td data-label="No.">
                         <span className="mono">{r.expense_no}</span>
                         <small className="muted block">{longDate(r.paid_on ?? r.spent_on)}</small>

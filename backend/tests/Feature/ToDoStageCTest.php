@@ -384,7 +384,7 @@ class ToDoStageCTest extends TestCase
         $wardVisit('2026-12-01');
         Sanctum::actingAs($admin);
         $line = $this->todo()['office.consultants'];
-        $this->assertSame([['text' => 'Dr Visiting', 'detail' => 'November 2026 · nothing paid yet · 2 ward visits', 'to' => '/workforce/consultants?month=2026-11']], $line['rows']);
+        $this->assertSame([['text' => 'Dr Visiting', 'detail' => 'November 2026 · nothing paid yet · 2 ward visits', 'to' => "/workforce/consultants?month=2026-11&doctor={$visiting->id}"]], $line['rows']);
         $this->assertSame(['/workforce/consultants?month=2026-11', false], [$line['to'], $line['urgent']]);
         $words = json_encode($line, JSON_UNESCAPED_UNICODE);
         $this->assertStringNotContainsString('₹', $words);
@@ -557,8 +557,9 @@ class ToDoStageCTest extends TestCase
         Sanctum::actingAs(User::factory()->create(['role' => 'frontdesk']));
         $line = $this->todo()['front_desk.app_bookings'];
         $this->assertSame([
-            ['text' => 'Sample Aunt', 'detail' => 'Dr Rao · Today 10:45 AM · Token 1', 'to' => "/patients/{$aunt->patient_id}"],
-            ['text' => 'Sample Mother', 'detail' => 'Dr Rao · Tomorrow 10:45 AM · Token 1', 'to' => "/patients/{$mother->patient_id}"],
+            // Each opens the day list narrowed to the patient, on the day of the visit.
+            ['text' => 'Sample Aunt', 'detail' => 'Dr Rao · Today 10:45 AM · Token 1', 'to' => '/front-desk?q='.Patient::find($aunt->patient_id)->uhid],
+            ['text' => 'Sample Mother', 'detail' => 'Dr Rao · Tomorrow 10:45 AM · Token 1', 'to' => '/front-desk?day='.today()->addDay()->toDateString().'&q='.Patient::find($mother->patient_id)->uhid],
         ], $line['rows']);
         $this->assertFalse($line['urgent']);
         // Never the note the patient typed, nor their number.

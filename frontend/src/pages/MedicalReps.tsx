@@ -8,7 +8,7 @@ import { RepCatalogue } from '../components/RepCatalogue'
 import { RepSamples, type SampleStart } from '../components/RepSamples'
 import { RepDrugRows } from '../components/RepDrugRows'
 import { emptyDrug, filledDrugs, type CatalogueBrand, type RepDrug } from '../repDrugs'
-import { useChoiceInAddress } from '../rangeInAddress'
+import { dayIn, useAskedRecord, useBringIntoView, useChoiceInAddress, useKeptInAddress } from '../rangeInAddress'
 import { OutsideHours } from '../components/AppointmentForm'
 import { SelectField, TextField } from '../components/Field'
 import { clock, longDate, today } from '../format'
@@ -90,8 +90,12 @@ export function MedicalReps() {
   const seesVisits = canLog || Boolean(user?.can_consult)
   // Kept in the address, so a link can open the catalogue straight away. Someone who does not see visits starts there.
   const [tab, setTab] = useChoiceInAddress('tab', seesVisits ? 'visits' : 'catalogue', TABS)
-  const [date, setDate] = useState(today())
+  // The day shown is kept in the address; a To do card names a day and a visit on it, which is brought into view and marked.
+  const [date, setDate] = useState(() => dayIn(new URLSearchParams(window.location.search)) ?? today())
+  useKeptInAddress({ day: date === today() ? '' : date })
+  const askedVisit = useAskedRecord('visit')
   const [day, setDay] = useState<Day | null>(null)
+  useBringIntoView(askedVisit ? `rep-visit-${askedVisit}` : null, day !== null)
   const [reps, setReps] = useState<Rep[] | null>(null)
   const [companies, setCompanies] = useState<Company[] | null>(null)
   const [doctors, setDoctors] = useState<Doctor[]>([])
@@ -233,7 +237,7 @@ export function MedicalReps() {
                   </thead>
                   <tbody>
                     {day?.visits.map((v) => (
-                      <tr key={v.id} className="static">
+                      <tr key={v.id} id={`rep-visit-${v.id}`} className={`static${v.id === askedVisit ? ' asked' : ''}`}>
                         <td>{clock(v.arrived_at)}</td>
                         <td>
                           <strong>{v.rep?.name}</strong>
