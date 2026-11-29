@@ -8,7 +8,7 @@ import { RepCatalogue } from '../components/RepCatalogue'
 import { RepSamples, type SampleStart } from '../components/RepSamples'
 import { RepDrugRows } from '../components/RepDrugRows'
 import { emptyDrug, filledDrugs, type CatalogueBrand, type RepDrug } from '../repDrugs'
-import { useChoiceInAddress } from '../rangeInAddress'
+import { dayIn, useAskedRecord, useBringIntoView, useChoiceInAddress, useKeptInAddress } from '../rangeInAddress'
 import { OutsideHours } from '../components/AppointmentForm'
 import { SelectField, TextField } from '../components/Field'
 import { clock, longDate, today } from '../format'
@@ -16,6 +16,8 @@ import { useNotice } from '../notices'
 import type { Doctor } from '../types'
 import { DoctorLink } from '../components/DoctorLink'
 import { StockistLink } from '../components/RecordLinks'
+import { ask, askText } from '../questions'
+import { PanelClose, SidePanel } from '../components/SidePanel'
 
 type Company = {
   id: number
@@ -89,8 +91,12 @@ export function MedicalReps() {
   const seesVisits = canLog || Boolean(user?.can_consult)
   // Kept in the address, so a link can open the catalogue straight away. Someone who does not see visits starts there.
   const [tab, setTab] = useChoiceInAddress('tab', seesVisits ? 'visits' : 'catalogue', TABS)
-  const [date, setDate] = useState(today())
+  // The day shown is kept in the address; a To do card names a day and a visit on it, which is brought into view and marked.
+  const [date, setDate] = useState(() => dayIn(new URLSearchParams(window.location.search)) ?? today())
+  useKeptInAddress({ day: date === today() ? '' : date })
+  const askedVisit = useAskedRecord('visit')
   const [day, setDay] = useState<Day | null>(null)
+  useBringIntoView(askedVisit ? `rep-visit-${askedVisit}` : null, day !== null)
   const [reps, setReps] = useState<Rep[] | null>(null)
   const [companies, setCompanies] = useState<Company[] | null>(null)
   const [doctors, setDoctors] = useState<Doctor[]>([])
@@ -143,7 +149,7 @@ export function MedicalReps() {
     if (tab === 'companies') void loadCompanies()
   }
   const remove = async (v: Visit) => {
-    if (!window.confirm(`Take ${v.rep?.name ?? 'this representative'} off the list? Use this only for a visit logged by mistake.`)) return
+    if (!(await ask({ title: `Take ${v.rep?.name ?? 'this representative'} off the list?`, body: 'Use this only for a visit logged by mistake.', yes: 'Take the visit off', no: 'Keep it', danger: true }))) return
     try {
       await api.delete(`/reps/visits/${v.id}`)
       done('Taken off the list.')
@@ -232,7 +238,7 @@ export function MedicalReps() {
                   </thead>
                   <tbody>
                     {day?.visits.map((v) => (
-                      <tr key={v.id} className="static">
+                      <tr key={v.id} id={`rep-visit-${v.id}`} className={`static${v.id === askedVisit ? ' asked' : ''}`}>
                         <td>{clock(v.arrived_at)}</td>
                         <td>
                           <strong>{v.rep?.name}</strong>
@@ -391,12 +397,10 @@ function LogVisit({ doctors, hours, onClose, onLogged }: { doctors: Doctor[]; ho
   if (adding) return <RepPanel rep={null} startName={term} canChange showVisits={false} onClose={() => setAdding(false)} onSaved={(saved) => { setRep(saved); setAdding(false) }} />
 
   return (
-    <form className="card panel" onSubmit={submit} noValidate>
+    <SidePanel as="form" className="card panel" onSubmit={submit} noValidate onClose={onClose}>
       <div className="panel-head">
         <h2>Log a visit</h2>
-        <button type="button" className="btn ghost" onClick={onClose}>
-          Close
-        </button>
+        <PanelClose />
       </div>
 
       {rep ? (
@@ -467,7 +471,7 @@ function LogVisit({ doctors, hours, onClose, onLogged }: { doctors: Doctor[]; ho
           {saving ? 'Saving…' : 'Put on the waiting list'}
         </button>
       </div>
-    </form>
+    </SidePanel>
   )
 }
 
@@ -511,7 +515,7 @@ function CloseVisit({ visit, canKeep, onClose, onSaved }: { visit: Visit; canKee
   }
 
   return (
-    <form className="card panel wide" onSubmit={submit} noValidate>
+    <SidePanel as="form" className="card panel wide" onSubmit={submit} noValidate onClose={onClose}>
       <div className="panel-head">
         <div>
           <h2>{visit.rep?.name}</h2>
@@ -520,9 +524,7 @@ function CloseVisit({ visit, canKeep, onClose, onSaved }: { visit: Visit; canKee
             {visit.doctor ? ` to meet ${visit.doctor.name}` : ''}
           </span>
         </div>
-        <button type="button" className="btn ghost" onClick={onClose}>
-          Close
-        </button>
+        <PanelClose />
       </div>
 
       <SelectField label="What happened" required value={status} onChange={setStatus} options={STATUS_CHOICES} error={errors.status} />
@@ -548,7 +550,7 @@ function CloseVisit({ visit, canKeep, onClose, onSaved }: { visit: Visit; canKee
           {saving ? 'Saving…' : 'Save'}
         </button>
       </div>
-    </form>
+    </SidePanel>
   )
 }
 
@@ -586,12 +588,10 @@ function RepPanel({ rep, startName, canChange, showVisits, onClose, onSaved }: {
   }
 
   return (
-    <form className="card panel" onSubmit={submit} noValidate>
+    <SidePanel as="form" className="card panel" onSubmit={submit} noValidate onClose={onClose}>
       <div className="panel-head">
         <h2>{rep ? rep.name : 'New representative'}</h2>
-        <button type="button" className="btn ghost" onClick={onClose}>
-          Close
-        </button>
+        <PanelClose />
       </div>
 
       <fieldset disabled={!canChange}>
@@ -663,7 +663,7 @@ function RepPanel({ rep, startName, canChange, showVisits, onClose, onSaved }: {
           </ul>
         </>
       )}
-    </form>
+    </SidePanel>
   )
 }
 
@@ -714,12 +714,12 @@ function Companies({ companies, canChange, canChooseStockist, onChange }: { comp
     window.open(URL.createObjectURL(res.data), '_blank')
   }
   const remove = async (f: CompanyFile) => {
-    if (!window.confirm(`Remove “${f.title}”?`)) return
+    if (!(await ask({ title: `Remove “${f.title}”?`, yes: 'Remove the file', danger: true }))) return
     await api.delete(`/reps/files/${f.id}`)
     onChange()
   }
   const rename = async (company: Company) => {
-    const name = window.prompt('The company’s name', company.name)?.trim()
+    const name = await askText({ title: 'Change the company’s name', label: 'Name', value: company.name, yes: 'Save the name' })
     if (!name || name === company.name) return
     try {
       await api.put(`/reps/companies/${company.id}`, { name, notes: company.notes })

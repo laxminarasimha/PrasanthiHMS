@@ -4,6 +4,7 @@ import { api, fieldErrors, type FieldErrors } from '../api'
 import { parseCsv, rupees } from '../format'
 import { SelectField, TextField } from './Field'
 import { MedicineLink } from './MedicineLink'
+import { ask } from '../questions'
 
 type Company = { id: number; name: string; products_count?: number }
 type Product = {
@@ -120,7 +121,7 @@ export function RepCatalogue() {
   }
   const putBack = (id: number) => setBasket((now) => Object.fromEntries(Object.entries(now).filter(([key]) => Number(key) !== id)))
   const remove = async (p: Product) => {
-    if (!window.confirm(`Take ${p.name} out of ${p.company?.name ?? 'the'} catalogue?`)) return
+    if (!(await ask({ title: `Take ${p.name} out of ${p.company?.name ?? 'the'} catalogue?`, yes: 'Take it out of the catalogue', no: 'Keep it', danger: true }))) return
     await api.delete(`/reps/products/${p.id}`)
     // A brand out of the catalogue cannot be ordered from it either.
     putBack(p.id)

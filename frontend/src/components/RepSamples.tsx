@@ -4,6 +4,8 @@ import { daysUntil, longDate, today } from '../format'
 import type { Doctor, Patient } from '../types'
 import { SelectField, TextField } from './Field'
 import { PatientPicker } from './PatientPicker'
+import { ask } from '../questions'
+import { useAskedRecord, useBringIntoView } from '../rangeInAddress'
 
 type Issue = { id: number; kind: 'given' | 'discarded'; quantity: number; given_on: string; note: string | null; patient?: { id: number; uhid: string; name: string } | null; giver?: { id: number; name: string } | null }
 type Sample = {
@@ -48,6 +50,9 @@ export function RepSamples({ doctors, start }: { doctors: Doctor[]; start?: Samp
   const [editing, setEditing] = useState<number | null>(null)
   const [giving, setGiving] = useState<{ sample: Sample; kind: 'given' | 'discarded'; quantity: string; given_on: string; note: string; patient: Patient | null } | null>(null)
   const [open, setOpen] = useState<number | null>(null)
+  // A sample opened from a To do card (one going out of date): brought into view and marked.
+  const asked = useAskedRecord('sample')
+  useBringIntoView(asked ? `rep-sample-${asked}` : null, samples !== null)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
@@ -101,7 +106,7 @@ export function RepSamples({ doctors, start }: { doctors: Doctor[]; start?: Samp
     }
   }
   const remove = async (s: Sample) => {
-    if (!window.confirm(`Take the entry for ${s.name} off the register? Use this only for an entry made by mistake.`)) return
+    if (!(await ask({ title: `Take the entry for ${s.name} off the register?`, body: 'Use this only for an entry made by mistake.', yes: 'Take the entry off', no: 'Keep it', danger: true }))) return
     try {
       await api.delete(`/reps/samples/${s.id}`)
       setDraft(null)
@@ -129,7 +134,7 @@ export function RepSamples({ doctors, start }: { doctors: Doctor[]; start?: Samp
     }
   }
   const takeBack = async (issue: Issue) => {
-    if (!window.confirm('Take this entry back? The samples will count as on the shelf again.')) return
+    if (!(await ask({ title: 'Take this entry back?', body: 'The samples will count as on the shelf again.', yes: 'Take the entry back', no: 'Keep it', danger: true }))) return
     await api.delete(`/reps/samples/issues/${issue.id}`)
     void load()
   }
@@ -249,7 +254,7 @@ export function RepSamples({ doctors, start }: { doctors: Doctor[]; start?: Samp
               const expiry = expiryNote(s)
               return (
                 <Fragment key={s.id}>
-                  <tr className="static">
+                  <tr id={`rep-sample-${s.id}`} className={`static${s.id === asked ? ' asked' : ''}`}>
                     <td>
                       <button type="button" className="link" onClick={() => edit(s)} title="Change this entry">
                         {s.name}

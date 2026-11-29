@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Todo } from './Todo'
@@ -26,34 +26,38 @@ const screenWith = (item: Record<string, unknown>) => ({
   done: [],
 })
 
-/** Shows the To do with this answer and opens its line; the rows under it, with the link to the screen. */
-const openLine = async (answer: ReturnType<typeof screenWith>) => {
+/** Shows the To do with this answer: the cards of its one kind of waiting work, each a link to what it opens. */
+const cardsOf = async (answer: ReturnType<typeof screenWith>) => {
   get.mockImplementation((url: string) => Promise.resolve({ data: url === '/todo' ? answer : [] }))
   render(
     <MemoryRouter>
       <Todo />
     </MemoryRouter>,
   )
-  fireEvent.click(await screen.findByRole('button', { name: /Medicines due now or overdue/ }))
-  return screen.getByText('Open the screen to do this').closest('.todo-rows') as HTMLElement
+  const group = (await screen.findByRole('heading', { name: 'Inpatients' })).parentElement as HTMLElement
+  return Array.from(group.querySelectorAll<HTMLAnchorElement>('li.todo-card > a'))
 }
+const said = (card: HTMLAnchorElement) => card.querySelector('strong')?.textContent
 
-describe('the To do line of waiting work', () => {
-  it('says no "and N more" when every row is shown, though it counts more medicines than beds', async () => {
-    // Two beds with three medicines each: six to give, both beds listed.
-    const rows = await openLine(screenWith({ count: 6, rows: [bed(1), bed(2)], more: 0 }))
-    expect(within(rows).getAllByRole('link').map((a) => a.textContent)).toEqual(['Ward A · Bed 1 · Sample Patient 1', 'Ward A · Bed 2 · Sample Patient 2', 'Open the screen to do this'])
-    expect(rows.textContent).not.toMatch(/more/)
+describe('the To do cards of waiting work', () => {
+  it('ends in no "and N more" card when every row is shown, though it counts more medicines than beds', async () => {
+    // Two beds with three medicines each: six to give, both beds listed, each card opening that patient's chart.
+    const cards = await cardsOf(screenWith({ count: 6, rows: [bed(1), bed(2)], more: 0 }))
+    expect(cards.map(said)).toEqual(['Ward A · Bed 1 · Sample Patient 1', 'Ward A · Bed 2 · Sample Patient 2'])
+    expect(cards.map((a) => a.getAttribute('href'))).toEqual(['/ipd/1?tab=charts&part=medicines', '/ipd/2?tab=charts&part=medicines'])
   })
 
-  it('says how many rows were left out, as the server counted them', async () => {
-    // Ten beds with four medicines each: forty to give, eight beds listed and two left out.
-    const rows = await openLine(screenWith({ count: 40, rows: [1, 2, 3, 4, 5, 6, 7, 8].map(bed), more: 2 }))
-    expect(within(rows).getByText(/^and 2 more\./)).toBeTruthy()
+  it('says how many rows were left out, as the server counted them, on a card for the Ward view', async () => {
+    // Twenty-seven beds with two medicines each: fifty-four to give, twenty-five beds listed and two left out.
+    const cards = await cardsOf(screenWith({ count: 54, rows: Array.from({ length: 25 }, (_, i) => bed(i + 1)), more: 2 }))
+    expect(cards).toHaveLength(26)
+    const last = cards[cards.length - 1]
+    expect(said(last)).toBe('and 2 more')
+    expect(last.getAttribute('href')).toBe('/ipd?view=ward')
   })
 
   it('says nothing of rows left out when the server does not say', async () => {
-    const rows = await openLine(screenWith({ count: 9, rows: [bed(1)] }))
-    expect(rows.textContent).not.toMatch(/more/)
+    const cards = await cardsOf(screenWith({ count: 9, rows: [bed(1)] }))
+    expect(cards.map(said)).toEqual(['Ward A · Bed 1 · Sample Patient 1'])
   })
 })

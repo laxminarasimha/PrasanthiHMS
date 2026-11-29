@@ -9,6 +9,8 @@ import { PAYMENT_CLASS, PAYMENT_LABEL, PAY_MODES, RUN_CLASS, RUN_LABEL, inr, pay
 import { saveFile, usePasswordAgain } from './sensitiveStep'
 import { addMonths, hours, thisMonth } from './shared'
 import { WorkforceTabs } from './WorkforceTabs'
+import { ask } from '../questions'
+import { PanelClose, SidePanel } from '../components/SidePanel'
 
 /** Payroll: the runs month by month, and one run worked through from draft to paid. */
 export function WorkforcePayroll() {
@@ -139,7 +141,7 @@ function RunPage({ id, onBack, onOpen }: { id: number; onBack: () => void; onOpe
   const [slip, setSlip] = useState<number | null>(null)
   // Whoever finalises says they have looked at the points that do not stop a payroll. Unticked again whenever the run changes.
   const [looked, setLooked] = useState(false)
-  const { run: withPassword, ask } = usePasswordAgain()
+  const { run: withPassword, ask: passwordAsk } = usePasswordAgain()
 
   useEffect(() => {
     api
@@ -209,7 +211,7 @@ function RunPage({ id, onBack, onOpen }: { id: number; onBack: () => void; onOpe
               className="btn primary"
               disabled={busy || stops.length > 0 || (looks.length > 0 && !looked)}
               title={held ?? (looks.length > 0 && !looked ? 'Tick that you have looked at each point below first' : undefined)}
-              onClick={() => window.confirm(`Finalise the payroll for ${run.period_name}?\n\nAfter this nothing in it can be changed. A mistake can only be put right by reversing the whole run.`) && void send(() => withPassword(post('finalise', { checked: looked })), 'Finalised. The payslips are numbered and can be printed, and salaries can be recorded as paid.')}
+              onClick={async () => (await ask({ title: `Finalise the payroll for ${run.period_name}?`, body: 'After this nothing in it can be changed. A mistake can only be put right by reversing the whole run.', yes: 'Finalise the payroll', danger: true })) && void send(() => withPassword(post('finalise', { checked: looked })), 'Finalised. The payslips are numbered and can be printed, and salaries can be recorded as paid.')}
             >
               Finalise
             </button>
@@ -450,7 +452,7 @@ function RunPage({ id, onBack, onOpen }: { id: number; onBack: () => void; onOpe
             </button>
           </p>
         )}
-        <PasswordAgain ask={ask} />
+        <PasswordAgain ask={passwordAsk} />
       </section>
       {slip && <SlipPanel key={slip} id={slip} run={run} onClose={() => setSlip(null)} onChanged={setRun} />}
     </div>
@@ -547,15 +549,13 @@ function SlipPanel({ id, run, onClose, onChanged }: { id: number; run: RunDetail
     )
 
   return (
-    <aside className="card panel">
+    <SidePanel className="card panel" onClose={onClose}>
       <div className="panel-head">
         <div>
           <h2>{slip?.employee?.name ?? 'Payslip'}</h2>
           <span className="muted">{[slip?.slip_no ?? (slip && !slip.final ? 'Draft' : ''), slip?.period_name].filter(Boolean).join(' · ')}</span>
         </div>
-        <button type="button" className="btn ghost" onClick={onClose}>
-          Close
-        </button>
+        <PanelClose />
       </div>
       {failed && <div className="form-error">{failed}</div>}
       {!slip && !failed && <p className="loading">Loading the payslip…</p>}
@@ -641,6 +641,6 @@ function SlipPanel({ id, run, onClose, onChanged }: { id: number; run: RunDetail
           )}
         </>
       )}
-    </aside>
+    </SidePanel>
   )
 }

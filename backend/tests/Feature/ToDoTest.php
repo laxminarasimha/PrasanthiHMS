@@ -151,12 +151,16 @@ class ToDoTest extends TestCase
         $desk = $this->items($this->getJson('/api/todo')->json());
         $this->assertSame(1, $desk['front_desk.desk_dues']['count']);
         $this->assertStringContainsString(Bill::find($visit['bills'][0]['id'])->bill_no, $desk['front_desk.desk_dues']['rows'][0]['text']);
+        // The line opens the bill itself, with the money to collect on it.
+        $this->assertSame("/front-desk/bills?open={$visit['bills'][0]['id']}", $desk['front_desk.desk_dues']['rows'][0]['to']);
         $this->assertSame([], array_filter(array_keys($desk), fn ($key) => str_starts_with($key, 'pharmacy.') || str_starts_with($key, 'doctor.')));
 
         Sanctum::actingAs(User::factory()->create(['role' => 'lab_tech']));
         $lab = $this->items($this->getJson('/api/todo')->json());
         $this->assertSame(1, $lab['lab.samples']['count']);
         $this->assertStringContainsString('CBP', $lab['lab.samples']['rows'][0]['detail']);
+        // The card opens the order itself, where its sample is marked collected (ordered today, so no day is named).
+        $this->assertMatchesRegularExpression('#^/lab\?open=\d+$#', $lab['lab.samples']['rows'][0]['to']);
         $this->assertSame([], array_filter(array_keys($lab), fn ($key) => ! str_starts_with($key, 'lab.') && ! str_starts_with($key, 'office.')));
 
         // Once the bill is paid it leaves the desk's list by itself.
@@ -169,5 +173,24 @@ class ToDoTest extends TestCase
             Sanctum::actingAs(User::factory()->create(['role' => $role]));
             $this->getJson('/api/todo')->assertOk()->assertJsonStructure(['today', 'can_give', 'waiting', 'tasks', 'done']);
         }
+    }
+
+    public function test_each_line_opens_the_record_it_is_about_not_only_its_screen(): void
+    {
+        $doctor = User::factory()->create(['role' => 'doctor']);
+        $patient = Patient::factory()->create(['name' => 'Sample Yesterday Patient']);
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+        $this->travelTo(today()->subDay()->setTime(10, 0));
+        $visit = $this->postJson('/api/appointments', [
+            'patient_id' => $patient->id, 'doctor_id' => $doctor->id, 'scheduled_at' => now()->format('Y-m-d H:i'), 'status' => 'arrived',
+            'service_id' => Service::factory()->create(['price' => 200])->id,
+        ])->assertCreated()->json();
+        $this->travelBack();
+
+        $admin = $this->items($this->getJson('/api/todo')->assertOk()->json());
+        // Yesterday's unpaid bill: the bill, open. Yesterday's accounts: the day close, on that day.
+        $this->assertSame("/front-desk/bills?open={$visit['bills'][0]['id']}", $admin['front_desk.desk_old_dues']['rows'][0]['to']);
+        $this->assertSame('/reports?tab=close&day='.today()->subDay()->toDateString(), $admin['office.day_close']['rows'][0]['to']);
+        $this->assertSame('/reports?tab=close', $admin['office.day_close']['to']);
     }
 }

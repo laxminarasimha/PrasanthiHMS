@@ -1,9 +1,10 @@
-import { act, cleanup, renderHook } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { createElement, type ReactNode } from 'react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ARRIVED, TAPPED, getsNotices, inWords, noticesFor, ownPage, useNotice, useOpenFromNotice } from './notices'
 import { setUnsaved } from './unsaved'
+import { AskHost } from './components/AskHost'
 import type { User } from './types'
 
 const person = (over: Partial<User> = {}) => ({ id: 7, name: 'Sample Nurse', role: 'nurse', ...over }) as User
@@ -117,16 +118,21 @@ describe('a notice tapped while the app is open', () => {
     expect(ownPage('//elsewhere.example')).toBe(false)
   })
 
-  it('asks first when something typed is not saved, and staying keeps the person where they are', () => {
+  it('asks first, in the app’s own box, when something typed is not saved; staying keeps the person where they are', async () => {
     const app = openApp()
+    render(createElement(AskHost))
     setUnsaved('The visit notes are not saved yet. Leave without saving them?')
-    const ask = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const browser = vi.spyOn(window, 'confirm')
     act(() => tap('/todo'))
-    expect(ask).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText('Leave without saving them?')).toBeTruthy()
+    expect(screen.getByText('The visit notes are not saved yet.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Stay here' }))
+    await waitFor(() => expect(screen.queryByText('Leave without saving them?')).toBeNull())
     expect(app.result.current.pathname).toBe('/doctor')
 
-    ask.mockReturnValue(true)
     act(() => tap('/todo'))
-    expect(app.result.current.pathname).toBe('/todo')
+    fireEvent.click(await screen.findByRole('button', { name: 'Leave without saving' }))
+    await waitFor(() => expect(app.result.current.pathname).toBe('/todo'))
+    expect(browser).not.toHaveBeenCalled()
   })
 })

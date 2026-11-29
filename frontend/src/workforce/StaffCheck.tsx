@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { api, fieldErrors } from '../api'
 import { PersonLink } from './PersonLink'
 import { WorkforceTabs } from './WorkforceTabs'
+import { ask, type Question } from '../questions'
 
 type Person = { id: number; name: string; employee_no: string; phone: string | null; designation: string | null }
 type Login = { id: number; name: string; role: string; phone: string | null; email: string | null; is_active: boolean }
@@ -46,8 +47,8 @@ export function StaffCheck() {
   useEffect(load, [load])
 
   /** Does one thing, says what was done, and reads the list afresh. */
-  const act = async (work: () => Promise<string>, ask?: string) => {
-    if (ask && !window.confirm(ask)) return
+  const act = async (work: () => Promise<string>, question?: Question) => {
+    if (question && !(await ask(question))) return
     setBusy(true)
     setNotice('')
     setFailed('')
@@ -72,7 +73,7 @@ export function StaffCheck() {
   // The starting PINs just made for everyone who had no login: shown once, to print or copy and hand out.
   const [sheet, setSheet] = useState<{ given: { name: string; employee_no: string; mobile: string; starting_pin: string }[]; skipped: { name: string; employee_no: string; why: string }[] } | null>(null)
   const giveAll = async () => {
-    if (!check || !window.confirm(`Give a login to all ${check.without_login.length} staff who have none? Each will sign in with their mobile number and a starting PIN, and will see only their own attendance, leave and payslips.`)) return
+    if (!check || !(await ask({ title: `Give a login to all ${check.without_login.length} staff who have none?`, body: 'Each will sign in with their mobile number and a starting PIN, and will see only their own attendance, leave and payslips.', yes: 'Give them logins' }))) return
     setBusy(true)
     setFailed('')
     try {
@@ -102,7 +103,7 @@ export function StaffCheck() {
             <button className="btn" onClick={() => window.print()}>
               Print
             </button>
-            <button className="btn primary" onClick={() => window.confirm('Close the list? The PINs cannot be shown again; a forgotten one is replaced from the person’s page.') && setSheet(null)}>
+            <button className="btn primary" onClick={async () => (await ask({ title: 'Close the list of PINs?', body: 'The PINs cannot be shown again; a forgotten one is replaced from the person’s page.', yes: 'Close the list', danger: true })) && setSheet(null)}>
               Done
             </button>
           </div>
@@ -202,12 +203,12 @@ export function StaffCheck() {
                 <p className="muted">Join each login to the person it belongs to. If that person is not on the staff list yet, a staff record can be made from the login. Neither side's details are changed by joining.</p>
                 <div className="row gap-bottom">
                   {certain.length > 0 && (
-                    <button className="btn primary" disabled={busy} onClick={() => void act(() => join(certain.map((l) => ({ user_id: l.id, employee_id: l.match!.id }))), `Join these ${certain.length} logins to the staff shown beside them?`)}>
+                    <button className="btn primary" disabled={busy} onClick={() => void act(() => join(certain.map((l) => ({ user_id: l.id, employee_id: l.match!.id }))), { title: `Join these ${certain.length} logins to the staff shown beside them?`, yes: 'Join them' })}>
                       Join all {certain.length} certain matches
                     </button>
                   )}
                   {rest.length > 0 && (
-                    <button className="btn" disabled={busy} onClick={() => void act(() => create(rest.map((l) => l.id)), `Make a staff record for each of the ${rest.length} logins that have no match? Each takes the login's name, mobile and gender, and nothing else.`)}>
+                    <button className="btn" disabled={busy} onClick={() => void act(() => create(rest.map((l) => l.id)), { title: `Make a staff record for each of the ${rest.length} logins that have no match?`, body: "Each takes the login's name, mobile and gender, and nothing else.", yes: 'Make the staff records' })}>
                       Make staff records for the {rest.length} with no match
                     </button>
                   )}
@@ -262,7 +263,7 @@ export function StaffCheck() {
                             <Link className="link" to={`/workforce/staff?login=${l.id}`} title="Its role, password and whether it is open">
                               Open login
                             </Link>
-                            <button className="link" disabled={busy} title="A login for a screen on the wall, such as the waiting-room board, which is not a member of staff" onClick={() => void act(() => screen(l.id, true), `Mark “${l.name}” as a shared screen, not a member of staff?`)}>
+                            <button className="link" disabled={busy} title="A login for a screen on the wall, such as the waiting-room board, which is not a member of staff" onClick={() => void act(() => screen(l.id, true), { title: `Mark “${l.name}” as a shared screen, not a member of staff?`, yes: 'Mark as a shared screen' })}>
                               Not a person
                             </button>
                           </td>
@@ -363,7 +364,7 @@ export function StaffCheck() {
                 </h2>
                 <p className="muted">They are on the staff list as a consultant, or written as "Dr", but cannot be chosen for an appointment, an admission or a consultant's visit until they are on the hospital's list of doctors. They do not need a login for it. A consultant added from now on is put on the list as they are added.</p>
                 <div className="row gap-bottom">
-                  <button className="btn primary" disabled={busy} onClick={() => void act(() => toDoctors(check.consultants_not_doctors!), `Put these ${check.consultants_not_doctors!.length} on the doctors' list?`)}>
+                  <button className="btn primary" disabled={busy} onClick={() => void act(() => toDoctors(check.consultants_not_doctors!), { title: `Put these ${check.consultants_not_doctors!.length} on the doctors' list?`, yes: "Put them on the doctors' list" })}>
                     Put all {check.consultants_not_doctors!.length} on the doctors' list
                   </button>
                 </div>

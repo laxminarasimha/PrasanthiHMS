@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import { useAuth } from '../auth'
 import { DoctorTabs } from '../components/DoctorTabs'
@@ -10,6 +10,7 @@ import { PatientLink } from '../components/PatientLink'
 import { useNotice } from '../notices'
 import { DoctorLink } from '../components/DoctorLink'
 import { FromApp } from '../components/FromApp'
+import { dayIn, useKeptInAddress } from '../rangeInAddress'
 
 /** Minutes since the patient arrived, shown only while they are still waiting. */
 function waiting(entry: QueueEntry, now: number) {
@@ -21,12 +22,15 @@ function waiting(entry: QueueEntry, now: number) {
 export function DoctorQueue() {
   const { user } = useAuth()
   const isDoctor = user?.role === 'doctor'
-  const [date, setDate] = useState(today())
-  const [doctorId, setDoctorId] = useState('')
+  // The day, doctor and search open as the address has them, so Back from a visit and a refresh keep the view.
+  const [params] = useSearchParams()
+  const [date, setDate] = useState(() => dayIn(params) ?? today())
+  const [doctorId, setDoctorId] = useState(() => params.get('doctor') ?? '')
   const [doctors, setDoctors] = useState<Doctor[]>([])
   const [queue, setQueue] = useState<QueueEntry[] | null>(null)
   const [now, setNow] = useState(() => Date.now())
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useState(() => params.get('q') ?? '')
+  useKeptInAddress({ day: date === today() ? '' : date, doctor: doctorId, q: search })
   const [notice, setNotice] = useState('')
   const [reps, setReps] = useState<string[]>([])
   const navigate = useNavigate()

@@ -5,6 +5,7 @@ import { PharmacyTabs } from '../../components/PharmacyTabs'
 import { expiryLabel, longDate, rupees, today } from '../../format'
 import type { StockBatch, StockReturn, Stockist } from '../../types'
 import { StockistLink } from '../../components/RecordLinks'
+import { PanelClose, SidePanel } from '../../components/SidePanel'
 
 /** Stock sent back to a stockist: expired, damaged or excess. */
 export function PharmacyStockReturns() {
@@ -175,12 +176,10 @@ export function PharmacyStockReturns() {
             </div>
           </section>
           {viewing && (
-            <aside className="card panel wide">
+            <SidePanel className="card panel wide" onClose={() => setViewing(null)}>
               <div className="panel-head">
                 <h2>Return {viewing.return_no}</h2>
-                <button className="btn ghost" onClick={() => setViewing(null)}>
-                  Close
-                </button>
+                <PanelClose />
               </div>
               <table className="compact">
                 <thead>
@@ -208,7 +207,7 @@ export function PharmacyStockReturns() {
                 <dt className="strong">Credit value (cost + GST)</dt>
                 <dd className="strong">{rupees(viewing.total)}</dd>
               </dl>
-            </aside>
+            </SidePanel>
           )}
         </div>
       )}

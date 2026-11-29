@@ -7,6 +7,7 @@ import { PAPER_KINDS, paperStage } from '../components/PastRecords'
 import type { Paper, Reading } from '../components/PastRecords'
 import { clock, fullName, longDate, today } from '../format'
 import { setUnsaved } from '../unsaved'
+import { ask } from '../questions'
 
 type Medicine = { name: string; dose: string; frequency: string; duration: string; instructions: string }
 type Result = { test: string; parameter: string; value: string; unit: string; reference_range: string }
@@ -217,14 +218,14 @@ export function PastRecordCheck() {
   }
   const file = () => run('file', () => api.post(`/past-records/${paper.id}/file`, payload()), filed ? 'Corrections saved.' : 'Filed in the patient’s record.')
   const readHere = () => run('marker', () => api.post(`/past-records/${paper.id}/read`, { engine: 'marker' }), 'Sent to the reading computer.', false)
-  const readWithAi = () => {
+  const readWithAi = async () => {
     const pages = paper.pages.length
-    if (!window.confirm(`Send ${pages === 1 ? 'this page' : `these ${pages} pages`} outside the hospital to the AI reading service?\n\nUse this for handwriting and pages the reading computer could not manage. The page is sent as it is, with whatever is written on it. The send is noted in the record log.`)) return
-    if (dirty && !window.confirm('The new reading will replace what is typed in the form now. Go on?')) return
+    if (!(await ask({ title: `Send ${pages === 1 ? 'this page' : `these ${pages} pages`} outside the hospital to the AI reading service?`, body: 'Use this for handwriting and pages the reading computer could not manage. The page is sent as it is, with whatever is written on it. The send is noted in the record log.', yes: 'Send to the AI service' }))) return
+    if (dirty && !(await ask({ title: 'Replace what is typed in the form?', body: 'The new reading will replace what is typed in the form now.', yes: 'Replace what is typed', danger: true }))) return
     void run('ai', () => api.post(`/past-records/${paper.id}/read`, { engine: 'ai' }), 'Read by AI. Check every line against the scan before filing.')
   }
   const remove = async () => {
-    if (!window.confirm(filed ? 'Remove this paper, its scan, and the test values filed from it? Lines it added to the health summary stay. This cannot be undone.' : 'Remove this paper and its scan? Use this only for a paper scanned by mistake.')) return
+    if (!(await ask(filed ? { title: 'Remove this paper, its scan, and the test values filed from it?', body: 'Lines it added to the health summary stay. This cannot be undone.', yes: 'Remove the paper', danger: true } : { title: 'Remove this paper and its scan?', body: 'Use this only for a paper scanned by mistake.', yes: 'Remove the paper', danger: true }))) return
     setBusy('remove')
     try {
       await api.delete(`/past-records/${paper.id}`)
@@ -288,7 +289,7 @@ export function PastRecordCheck() {
         {arrived && (
           <p className="notice">
             The reading has arrived.{' '}
-            <button type="button" className="link" onClick={() => window.confirm('Replace what is typed in the form with the reading?') && take(paper, true)}>
+            <button type="button" className="link" onClick={async () => (await ask({ title: 'Replace what is typed in the form with the reading?', yes: 'Use the reading', danger: true })) && take(paper, true)}>
               Use it in the form
             </button>
           </p>

@@ -3,12 +3,13 @@ import { NewMedicine } from '../../components/NewMedicine'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, fieldErrors } from '../../api'
-import { canLeave, UnsavedGuard } from '../../unsaved'
+import { leaveThen, UnsavedGuard } from '../../unsaved'
 import { useAuth } from '../../auth'
 import { SelectField, TextField } from '../../components/Field'
 import { PharmacyTabs } from '../../components/PharmacyTabs'
 import { PAYMENT_MODES, expiryLabel, longDate, modeLabel, rupees, today } from '../../format'
 import type { Medicine, PurchaseInvoice, PurchaseOrder, Stockist } from '../../types'
+import { PanelClose, SidePanel } from '../../components/SidePanel'
 
 type Line = {
   /** Set when the line is an existing batch on an invoice being corrected. */
@@ -502,7 +503,7 @@ export function PharmacyPurchases() {
         <form className="card" onSubmit={save} noValidate>
           <div className="toolbar">
             <h1 className="grow">{editing ? `Correct invoice ${editing.invoice_no}` : 'Add purchase invoice'}</h1>
-            <button type="button" className="btn ghost" onClick={() => canLeave() && setAdding(false)}>
+            <button type="button" className="btn ghost" onClick={() => leaveThen(() => setAdding(false))}>
               Cancel
             </button>
           </div>
@@ -790,7 +791,7 @@ export function PharmacyPurchases() {
           </section>
 
           {viewing && (
-            <aside className="card panel wide">
+            <SidePanel className="card panel wide" onClose={() => setViewing(null)}>
               <div className="panel-head">
                 <div>
                   <h2>Invoice {viewing.invoice_no}</h2>
@@ -807,9 +808,7 @@ export function PharmacyPurchases() {
                       Edit
                     </button>
                   )}
-                  <button className="btn ghost" onClick={() => setViewing(null)}>
-                    Close
-                  </button>
+                  <PanelClose />
                 </div>
               </div>
               {viewing.order && <p className="muted small">Against purchase order {viewing.order.order_no}.</p>}
@@ -939,7 +938,7 @@ export function PharmacyPurchases() {
                 </ul>
               )}
               {viewing.remarks && <p className="muted">{viewing.remarks}</p>}
-            </aside>
+            </SidePanel>
           )}
         </div>
       )}

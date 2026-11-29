@@ -4,6 +4,7 @@ import { api, fieldErrors } from '../../api'
 import { useAuth } from '../../auth'
 import { PharmacyTabs } from '../../components/PharmacyTabs'
 import { fullName, longDate, today } from '../../format'
+import { ask } from '../../questions'
 
 type Subscription = {
   id: number
@@ -36,7 +37,7 @@ export function PharmacySubscriptions() {
   useEffect(load, [load])
 
   const prepared = async (s: Subscription) => {
-    if (!window.confirm(`Mark the pack for ${s.patient.name} as made up? It will come due again next month.`)) return
+    if (!(await ask({ title: `Mark the pack for ${s.patient.name} as made up?`, body: 'It will come due again next month.', yes: 'Mark as made up' }))) return
     try {
       const res = await api.post<Subscription>(`/pharmacy/subscriptions/${s.id}/prepared`)
       setMessage({ text: `Done. ${s.patient.name}'s next pack is due on ${longDate(res.data.next_due_on)}.`, bad: false })

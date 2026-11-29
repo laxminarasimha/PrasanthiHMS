@@ -10,6 +10,7 @@ import { saveFile, usePasswordAgain } from './sensitiveStep'
 import { addMonths, monthName, thisMonth, type StaffBrief } from './shared'
 import { PersonLink } from './PersonLink'
 import { WorkforceTabs } from './WorkforceTabs'
+import { PanelClose, SidePanel } from '../components/SidePanel'
 
 type List = { can: { create: boolean; approve: boolean; let_go: boolean; export: boolean }; owed: { advances: number; amount: string }; waiting: number; rows: Advance[] }
 const SHOW: [string, string][] = [['open', 'Open'], ['requested', 'Waiting'], ['closed', 'Repaid'], ['all', 'All']]
@@ -268,15 +269,13 @@ function AdvancePanel({ id, onClose, onChanged }: { id: number; onClose: () => v
   }
 
   return (
-    <aside className="card panel">
+    <SidePanel className="card panel" onClose={onClose}>
       <div className="panel-head">
         <div>
           <h2>{a ? `${a.kind === 'loan' ? 'Loan' : 'Advance'} ${a.advance_no ?? ''}` : 'Advance'}</h2>
           <span className="muted">{a?.employee ? `${a.employee.name} · ${a.employee.employee_no}` : ''}</span>
         </div>
-        <button type="button" className="btn ghost" onClick={onClose}>
-          Close
-        </button>
+        <PanelClose />
       </div>
       {notice && <p className="notice">{notice}</p>}
       {failed && <div className="form-error">{failed}</div>}
@@ -450,6 +449,6 @@ function AdvancePanel({ id, onClose, onChanged }: { id: number; onClose: () => v
         </>
       )}
       <PasswordAgain ask={ask} />
-    </aside>
+    </SidePanel>
   )
 }

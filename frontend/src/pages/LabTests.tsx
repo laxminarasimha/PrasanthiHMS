@@ -6,6 +6,7 @@ import { LabTabs } from '../components/LabTabs'
 import { LabVersions } from '../components/LabVersions'
 import { rupees } from '../format'
 import type { LabCatalogueTest, LabParameter, LabRange, LabSettings } from '../types'
+import { PanelClose, SidePanel } from '../components/SidePanel'
 
 const emptyParameter = (is_heading = false): LabParameter => ({ name: '', is_heading, unit: '', reference_range: '', method: '' })
 const emptyRange = (): LabRange => ({ sex: null, age_from: null, age_to: null, age_unit: 'years', range: '' })
@@ -343,12 +344,10 @@ export function LabTests() {
       </section>
 
       {editing && (
-        <form className="card panel wide template-editor" onSubmit={save} noValidate>
+        <SidePanel as="form" className="card panel wide template-editor" onSubmit={save} noValidate onClose={() => setEditing(null)}>
           <div className="panel-head">
             <h2>{editing === 'new' ? (form.kind === 'text' ? 'Add written report' : 'Add test') : editing.name}</h2>
-            <button type="button" className="btn ghost" onClick={() => setEditing(null)}>
-              Close
-            </button>
+            <PanelClose />
           </div>
           <fieldset disabled={!canEdit}>
             <div className="grid">
@@ -489,7 +488,7 @@ export function LabTests() {
             </div>
           )}
           {editing !== 'new' && <LabVersions key={`${editing.id}-${editing.version}`} testId={editing.id} />}
-        </form>
+        </SidePanel>
       )}
     </div>
     </>

@@ -68,6 +68,8 @@ class InterlinkStageBTest extends TestCase
             'items' => [['stock_batch_id' => $batch->id, 'quantity' => 6]]])->assertCreated();
 
         $page = $this->getJson("/api/pharmacy/medicines/{$paracetamol->id}/page")->assertOk()
+            // Everything the medicine's own Edit window shows, so saving from it keeps what it does not change.
+            ->assertJsonStructure(['medicine' => ['sub_category', 'ved', 'sde', 'fsn', 'preferred_stockist_id']])
             ->assertJsonPath('medicine.name', 'Sample Para 650')->assertJsonPath('on_shelf', 94)->assertJsonPath('batches.0.batch_no', 'PB1')->assertJsonPath('batches.0.rack_no', 'R2')
             ->assertJsonPath('suppliers.0.name', 'Sample Pharma Distributors')->assertJsonPath('suppliers.0.last_rate', 30)->assertJsonPath('purchases.0.invoice_no', 'INV-77')
             ->assertJsonPath('sales.month.units', 6)->assertJsonPath('sales.recent.0.patient_id', $patient->id)

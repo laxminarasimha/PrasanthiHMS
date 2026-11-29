@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { api } from '../api'
 import { useAuth } from '../auth'
@@ -6,6 +6,7 @@ import { AppAccountBox } from '../components/AppAccountBox'
 import { DepositBox } from '../components/DepositBox'
 import { PastRecordsPanel } from '../components/PastRecords'
 import { PatientDocuments } from '../components/PatientDocuments'
+import { PatientDetailsForm } from '../components/PatientDetailsForm'
 import { AttachmentsPanel } from '../components/FrontDeskPanels'
 import { ADMISSION_STATUS, STATUS_LABELS, bedName, careOf, clock, fullName, longDate, nowLocal, rupees, settlement, stampDate } from '../format'
 import type { PatientOverview } from '../types'
@@ -59,10 +60,14 @@ export function PatientDashboard() {
   const { id } = useParams()
   const { user } = useAuth()
   const [data, setData] = useState<PatientOverview | null>(null)
+  // The patient's details are changed here, in a window over this page, and the page then shows them at once.
+  const [editing, setEditing] = useState(false)
+  const [notice, setNotice] = useState('')
 
-  useEffect(() => {
+  const load = useCallback(() => {
     api.get<PatientOverview>(`/patients/${id}/overview`).then((res) => setData(res.data))
   }, [id])
+  useEffect(load, [load])
 
   // A link can name the part of the page it is about: a name clicked on a money screen opens at the bills,
   // one from the old-papers list at the scanning section.
@@ -122,15 +127,35 @@ export function PatientDashboard() {
               {p.occupation ? ` · ${p.occupation}` : ''}
             </span>
           </div>
-          <Link className="btn" to={`/patients?edit=${p.id}`}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              setNotice('')
+              setEditing(true)
+            }}
+          >
             {p.is_temporary ? 'Complete registration' : 'Edit details'}
-          </Link>
+          </button>
           {(user?.can_view_clinical ?? (user?.can_consult || user?.can_run_lab)) && (
             <Link className="btn" to={`/patients/${p.id}/history`}>
               Case history and test trends
             </Link>
           )}
         </div>
+        {notice && <p className="notice">{notice}</p>}
+        {editing && (
+          <PatientDetailsForm
+            patient={p}
+            as="popup"
+            onClose={() => setEditing(false)}
+            onSaved={(saved) => {
+              setEditing(false)
+              setNotice(`${saved.name}'s details were updated.`)
+              load()
+            }}
+          />
+        )}
 
         {p.allergies && (
           <p className="allergy-banner">

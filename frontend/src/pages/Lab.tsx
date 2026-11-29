@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLoadOnChange } from '../loading'
 import { api, fieldErrors } from '../api'
-import { canLeave } from '../unsaved'
+import { leaveThen } from '../unsaved'
 import { useAuth } from '../auth'
 import { BillPanel } from '../components/BillPanel'
 import { LabDay } from '../components/LabDay'
@@ -10,8 +10,11 @@ import { LabResults } from '../components/LabResults'
 import { LabTabs } from '../components/LabTabs'
 import { clock, longDate, rupees, settlement, STAGE_CLASS, STAGE_LABEL, today } from '../format'
 import { earliestStep, STEP_CLASS, STEP_LABEL, stepOf, STEPS, type Step } from './labSteps'
-import type { LabCatalogueTest, LabOrder, LabPackage, LabSettings, Service } from '../types'
+import type { LabCatalogueTest, LabOrder, LabPackage, LabSettings, Patient, Service } from '../types'
 import { testLabel } from '../labName'
+import { useSearchParams } from 'react-router-dom'
+import { dayIn, useKeptInAddress } from '../rangeInAddress'
+import { PatientLink } from '../components/PatientLink'
 
 /** `day` is the window with all of one patient's orders of a day; its key names the patient and the day. */
 type Panel = { kind: 'new' } | { kind: 'results'; orderId: number } | { kind: 'bill'; billId: number } | { kind: 'day'; key: string } | null
@@ -22,37 +25,54 @@ const span = (minutes: number) => (minutes < 60 ? `${minutes} min` : minutes < 1
 export function Lab() {
   const { user } = useAuth()
   const canRun = Boolean(user?.can_run_lab)
-  const [date, setDate] = useState(today())
-  const [query, setQuery] = useState('')
+  // The day, search and step open as the address has them, so Back from a patient and a refresh keep the view.
+  const [params] = useSearchParams()
+  const [date, setDate] = useState(() => dayIn(params) ?? today())
+  const [query, setQuery] = useState(() => params.get('q') ?? '')
+  // Opened for one patient (?patient=<id>, from the front desk or the patient's page): only their orders, on every day,
+  // under a banner naming them. A patient who cannot be found shows a way back, never the whole lab's list instead.
+  const [patientId, setPatientId] = useState(() => Number(params.get('patient')) || null)
+  // What was found for which patient: null where no such patient exists.
+  const [found, setFound] = useState<{ id: number; patient: Patient | null } | null>(null)
+  useEffect(() => {
+    if (!patientId) return
+    api
+      .get<Patient>(`/patients/${patientId}`)
+      .then((res) => setFound({ id: patientId, patient: res.data }))
+      .catch(() => setFound({ id: patientId, patient: null }))
+  }, [patientId])
+  const forPatient = patientId && found?.id === patientId ? found.patient : null
+  const patientMissing = Boolean(patientId) && found?.id === patientId && found.patient === null
   const [orders, setOrders] = useState<LabOrder[] | null>(null)
   const [tests, setTests] = useState<LabCatalogueTest[]>([])
   const [services, setServices] = useState<Service[]>([])
   const [packages, setPackages] = useState<LabPackage[]>([])
   const [settings, setSettings] = useState<LabSettings | null>(null)
   const approval = Boolean(settings?.approval_required)
-  const [step, setStep] = useState<Step | ''>('')
+  const [step, setStep] = useState<Step | ''>(() => ((STEPS as string[]).indexOf(params.get('step') ?? '') >= 0 ? (params.get('step') as Step) : ''))
   // Opened from an order number elsewhere (/lab?open=ID): that order's results, once.
   const [panel, setPanel] = useState<Panel>(() => {
     const asked = Number(new URLSearchParams(window.location.search).get('open'))
     return asked > 0 ? { kind: 'results', orderId: asked } : null
   })
   const [notice, setNotice] = useState('')
-  useEffect(() => {
-    if (window.location.search.includes('open=')) window.history.replaceState(null, '', window.location.pathname)
-  }, [])
+  // "open" is asked once and then taken out of the address, so a refresh does not open the order again.
+  useKeptInAddress({ open: '', patient: patientId ? String(patientId) : '', day: date === today() ? '' : date, q: query, step })
   const [busy, setBusy] = useState(0)
   // The time the list was last fetched: waiting times are counted up to it.
   const [asOf, setAsOf] = useState(0)
   const searchBox = useRef<HTMLInputElement>(null)
 
-  const searching = query.trim().length >= 2
+  const searching = !patientId && query.trim().length >= 2
 
   const load = useCallback(() => {
-    api.get<LabOrder[]>('/lab/orders', { params: searching ? { q: query.trim() } : { date } }).then((res) => {
+    // Nothing is asked for a patient who could not be found: the lab's list is not shown in their place.
+    if (patientMissing) return
+    api.get<LabOrder[]>('/lab/orders', { params: patientId ? { patient_id: patientId, list: 1 } : searching ? { q: query.trim() } : { date } }).then((res) => {
       setOrders(res.data)
       setAsOf(Date.now())
     })
-  }, [date, query, searching])
+  }, [date, query, searching, patientId, patientMissing])
 
   // At once when the screen opens; after a short pause when the day or the search changes.
   useLoadOnChange(load)
@@ -121,15 +141,57 @@ export function Lab() {
     <LabTabs />
     <div className="split">
       <section className={`card lab-list ${panel && panel.kind !== 'day' ? 'beside-panel' : ''}`}>
+        {patientId ? (
+          <div className="context-banner" role="region" aria-label="The patient this list is for">
+            <div>
+              <span className="context-banner-label">Lab orders for</span>
+              {forPatient ? (
+                <strong>
+                  <PatientLink id={forPatient.id}>{forPatient.name}</PatientLink>{' '}
+                  <span className="muted">
+                    · {forPatient.uhid} · {forPatient.age_label} / {forPatient.gender.charAt(0).toUpperCase()}
+                  </span>
+                </strong>
+              ) : (
+                <strong className="muted">{patientMissing ? 'Patient not found' : 'Loading the patient…'}</strong>
+              )}
+              <small className="muted">Every day’s orders for this patient only.</small>
+            </div>
+            <button type="button" className="btn ghost" onClick={() => leaveThen(() => { setPanel(null); setPatientId(null) })}>
+              Show all patients
+            </button>
+          </div>
+        ) : null}
+        {patientMissing ? (
+          <div className="context-missing">
+            <p>
+              <strong>This patient could not be found.</strong> The link may be old, or the patient may have been merged into another record. Nothing is shown in their place.
+            </p>
+            <div className="row wrap">
+              <button type="button" className="btn ghost" onClick={() => window.history.back()}>
+                Go back
+              </button>
+              <button type="button" className="btn" onClick={() => setPatientId(null)}>
+                Show the lab’s list
+              </button>
+            </div>
+          </div>
+        ) : (
+        <>
         <div className="toolbar">
           <h1>Lab</h1>
-          <input type="date" className="date" value={date} disabled={searching} onChange={(e) => setDate(e.target.value || today())} aria-label="Day" />
-          {date !== today() && !searching && (
-            <button className="btn ghost" onClick={() => setDate(today())}>
-              Today
-            </button>
+          {!patientId && (
+            <>
+              <input type="date" className="date" value={date} disabled={searching} onChange={(e) => setDate(e.target.value || today())} aria-label="Day" />
+              {date !== today() && !searching && (
+                <button className="btn ghost" onClick={() => setDate(today())}>
+                  Today
+                </button>
+              )}
+              <input ref={searchBox} className="search" type="search" placeholder="Find reports by patient name, mobile, ID or order no. (all dates) — press /" value={query} onChange={(e) => setQuery(e.target.value)} />
+            </>
           )}
-          <input ref={searchBox} className="search" type="search" placeholder="Find reports by patient name, mobile, ID or order no. (all dates) — press /" value={query} onChange={(e) => setQuery(e.target.value)} />
+          {patientId && <span className="grow" />}
           <button
             className="btn primary"
             onClick={() => {
@@ -179,7 +241,9 @@ export function Lab() {
                 const many = list.length > 1
                 // One order opens its results as before; several open the patient's window with all of them.
                 const isOpen = many ? panel?.kind === 'day' && panel.key === key : panel?.kind === 'results' && panel.orderId === o.id
-                const open = () => isOpen || (canLeave() && setPanel(many ? { kind: 'day', key } : { kind: 'results', orderId: o.id }))
+                const open = () => {
+                  if (!isOpen) leaveThen(() => setPanel(many ? { kind: 'day', key } : { kind: 'results', orderId: o.id }))
+                }
                 const items = list.flatMap((order) => order.items)
                 const done = items.map((i) => i.reported_at).filter(Boolean).sort().pop()
                 const toCollect = list.filter((_, i) => each[i] === 'collect')
@@ -232,7 +296,7 @@ export function Lab() {
                     <td className="num col-bill" onClick={(e) => e.stopPropagation()}>
                       {bills.length > 0 && (
                         <>
-                          <button className="link" onClick={() => canLeave() && setPanel(many ? { kind: 'day', key } : { kind: 'bill', billId: bills[0].id })}>
+                          <button className="link" onClick={() => leaveThen(() => setPanel(many ? { kind: 'day', key } : { kind: 'bill', billId: bills[0].id }))}>
                             {rupees(total)}
                           </button>
                           <small className={`block ${due > 0 ? 'due' : 'settled'}`}>{many ? (due > 0 ? `${rupees(due)} due` : 'Paid') : settlement(bills[0].due, bills[0].moved_to_ipd, bills[0].total)}</small>
@@ -255,18 +319,21 @@ export function Lab() {
               })}
               {orders && shown.length === 0 && (
                 <tr className="empty">
-                  <td colSpan={6}>{searching ? 'No lab orders match this search.' : step && rows.length > 0 ? `Nothing is waiting under "${STEP_LABEL[step]}".` : 'No lab orders for this day.'}</td>
+                  <td colSpan={6}>{patientId ? 'No lab orders for this patient.' : searching ? 'No lab orders match this search.' : step && rows.length > 0 ? `Nothing is waiting under "${STEP_LABEL[step]}".` : 'No lab orders for this day.'}</td>
                 </tr>
               )}
             </tbody>
           </table>
         </div>
+        </>
+        )}
       </section>
 
       {panel?.kind === 'new' && (
         <LabOrderForm
           tests={tests}
           packages={packages}
+          patient={forPatient ?? undefined}
           onClose={() => setPanel(null)}
           onCreated={(order) => {
             setDate(today())
@@ -278,7 +345,7 @@ export function Lab() {
           }}
         />
       )}
-      {panel?.kind === 'results' && <LabResults key={panel.orderId} orderId={panel.orderId} onClose={() => canLeave() && setPanel(null)} onChange={load} />}
+      {panel?.kind === 'results' && <LabResults key={panel.orderId} orderId={panel.orderId} onClose={() => leaveThen(() => setPanel(null))} onChange={load} />}
       {panel?.kind === 'bill' && <BillPanel key={panel.billId} billId={panel.billId} services={services} onClose={() => setPanel(null)} onChange={load} />}
       {dayOrders && (
         <LabDay

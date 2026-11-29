@@ -7,6 +7,8 @@ import type { LabOrder, LabOrderFile, LabOrderItem, LabSettings } from '../types
 import { flagFor } from './labFlag'
 import { PatientLink } from './PatientLink'
 import { testLabel } from '../labName'
+import { ask } from '../questions'
+import { PanelClose, SidePanel } from './SidePanel'
 
 type Props = {
   orderId: number
@@ -81,7 +83,12 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
     api.get<LabSettings>('/lab/settings').then((res) => setSettings(res.data))
   }, [orderId])
 
-  if (!order) return <aside className="card panel wide">Loading results…</aside>
+  if (!order)
+    return (
+      <SidePanel className="card panel wide" panelRef={panel} onClose={onClose}>
+        Loading results…
+      </SidePanel>
+    )
 
   const toCollect = order.items.filter((item) => item.stage === 'booked').length
   const toApprove = order.items.filter((item) => item.stage === 'reported').length
@@ -167,7 +174,7 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
     window.open(URL.createObjectURL(res.data), '_blank')
   }
   const removeFile = async (f: LabOrderFile) => {
-    if (!window.confirm(`Remove "${f.title}" from this order?`)) return
+    if (!(await ask({ title: `Remove "${f.title}" from this order?`, yes: 'Remove the file', danger: true }))) return
     setOrder((await api.delete<LabOrder>(`/lab/files/${f.id}`)).data)
   }
   const tabular = tabularChoice ?? Boolean(settings?.tabular_print)
@@ -186,7 +193,7 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
   const printUrl = `/lab/orders/${order.id}/print${printQuery ? `?${printQuery}` : ''}`
 
   return (
-    <aside className="card panel wide" ref={panel}>
+    <SidePanel className="card panel wide" panelRef={panel} onClose={onClose}>
       <div className="panel-head">
         <div>
           <h2>Results · {order.order_no}</h2>
@@ -198,9 +205,7 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
           <a className="btn ghost" href={`/lab/orders/${order.id}/labels`} target="_blank" rel="noreferrer" title="A sticker for each sample tube: the patient, the order number and the tests">
             Sample labels
           </a>
-          <button type="button" className="btn ghost" onClick={onClose}>
-            Close
-          </button>
+          <PanelClose />
         </span>
       </div>
 
@@ -511,6 +516,6 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
         {fileError && <p className="form-error">{fileError}</p>}
         <p className="muted small">PDF or image, up to 10 MB. Files are kept with the order and are not part of the printed report.</p>
       </section>
-    </aside>
+    </SidePanel>
   )
 }

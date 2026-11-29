@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { canLeave, setUnsaved } from '../unsaved'
+import { setUnsaved } from '../unsaved'
 import { PatientDocuments } from '../components/PatientDocuments'
 import { IcdPicker, type IcdCode } from '../components/IcdPicker'
 import { HealthSummary } from '../components/HealthSummary'
@@ -15,6 +15,7 @@ import { clock, longDate, rupees, stampDate, stampTime, today } from '../format'
 import type { Consultation, DoctorLibrary, LabCatalogueTest, LabOrder, PhraseKind, PrescribedMedicine as Medicine, PrescriptionTemplate, RxGroup, Visit } from '../types'
 import { testLabel } from '../labName'
 import { LabOrderLink } from '../components/RecordLinks'
+import { ask } from '../questions'
 
 const VITALS = [
   { key: 'weight_kg', label: 'Weight (kg)' },
@@ -170,7 +171,8 @@ export function VisitPad() {
     const parts = [...document.querySelectorAll<HTMLElement>('.pad-section')]
     // A part counts as "here" from just below where a jump lands it: under the top bar and the pad's own header.
     const barHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--bar-h')) || 63
-    const landing = barHeight + (window.innerWidth <= 700 ? 56 : 150)
+    const head = document.querySelector<HTMLElement>('.pad-head')?.getBoundingClientRect().height
+    const landing = barHeight + (window.innerWidth <= 700 ? 56 : Math.round(head || 150) + 8)
     // The watcher only reports parts that have just come or gone, so the ones on screen are kept count of here.
     const onScreen = new Set<string>()
     const watcher = new IntersectionObserver(
@@ -186,6 +188,20 @@ export function VisitPad() {
       { rootMargin: `-${landing + 7}px 0px -45% 0px` },
     )
     parts.forEach((part) => watcher.observe(part))
+    return () => watcher.disconnect()
+  }, [padReady])
+
+  // How tall the pad's header is, for where a jump lands a part (scroll-margin-top in index.css): it changes with the
+  // width of the screen, the patient's allergies and whether the bar of parts takes one line or two.
+  useEffect(() => {
+    if (!padReady) return
+    const head = document.querySelector<HTMLElement>('.pad-head')
+    const card = head?.parentElement
+    if (!head || !card || typeof ResizeObserver === 'undefined') return
+    const measure = () => card.style.setProperty('--pad-head-h', `${Math.round(head.getBoundingClientRect().height)}px`)
+    measure()
+    const watcher = new ResizeObserver(measure)
+    watcher.observe(head)
     return () => watcher.disconnect()
   }, [padReady])
 
@@ -632,40 +648,50 @@ export function VisitPad() {
       <section className="card">
         {/* Stays at the top while the pad scrolls: who the patient is, saving, and a way to jump to any part. */}
         <div className="pad-head">
-          <div className="toolbar">
-            <Link className="btn ghost" to="/doctor" onClick={(e) => !canLeave() && e.preventDefault()}>
+          {/* Two rows: who the patient is and the saving, then the visit's details and the two ways out of it. */}
+          <div className="pad-top">
+            <Link className="btn ghost pad-back" to="/doctor">
               ← Queue
             </Link>
-            <div className="grow">
+            <div className="pad-who">
               <h1>
                 {visit.patient.name}{' '}
-                <small className="muted">
+                <small className="muted nowrap">
                   {visit.patient.age_label} / {visit.patient.gender.charAt(0).toUpperCase()}
                 </small>
               </h1>
-              <span className="muted">
-                {visit.patient.uhid} · {visit.patient.mobile}
-                {visit.patient.blood_group ? ` · ${visit.patient.blood_group}` : ''} · {visit.service?.name ?? 'Visit'} with {visit.doctor.name}, {longDate(visit.appointment.scheduled_at)}{' '}
-                {clock(visit.appointment.scheduled_at)}
-              </span>
+              {visit.patient.allergies && <span className="pill off">Allergic to {visit.patient.allergies}</span>}
+              {completed && <span className="pill ok">Completed</span>}
+              {!completed && visit.appointment.status === 'ongoing' && visit.appointment.awaiting_reports && <span className="pill status-arrived">Waiting for lab reports</span>}
             </div>
-            {visit.patient.allergies && <span className="pill off">Allergic to {visit.patient.allergies}</span>}
-            {completed && <span className="pill ok">Completed</span>}
-            {!completed && visit.appointment.status === 'ongoing' && visit.appointment.awaiting_reports && <span className="pill status-arrived">Waiting for lab reports</span>}
-            {canWrite && <span className={`save-state ${unsaved ? 'unsaved' : ''}`}>{saving ? 'Saving…' : unsaved ? 'Not saved yet' : visit.consultation ? 'All saved' : ''}</span>}
-            {visit.consultation && (
-              <a className="btn ghost" href={`/visits/${visit.appointment.id}/print`} target="_blank" rel="noreferrer">
-                Print
-              </a>
-            )}
-            {canWrite && (
-              <>
+            <div className="pad-acts">
+              {canWrite && <span className={`save-state ${unsaved ? 'unsaved' : ''}`}>{saving ? 'Saving…' : unsaved ? 'Not saved yet' : visit.consultation ? 'All saved' : ''}</span>}
+              {visit.consultation && (
+                <a className="btn ghost" href={`/visits/${visit.appointment.id}/print`} target="_blank" rel="noreferrer">
+                  Print
+                </a>
+              )}
+              {canWrite && (
                 <button type="button" className="btn ghost" disabled={saving} onClick={() => save('draft')} title="Ctrl + S">
                   {completed ? 'Save changes' : 'Save draft'}
                 </button>
-                {padEnd}
-              </>
-            )}
+              )}
+            </div>
+            {/* Each piece keeps its words together, so a narrow screen breaks the line between pieces, not inside one. */}
+            <p className="pad-info muted">
+              <span>{visit.patient.uhid}</span> · <span>{visit.patient.mobile}</span>
+              {visit.patient.blood_group ? (
+                <>
+                  {' '}
+                  · <span>{visit.patient.blood_group}</span>
+                </>
+              ) : null}{' '}
+              · <span>{visit.service?.name ?? 'Visit'} with {visit.doctor.name},</span>{' '}
+              <span>
+                {longDate(visit.appointment.scheduled_at)} {clock(visit.appointment.scheduled_at)}
+              </span>
+            </p>
+            {canWrite && padEnd && <div className="pad-end">{padEnd}</div>}
           </div>
           <nav className="pad-jump" aria-label="Parts of the visit pad">
             {jump.map((key) => (
@@ -875,7 +901,7 @@ export function VisitPad() {
               </p>
             ))}
             {h.medicines.length > 0 && canEdit && (
-              <button type="button" className="link" onClick={() => (filled().length === 0 || window.confirm('Replace the medicines already written on this visit with these?')) && setMedicines(h.medicines.map(({ id: _id, ...rest }) => rest))}>
+              <button type="button" className="link" onClick={async () => (filled().length === 0 || (await ask({ title: 'Replace the medicines already written on this visit with these?', yes: 'Replace the medicines' }))) && setMedicines(h.medicines.map(({ id: _id, ...rest }) => rest))}>
                 Repeat these medicines
               </button>
             )}

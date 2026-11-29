@@ -116,8 +116,9 @@ class ToDoStageCTest extends TestCase
         $line = $this->todo()['front_desk.tests_not_ordered'];
         // Under the lab's own names; what the lab does not do (an X-ray, a test no longer offered) is left out.
         $this->assertSame([
-            ['text' => "Token {$first['token_no']} · Mrs Sample Patient One", 'detail' => 'Dr Rao · Lipid Profile, TSH', 'to' => '/front-desk'],
-            ['text' => "Token {$second['token_no']} · Sample Patient Two", 'detail' => 'Dr Devi · TSH', 'to' => '/front-desk'],
+            // Each line opens the day list narrowed to that patient, where the Tests button is.
+            ['text' => "Token {$first['token_no']} · Mrs Sample Patient One", 'detail' => 'Dr Rao · Lipid Profile, TSH', 'to' => "/front-desk?q={$one->uhid}"],
+            ['text' => "Token {$second['token_no']} · Sample Patient Two", 'detail' => 'Dr Devi · TSH', 'to' => '/front-desk?q='.Patient::where('name', 'Sample Patient Two')->value('uhid')],
         ], $line['rows']);
         $this->assertSame([2, false], [$line['count'], $line['urgent']]);
         // Never the patient's number, the diagnosis, or what the doctor typed for tests done elsewhere.
@@ -204,7 +205,7 @@ class ToDoStageCTest extends TestCase
 
         // The desk is asked only for the creatinine, under the lab's nearest name for it.
         Sanctum::actingAs(User::factory()->create(['role' => 'frontdesk']));
-        $this->assertSame([['text' => "Token {$last['token_no']} · Kidney Patient", 'detail' => 'Dr Rao · Serum Creatinine', 'to' => '/front-desk']], $this->todo()['front_desk.tests_not_ordered']['rows']);
+        $this->assertSame([['text' => "Token {$last['token_no']} · Kidney Patient", 'detail' => 'Dr Rao · Serum Creatinine', 'to' => "/front-desk?q={$kidney->uhid}"]], $this->todo()['front_desk.tests_not_ordered']['rows']);
 
         // The report keeps the studies to be done outside, as the doctor wrote them; the blood count and the thyroid are done.
         Sanctum::actingAs($this->admin);
@@ -230,7 +231,7 @@ class ToDoStageCTest extends TestCase
         $visit = $this->visit($rao, $patient, 'Kidney check, Fever panel');
 
         Sanctum::actingAs(User::factory()->create(['role' => 'frontdesk']));
-        $this->assertSame([['text' => "Token {$visit['token_no']} · Package Patient", 'detail' => 'Dr Rao · Kidney Check', 'to' => '/front-desk']], $this->todo()['front_desk.tests_not_ordered']['rows']);
+        $this->assertSame([['text' => "Token {$visit['token_no']} · Package Patient", 'detail' => 'Dr Rao · Kidney Check', 'to' => "/front-desk?q={$patient->uhid}"]], $this->todo()['front_desk.tests_not_ordered']['rows']);
 
         // Ordered as the package, it leaves the line; the panel no longer offered is left to the report.
         Sanctum::actingAs($this->admin);
@@ -270,7 +271,7 @@ class ToDoStageCTest extends TestCase
             $this->putJson("/api/appointments/{$visit['id']}/consultation", ['tests_advised' => 'Lipid profile', 'complete' => true])->assertSuccessful();
         }
         Sanctum::actingAs(User::factory()->create(['role' => 'frontdesk']));
-        $this->assertSame([['text' => "Token {$second['token_no']} · Ordered Before Patient", 'detail' => 'Dr Rao · Lipid Profile', 'to' => '/front-desk']], $this->todo()['front_desk.tests_not_ordered']['rows']);
+        $this->assertSame([['text' => "Token {$second['token_no']} · Ordered Before Patient", 'detail' => 'Dr Rao · Lipid Profile', 'to' => "/front-desk?q={$early->uhid}"]], $this->todo()['front_desk.tests_not_ordered']['rows']);
         Sanctum::actingAs($this->admin);
         $this->assertSame(['Ordered Before Patient'], array_column($this->getJson('/api/reports/list/tests-not-done?from=2026-11-24&to=2026-11-24')->assertOk()->json('rows'), 'patient'));
     }
@@ -383,7 +384,7 @@ class ToDoStageCTest extends TestCase
         $wardVisit('2026-12-01');
         Sanctum::actingAs($admin);
         $line = $this->todo()['office.consultants'];
-        $this->assertSame([['text' => 'Dr Visiting', 'detail' => 'November 2026 · nothing paid yet · 2 ward visits', 'to' => '/workforce/consultants?month=2026-11']], $line['rows']);
+        $this->assertSame([['text' => 'Dr Visiting', 'detail' => 'November 2026 · nothing paid yet · 2 ward visits', 'to' => "/workforce/consultants?month=2026-11&doctor={$visiting->id}"]], $line['rows']);
         $this->assertSame(['/workforce/consultants?month=2026-11', false], [$line['to'], $line['urgent']]);
         $words = json_encode($line, JSON_UNESCAPED_UNICODE);
         $this->assertStringNotContainsString('₹', $words);
@@ -556,8 +557,9 @@ class ToDoStageCTest extends TestCase
         Sanctum::actingAs(User::factory()->create(['role' => 'frontdesk']));
         $line = $this->todo()['front_desk.app_bookings'];
         $this->assertSame([
-            ['text' => 'Sample Aunt', 'detail' => 'Dr Rao · Today 10:45 AM · Token 1', 'to' => "/patients/{$aunt->patient_id}"],
-            ['text' => 'Sample Mother', 'detail' => 'Dr Rao · Tomorrow 10:45 AM · Token 1', 'to' => "/patients/{$mother->patient_id}"],
+            // Each opens the day list narrowed to the patient, on the day of the visit.
+            ['text' => 'Sample Aunt', 'detail' => 'Dr Rao · Today 10:45 AM · Token 1', 'to' => '/front-desk?q='.Patient::find($aunt->patient_id)->uhid],
+            ['text' => 'Sample Mother', 'detail' => 'Dr Rao · Tomorrow 10:45 AM · Token 1', 'to' => '/front-desk?day='.today()->addDay()->toDateString().'&q='.Patient::find($mother->patient_id)->uhid],
         ], $line['rows']);
         $this->assertFalse($line['urgent']);
         // Never the note the patient typed, nor their number.
@@ -581,6 +583,8 @@ class ToDoStageCTest extends TestCase
         $desk = $this->todo();
         $this->assertArrayNotHasKey('front_desk.app_bookings', $desk);
         $this->assertSame(1, $desk['front_desk.late']['count']);
+        // The day list, narrowed to that patient, where the visit's status is changed or the visit cancelled.
+        $this->assertSame('/front-desk?q='.Patient::find($aunt->patient_id)->uhid, $desk['front_desk.late']['rows'][0]['to']);
     }
 
     public function test_stock_counts_handed_in_reach_whoever_approves_them_even_one_who_only_looks_at_the_pharmacy(): void
@@ -591,7 +595,7 @@ class ToDoStageCTest extends TestCase
         $supplier = Stockist::create(['name' => 'City Pharma']);
         PurchaseOrder::create(['stockist_id' => $supplier->id, 'order_date' => '2026-11-10', 'status' => 'open']);
         // A supplier's bill past its date: for those who run the pharmacy and are trusted with its audit, who may pay it.
-        PurchaseInvoice::create(['stockist_id' => $supplier->id, 'invoice_no' => 'INV-9', 'invoice_date' => '2026-10-01', 'due_date' => '2026-10-15', 'subtotal' => 1000, 'tax' => 0, 'total' => 1000, 'paid' => 0]);
+        $invoice = PurchaseInvoice::create(['stockist_id' => $supplier->id, 'invoice_no' => 'INV-9', 'invoice_date' => '2026-10-01', 'due_date' => '2026-10-15', 'subtotal' => 1000, 'tax' => 0, 'total' => 1000, 'paid' => 0]);
 
         // A manager trusted with the audit: the count and nothing else of the pharmacy, not even the bill they cannot pay.
         $approver = User::factory()->create(['role' => 'manager', 'permissions' => ['canAuditPharmacy' => true]]);
@@ -605,7 +609,7 @@ class ToDoStageCTest extends TestCase
         $admin = $this->todo();
         $this->assertSame($rows, $admin['pharmacy.stock_counts']['rows']);
         $this->assertArrayHasKey('pharmacy.orders_late', $admin);
-        $this->assertSame([['text' => 'City Pharma · INV-9', 'detail' => '₹1,000 · 40 days late', 'to' => '/pharmacy/purchases']], $admin['pharmacy.supplier_bills']['rows']);
+        $this->assertSame([['text' => 'City Pharma · INV-9', 'detail' => '₹1,000 · 40 days late', 'to' => "/pharmacy/purchases?invoice={$invoice->id}"]], $admin['pharmacy.supplier_bills']['rows']);
         Sanctum::actingAs(User::factory()->create(['role' => 'pharmacist']));
         $this->assertContains('pharmacy.orders_late', $this->linesIn('pharmacy'));
         $this->assertNotContains('pharmacy.stock_counts', $this->linesIn('pharmacy'));

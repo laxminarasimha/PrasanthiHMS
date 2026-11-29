@@ -3,6 +3,7 @@ import type { ComponentType, ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { homeFor } from './access'
 import { AuthProvider, useAuth } from './auth'
+import { AskHost } from './components/AskHost'
 import { Layout } from './components/Layout'
 import { ChooseSecret } from './pages/ChooseSecret'
 import { Login } from './pages/Login'
@@ -264,6 +265,8 @@ export default function App() {
           </Route>
         </Routes>
         </Suspense>
+        {/* Where every "are you sure?" and "why?" opens, over whichever screen asked. */}
+        <AskHost />
       </BrowserRouter>
     </AuthProvider>
   )

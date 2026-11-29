@@ -254,10 +254,11 @@ class ToDoMedicinesTest extends TestCase
         $fill(1, 2, 3);
         $line = $this->medicines();
         $this->assertSame([6, 2, 0], [$line['count'], count($line['rows']), $line['more']]);
-        // Ten beds with four each: eight listed, two left out; the count is still every medicine.
-        $fill(1, 10, 4);
+        // Twenty-seven beds with three each: twenty-five listed (as many as any line lists), two left out; the count is
+        // still every medicine.
+        $fill(1, 27, 3);
         $line = $this->medicines();
-        $this->assertSame([40, 8, 2], [$line['count'], count($line['rows']), $line['more']]);
+        $this->assertSame([81, 25, 2], [$line['count'], count($line['rows']), $line['more']]);
     }
 
     public function test_what_was_recorded_or_covered_or_is_given_as_needed_stopped_or_gone_home_is_never_asked(): void

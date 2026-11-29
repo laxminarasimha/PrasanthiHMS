@@ -10,18 +10,8 @@ import { SelectField, TextField } from './Field'
 import { OutsideHours } from './AppointmentForm'
 import { usePartLoading } from '../loading'
 import { FromApp } from './FromApp'
-
-const Head = ({ title, sub, onClose }: { title: string; sub?: string; onClose: () => void }) => (
-  <div className="panel-head">
-    <div>
-      <h2>{title}</h2>
-      {sub && <span className="muted">{sub}</span>}
-    </div>
-    <button type="button" className="btn ghost" onClick={onClose}>
-      Close
-    </button>
-  </div>
-)
+import { ask } from '../questions'
+import { PanelClose, SidePanel } from './SidePanel'
 
 const VITALS = [
   ['weight_kg', 'Weight (kg)'], ['height_cm', 'Height (cm)'], ['bp_systolic', 'BP systolic'], ['bp_diastolic', 'BP diastolic'],
@@ -140,7 +130,7 @@ export function AttachmentsPanel({ patient, appointmentId, onClose }: { patient:
               </small>
             </span>
             {user?.can_front_desk && (
-              <button type="button" className="link danger" onClick={() => api.delete(`/attachments/${a.id}`).then(load)}>
+              <button type="button" className="link danger" onClick={async () => (await ask({ title: `Remove “${a.title}”?`, sub: `${patient.name} · ${patient.uhid}`, body: 'The file is taken off the patient’s record. Use this only for a file added by mistake.', yes: 'Remove the file', no: 'Keep it', danger: true })) && api.delete(`/attachments/${a.id}`).then(load)}>
                 Remove
               </button>
             )}
@@ -172,10 +162,18 @@ export function AttachmentsPanel({ patient, appointmentId, onClose }: { patient:
   if (!onClose) return body
 
   return (
-    <aside className="card panel">
-      <Head title="Attachments" sub={`${patient.name} · ${patient.uhid}`} onClose={onClose} />
+    <SidePanel className="card panel" onClose={onClose}>
+      <div className="panel-head">
+        <div>
+          <h2>Attachments</h2>
+          <span className="muted">
+            {patient.name} · {patient.uhid}
+          </span>
+        </div>
+        <PanelClose />
+      </div>
       {body}
-    </aside>
+    </SidePanel>
   )
 }
 
@@ -278,8 +276,9 @@ export function SummaryPanel({ date, onClose }: { date: string; onClose: () => v
   const rows: [keyof DaySummary['bills'], string][] = [['all', 'All'], ['appointment', 'Appointments'], ['lab', 'Lab'], ['other', 'Other']]
 
   return (
-    <aside className="card panel wide">
-      <Head title="Summary" sub={longDate(date)} onClose={onClose} />
+    // Read as a whole and then closed: a window over the day list, which keeps its full width behind it.
+    <Popup title="Summary of the day" sub={longDate(date)} size="wide" onClose={onClose}>
+      {!data && <p className="loading">Loading the summary…</p>}
       {data && (
         <>
           <h3>Bills</h3>
@@ -343,6 +342,6 @@ export function SummaryPanel({ date, onClose }: { date: string; onClose: () => v
           <p className="muted small">Bills are counted on the day they were made; money on the day it was received.</p>
         </>
       )}
-    </aside>
+    </Popup>
   )
 }

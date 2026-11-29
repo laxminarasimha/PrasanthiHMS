@@ -173,7 +173,7 @@ class PharmacyDesk
                 $daily = max(0, (int) ($sold[$b->medicine_id] ?? 0)) / self::SALES_DAYS;
 
                 return [
-                    'batch_id' => $b->id, 'medicine' => $b->medicine?->name, 'batch_no' => $b->batch_no, 'expiry' => $expiry->toDateString(),
+                    'batch_id' => $b->id, 'medicine_id' => $b->medicine_id, 'medicine' => $b->medicine?->name, 'batch_no' => $b->batch_no, 'expiry' => $expiry->toDateString(),
                     'days_left' => $days, 'units' => (int) $b->units_in_stock,
                     'value' => round($b->effectiveUnitCost() * $b->units_in_stock, 2),
                     // At the present rate of sale, how many will still be on the shelf on the day it expires.

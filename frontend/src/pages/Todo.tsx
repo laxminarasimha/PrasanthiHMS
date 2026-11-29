@@ -5,6 +5,8 @@ import { useAuth } from '../auth'
 import { longDate } from '../format'
 import { useNotice } from '../notices'
 import { todoChanged } from '../todoCount'
+import { ask } from '../questions'
+import { Popup } from '../components/Popup'
 
 type Person = { id: number; name: string }
 type Task = {
@@ -73,7 +75,8 @@ export function Todo() {
   const [chosen, setChosen] = useState<number[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [open, setOpen] = useState<string | null>(null)
+  // The task being written or changed, in a window over the lists.
+  const [writing, setWriting] = useState(false)
 
   const load = useCallback(
     () =>
@@ -136,13 +139,29 @@ export function Todo() {
       setDraft(blank)
       setEditing(null)
       setChosen([])
+      setWriting(false)
     }
   }
   const edit = (t: Task) => {
     setEditing(t.id)
     setForOthers(false)
     setDraft({ title: t.title, notes: t.notes ?? '', due_on: t.due_on ?? '', important: t.important, repeats: t.repeats })
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    setError('')
+    setWriting(true)
+  }
+  const write = () => {
+    setEditing(null)
+    setDraft(blank)
+    setForOthers(view === 'given')
+    setChosen([])
+    setError('')
+    setWriting(true)
+  }
+  const stopWriting = () => {
+    setWriting(false)
+    setEditing(null)
+    setDraft(blank)
+    setChosen([])
   }
 
   if (!data) return <p className={failed ? 'form-error' : 'loading'}>{failed || 'Loading your list…'}</p>
@@ -175,7 +194,7 @@ export function Todo() {
             <button type="button" className="link" onClick={() => edit(t)}>
               Change
             </button>
-            <button type="button" className="link danger" disabled={busy} onClick={() => window.confirm(`Remove "${t.title}" from the list?${t.repeats !== 'none' ? ' It will stop repeating.' : ''}`) && void run(api.delete(`/tasks/${t.id}`))}>
+            <button type="button" className="link danger" disabled={busy} onClick={async () => (await ask({ title: `Remove "${t.title}" from the list?`, body: t.repeats !== 'none' ? 'It will stop repeating.' : undefined, yes: 'Remove the task', no: 'Keep it', danger: true })) && void run(api.delete(`/tasks/${t.id}`))}>
               Remove
             </button>
           </span>
@@ -189,9 +208,39 @@ export function Todo() {
         <h3 className={tone}>
           {label} <span className="todo-n">{tasks.length}</span>
         </h3>
-        <ul className="todo-list">{tasks.map(taskLine)}</ul>
+        <ul className="todo-cards todo-list">{tasks.map(taskLine)}</ul>
       </>
     )
+
+  /** One card for one record: pressing it opens that record, where the work is done. */
+  const card = (item: Item, key: string, row: { text: string; detail: string | null; to: string | null }) => {
+    const inside = (
+      <>
+        <span className="todo-card-kind">{item.label}</span>
+        <strong>{row.text}</strong>
+        {row.detail && <small className="muted">{row.detail}</small>}
+        {row.to && <span className="todo-card-go">Open ›</span>}
+      </>
+    )
+    return (
+      <li key={key} className={`todo-card${item.urgent ? ' urgent' : ''}`}>
+        {row.to ? <Link to={row.to}>{inside}</Link> : <div>{inside}</div>}
+      </li>
+    )
+  }
+  /**
+   * The cards for one kind of waiting work: a card per record; a kind counted but not listed is one card for its screen.
+   * The rows the server left out end in one card for the screen, saying how many: never the count less the rows, as one
+   * row may hold several of what is counted (the medicines of one patient).
+   */
+  const cards = (item: Item) => {
+    if (item.rows.length === 0) return [card(item, item.key, { text: `${item.count} waiting`, detail: item.help, to: item.to })]
+    const more = item.more ?? 0
+    return [
+      ...item.rows.map((row, i) => card(item, `${item.key}.${i}`, row)),
+      ...(more > 0 ? [card(item, `${item.key}.more`, { text: `and ${more} more`, detail: 'On the screen where this is done.', to: item.to })] : []),
+    ]
+  }
 
   return (
     <div className="todo">
@@ -219,152 +268,124 @@ export function Todo() {
       </div>
       {failed && <p className="form-error">{failed}</p>}
 
-      <div className="todo-columns">
-        <section className="card">
-          <div className="panel-head">
-            <h2>Waiting for you</h2>
-            <button type="button" className="btn ghost small-btn" onClick={() => void load()}>
-              Refresh
-            </button>
-          </div>
-          <p className="muted small">Read from the hospital’s records. Each line goes away by itself once the work is done.</p>
-          {data.waiting.length === 0 && <p className="todo-clear">Nothing is waiting for you right now.</p>}
-          {data.waiting.map((section) => (
-            <div key={section.key} className="todo-section">
-              <h3>{section.label}</h3>
-              <ul className="todo-waiting">
-                {section.items.map((item) => {
-                  const id = `${section.key}.${item.key}`
-                  return (
-                    <li key={item.key} className={item.urgent ? 'urgent' : ''}>
-                      <button type="button" className="todo-item" onClick={() => setOpen(open === id ? null : id)} aria-expanded={open === id}>
-                        <span className="todo-count">{item.count}</span>
-                        <span className="todo-what">
-                          <strong>{item.label}</strong>
-                          <small className="muted">{item.help}</small>
-                        </span>
-                        <span className="todo-chevron" aria-hidden="true">
-                          {open === id ? '▾' : '▸'}
-                        </span>
-                      </button>
-                      {open === id && (
-                        <div className="todo-rows">
-                          <ul className="history">
-                            {item.rows.map((row, i) => (
-                              <li key={i}>
-                                <span>
-                                  {row.to ? <Link to={row.to}>{row.text}</Link> : row.text}
-                                  {row.detail && <small className="muted block">{row.detail}</small>}
-                                </span>
-                              </li>
-                            ))}
-                          </ul>
-                          <p className="todo-more">
-                            {(item.more ?? 0) > 0 && <span className="muted">and {item.more} more. </span>}
-                            <Link to={item.to}>Open the screen to do this</Link>
-                          </p>
-                        </div>
-                      )}
-                    </li>
-                  )
-                })}
-              </ul>
-            </div>
-          ))}
-        </section>
-
-        <section className="card">
-          <div className="panel-head">
-            <h2>Tasks</h2>
-            {data.can_give && (
-              <div className="tabs">
-                <button type="button" className={view === 'mine' ? 'active' : ''} onClick={() => setView('mine')}>
-                  Mine <span>{data.tasks.length}</span>
-                </button>
-                <button type="button" className={view === 'given' ? 'active' : ''} onClick={() => setView('given')}>
-                  Given to others
-                </button>
-              </div>
-            )}
-          </div>
-
-          <form className="todo-add" onSubmit={save}>
-            <input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} placeholder={editing !== null ? 'The task' : 'Write a task: ring the oxygen supplier, check the crash cart…'} aria-label="Task" maxLength={255} required />
-            <div className="todo-add-row">
-              <label className="field">
-                <span className="field-label">Due</span>
-                <input type="date" value={draft.due_on} onChange={(e) => setDraft({ ...draft, due_on: e.target.value })} />
-              </label>
-              <label className="field">
-                <span className="field-label">How often</span>
-                <select value={draft.repeats} onChange={(e) => setDraft({ ...draft, repeats: e.target.value as Task['repeats'] })}>
-                  {REPEATS.map((r) => (
-                    <option key={r.value} value={r.value}>
-                      {r.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="check flush">
-                <input type="checkbox" checked={draft.important} onChange={(e) => setDraft({ ...draft, important: e.target.checked })} />
-                Important
-              </label>
-            </div>
-            <input value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} placeholder="A note, if it needs one (optional)" aria-label="Note" maxLength={2000} />
-            {data.can_give && editing === null && (
-              <div className="todo-for">
-                <div className="tabs">
-                  <button type="button" className={forOthers ? '' : 'active'} onClick={() => setForOthers(false)}>
-                    For me
-                  </button>
-                  <button type="button" className={forOthers ? 'active' : ''} onClick={() => setForOthers(true)}>
-                    For others
-                  </button>
-                </div>
-                {forOthers && (
-                  <div className="todo-people">
-                    {people === null && <span className="muted">Loading the staff list…</span>}
-                    {people?.map((p) => (
-                      <label key={p.id} className={chosen.includes(p.id) ? 'on' : ''}>
-                        <input type="checkbox" checked={chosen.includes(p.id)} onChange={(e) => setChosen(e.target.checked ? [...chosen, p.id] : chosen.filter((id) => id !== p.id))} />
-                        {p.name} <small className="muted">{p.role}</small>
-                      </label>
-                    ))}
-                  </div>
-                )}
-                {forOthers && <small className="muted">Each person chosen gets the task on their own list, and ticks off their own.</small>}
-              </div>
-            )}
-            {error && <p className="form-error">{error}</p>}
-            <div className="panel-foot">
-              {editing !== null && (
-                <button
-                  type="button"
-                  className="btn ghost"
-                  onClick={() => {
-                    setEditing(null)
-                    setDraft(blank)
-                  }}
-                >
-                  Cancel
-                </button>
-              )}
-              <button className="btn primary" disabled={busy || draft.title.trim().length < 2}>
-                {editing !== null ? 'Save the change' : forOthers ? 'Give the task' : 'Add to my list'}
+      <section className="card">
+        {/* The one way to add, at the top, as on the front desk; below it, everything waiting, each card opening its record. */}
+        <div className="toolbar todo-bar">
+          {data.can_give && (
+            <div className="tabs flush">
+              <button type="button" className={view === 'mine' ? 'active' : ''} onClick={() => setView('mine')}>
+                My list <span>{data.tasks.length + waiting}</span>
+              </button>
+              <button type="button" className={view === 'given' ? 'active' : ''} onClick={() => setView('given')}>
+                Given to others
               </button>
             </div>
-          </form>
+          )}
+          <span className="grow" />
+          <button type="button" className="btn ghost small-btn" onClick={() => void load()}>
+            Refresh
+          </button>
+          <button type="button" className="btn primary" onClick={write}>
+            + Add task
+          </button>
+        </div>
+
+          {writing && (
+            <Popup
+              title={editing !== null ? 'Change the task' : 'New task'}
+              noClose
+              onClose={stopWriting}
+              onSubmit={save}
+              foot={
+                <>
+                  <button type="button" className="btn ghost" onClick={stopWriting}>
+                    Cancel
+                  </button>
+                  <button className="btn primary" disabled={busy || draft.title.trim().length < 2}>
+                    {editing !== null ? 'Save the change' : forOthers ? 'Give the task' : 'Add to my list'}
+                  </button>
+                </>
+              }
+            >
+              <div className="todo-add">
+                <input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} placeholder={editing !== null ? 'The task' : 'Write a task: ring the oxygen supplier, check the crash cart…'} aria-label="Task" maxLength={255} required />
+                <div className="todo-add-row">
+                  <label className="field">
+                    <span className="field-label">Due</span>
+                    <input type="date" value={draft.due_on} onChange={(e) => setDraft({ ...draft, due_on: e.target.value })} />
+                  </label>
+                  <label className="field">
+                    <span className="field-label">How often</span>
+                    <select value={draft.repeats} onChange={(e) => setDraft({ ...draft, repeats: e.target.value as Task['repeats'] })}>
+                      {REPEATS.map((r) => (
+                        <option key={r.value} value={r.value}>
+                          {r.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="check flush">
+                    <input type="checkbox" checked={draft.important} onChange={(e) => setDraft({ ...draft, important: e.target.checked })} />
+                    Important
+                  </label>
+                </div>
+                <input value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} placeholder="A note, if it needs one (optional)" aria-label="Note" maxLength={2000} />
+                {data.can_give && editing === null && (
+                  <div className="todo-for">
+                    <div className="tabs">
+                      <button type="button" className={forOthers ? '' : 'active'} onClick={() => setForOthers(false)}>
+                        For me
+                      </button>
+                      <button type="button" className={forOthers ? 'active' : ''} onClick={() => setForOthers(true)}>
+                        For others
+                      </button>
+                    </div>
+                    {forOthers && (
+                      <div className="todo-people">
+                        {people === null && <span className="muted">Loading the staff list…</span>}
+                        {people?.map((p) => (
+                          <label key={p.id} className={chosen.includes(p.id) ? 'on' : ''}>
+                            <input type="checkbox" checked={chosen.includes(p.id)} onChange={(e) => setChosen(e.target.checked ? [...chosen, p.id] : chosen.filter((id) => id !== p.id))} />
+                            {p.name} <small className="muted">{p.role}</small>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                    {forOthers && <small className="muted">Each person chosen gets the task on their own list, and ticks off their own.</small>}
+                  </div>
+                )}
+                {error && <p className="form-error">{error}</p>}
+              </div>
+            </Popup>
+          )}
 
           {view === 'mine' && (
             <>
-              {data.tasks.length === 0 && <p className="todo-clear">No tasks on your list. Write one above, or wait to be given one.</p>}
-              {group('Late', late, 'late')}
-              {group('Today', todays)}
-              {group('Coming up', coming)}
-              {group('Any time', someday)}
+              {data.tasks.length > 0 && (
+                <div className="todo-section">
+                  <h2 className="todo-part">Your tasks</h2>
+                  {group('Late', late, 'late')}
+                  {group('Today', todays)}
+                  {group('Coming up', coming)}
+                  {group('Any time', someday)}
+                </div>
+              )}
+
+              <div className="todo-section">
+                <h2 className="todo-part">Waiting for you</h2>
+                <p className="muted small">Read from the hospital’s records. Each card opens the record it is about, and goes away by itself once the work is done.</p>
+                {data.waiting.length === 0 && <p className="todo-clear">Nothing is waiting for you right now.</p>}
+                {data.waiting.map((section) => (
+                  <div key={section.key} className="todo-group">
+                    <h3>{section.label}</h3>
+                    <ul className="todo-cards">{section.items.flatMap(cards)}</ul>
+                  </div>
+                ))}
+              </div>
+
               {data.done.length > 0 && (
                 <details className="todo-done">
-                  <summary>Done in the last 7 days ({data.done.length})</summary>
+                  <summary>Tasks done in the last 7 days ({data.done.length})</summary>
                   <ul className="todo-list done">
                     {data.done.map((t) => (
                       <li key={t.id}>
@@ -388,13 +409,12 @@ export function Todo() {
               )}
             </>
           )}
-
           {view === 'given' && (
             <>
               {given === null && <p className="loading">Loading…</p>}
-              {given?.length === 0 && <p className="todo-clear">You have not given anyone a task yet. Choose “For others” above.</p>}
+              {given?.length === 0 && <p className="todo-clear">You have not given anyone a task yet. Press “+ Add task” and choose who it is for.</p>}
               {given && given.length > 0 && (
-                <ul className="todo-list given">
+                <ul className="todo-cards todo-list given">
                   {given.map((t) => {
                     const when = due(t, data.today)
                     return (
@@ -416,7 +436,7 @@ export function Todo() {
                             <button type="button" className="link" onClick={() => edit(t)}>
                               Change
                             </button>
-                            <button type="button" className="link danger" disabled={busy} onClick={() => window.confirm(`Withdraw "${t.title}" from ${t.assignee?.name ?? 'this person'}?`) && void run(api.delete(`/tasks/${t.id}`))}>
+                            <button type="button" className="link danger" disabled={busy} onClick={async () => (await ask({ title: `Withdraw "${t.title}" from ${t.assignee?.name ?? 'this person'}?`, yes: 'Withdraw the task', danger: true })) && void run(api.delete(`/tasks/${t.id}`))}>
                               Withdraw
                             </button>
                           </span>
@@ -428,8 +448,7 @@ export function Todo() {
               )}
             </>
           )}
-        </section>
-      </div>
+      </section>
     </div>
   )
 }

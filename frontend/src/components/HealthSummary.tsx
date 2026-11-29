@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, fieldErrors } from '../api'
 import { longDate } from '../format'
+import { ask } from '../questions'
 
 type Item = { id: number; kind: string; title: string; detail: string | null; since: string | null; is_active: boolean; ended_on: string | null; creator?: { name: string } | null }
 type Summary = { patient_id: number; allergies: string | null; sections: { kind: string; label: string; items: Item[] }[] }
@@ -141,7 +142,7 @@ export function HealthSummary({ patientId, canEdit, hideAllergies, onUseMedicine
                           {item.is_active ? hint.over : hint.back}
                         </button>
                       )}
-                      <button type="button" className="link danger" onClick={() => window.confirm(`Remove "${item.title}" from the summary? Use this only for a mistake; for something that is over, mark it instead.`) && run(api.delete(`/health-items/${item.id}`))}>
+                      <button type="button" className="link danger" onClick={async () => (await ask({ title: `Remove "${item.title}" from the summary?`, body: 'Use this only for a mistake; for something that is over, mark it instead.', yes: 'Remove from the summary', no: 'Keep it', danger: true })) && run(api.delete(`/health-items/${item.id}`))}>
                         Remove
                       </button>
                     </span>

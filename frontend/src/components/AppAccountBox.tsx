@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { clock, longDate } from '../format'
+import { ask, type Question } from '../questions'
 
 type Account = { id: number; name: string; mobile: string; is_active: boolean; verified_at: string | null; last_login_at: string | null; registered_at: string }
 type Reply = { account: Account | null; temporary_password?: string }
@@ -19,8 +20,8 @@ export function AppAccountBox({ patientId, canManage }: { patientId: number; can
   // Nothing to show for a patient who has not signed up in the app.
   if (!account) return null
 
-  const run = async (path: string, body: object, confirmText?: string) => {
-    if (confirmText && !window.confirm(confirmText)) return
+  const run = async (path: string, body: object, question?: Question) => {
+    if (question && !(await ask(question))) return
     setError('')
     try {
       const res = await api.post<Reply>(`${url}/${path}`, body)
@@ -50,18 +51,18 @@ export function AppAccountBox({ patientId, canManage }: { patientId: number; can
       {canManage && (
         <div className="row wrap">
           {account.verified_at ? (
-            <button className="btn ghost small-btn" onClick={() => run('verify', { verified: false }, 'Take back the verification? The app will stop showing prescriptions and lab reports.')}>
+            <button className="btn ghost small-btn" onClick={() => run('verify', { verified: false }, { title: 'Take back the verification?', body: 'The app will stop showing prescriptions and lab reports.', yes: 'Take back the verification', no: 'Keep it', danger: true })}>
               Take back verification
             </button>
           ) : (
-            <button className="btn small-btn" onClick={() => run('verify', { verified: true }, `Have you seen this person and checked that ${account.mobile} is their own number? After this they can see their prescriptions and lab reports in the app.`)}>
+            <button className="btn small-btn" onClick={() => run('verify', { verified: true }, { title: `Is ${account.mobile} this person's own number?`, body: 'Say yes only if you have seen them and checked. After this they can see their prescriptions and lab reports in the app.', yes: 'Yes, verify the account' })}>
               Verify this account
             </button>
           )}
-          <button className="btn ghost small-btn" onClick={() => run('password', {}, 'Give this patient a new one-time password? Every phone signed in to the account will be signed out.')}>
+          <button className="btn ghost small-btn" onClick={() => run('password', {}, { title: 'Give this patient a new one-time password?', body: 'Every phone signed in to the account will be signed out.', yes: 'Give a new password' })}>
             Reset app password
           </button>
-          <button className="btn ghost small-btn" onClick={() => run('active', { active: !account.is_active }, account.is_active ? 'Switch this app account off? The patient will be signed out and cannot sign in.' : undefined)}>
+          <button className="btn ghost small-btn" onClick={() => run('active', { active: !account.is_active }, account.is_active ? { title: 'Switch this app account off?', body: 'The patient will be signed out and cannot sign in.', yes: 'Switch it off', danger: true } : undefined)}>
             {account.is_active ? 'Switch off' : 'Switch on'}
           </button>
         </div>

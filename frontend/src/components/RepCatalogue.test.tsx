@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AskHost } from './AskHost'
 import { RepCatalogue } from './RepCatalogue'
 
 const get = vi.fn()
@@ -163,14 +164,18 @@ describe('ordering from the companies’ catalogues', () => {
       gone = true
       return Promise.resolve({ data: null })
     })
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     show()
+    render(<AskHost />)
     await waitFor(() => expect(row('Samplepan 40')).toBeTruthy())
     fireEvent.click(within(row('Samplepan 40')).getByText('+ Order'))
     expect(inBar('Samplepan 40')).toBeTruthy()
 
     fireEvent.click(row('Samplepan 40'))
     fireEvent.click(screen.getByText('Take this brand out of the catalogue'))
+    // Asked first, in the app's own box, which names the brand and the company.
+    await screen.findByText('Take Samplepan 40 out of Sample Pharma catalogue?')
+    expect(del).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Take it out of the catalogue' }))
     await waitFor(() => expect(screen.queryByText('Samplepan 40', { selector: 'strong' })).toBeNull())
     expect(del).toHaveBeenCalledWith('/reps/products/1')
     // Nothing is left to order, so nothing can be sent for the brand that is gone.

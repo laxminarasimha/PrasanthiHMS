@@ -1,4 +1,5 @@
 import type { AppointmentStatus } from './types'
+import { tell } from './questions'
 
 export const rupees = (amount: number) =>
   (amount < 0 ? '-₹' : '₹') + Math.abs(amount).toLocaleString('en-IN', { minimumFractionDigits: amount % 1 ? 2 : 0, maximumFractionDigits: 2 })
@@ -87,7 +88,7 @@ export const setMayExport = (allowed: boolean) => {
 
 export function downloadCsv(filename: string, headers: string[], rows: (string | number | null | undefined)[][]) {
   if (!mayExport) {
-    window.alert('You are not allowed to export to a file. Ask an admin for the “Export to a file” permission.')
+    void tell({ title: 'You are not allowed to export to a file', body: 'Ask an admin for the “Export to a file” permission.' })
     return
   }
   const cell = (value: string | number | null | undefined) => `"${String(value ?? '').replace(/"/g, '""')}"`

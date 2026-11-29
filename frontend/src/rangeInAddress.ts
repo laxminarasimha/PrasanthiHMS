@@ -1,4 +1,4 @@
-import { useCallback } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { monthStart, today } from './format'
 
@@ -78,4 +78,50 @@ export function useChoiceInAddress<T extends string>(key: string, usual: T, allo
   )
 
   return [value, setValue]
+}
+
+/** The day written in an address, if it is one; otherwise null. */
+export function dayIn(params: URLSearchParams, key = 'day'): string | null {
+  const value = params.get(key)
+  return value && DAY.test(value) ? value : null
+}
+
+/**
+ * A screen's own choices (the day shown, a doctor, a filter, what is typed in its search box) written into its address
+ * as they change, so that going into a patient and pressing Back, or refreshing, comes back to the same view. The
+ * screen keeps them in its own state as before, so typing stays quick, and reads the address once when it opens.
+ * A choice given as an empty string is left out of the address: give the usual value as '' (today's date, all
+ * doctors), so a plain address still means "the usual". Anything else in the address is kept.
+ */
+export function useKeptInAddress(values: Record<string, string>) {
+  const [params, setParams] = useSearchParams()
+  const next = new URLSearchParams(params)
+  for (const key of Object.keys(values)) {
+    if (values[key]) next.set(key, values[key])
+    else next.delete(key)
+  }
+  const wanted = next.toString()
+  const now = params.toString()
+  useEffect(() => {
+    // Replaced, not added: Back leaves the screen, as before, instead of stepping through every filter tried.
+    if (wanted !== now) setParams(new URLSearchParams(wanted), { replace: true })
+  }, [wanted, now, setParams])
+}
+
+/**
+ * A record named in the address (`?expense=12`), as a To do card sends it: read once when the screen opens, then let
+ * go of, so a refresh does not single it out again. Its id, or null.
+ */
+export function useAskedRecord(key: string): number | null {
+  const [params] = useSearchParams()
+  const [asked] = useState(() => Number(params.get(key)) || null)
+  useKeptInAddress({ [key]: '' })
+  return asked
+}
+
+/** Brings the element with this id into the middle of the screen once `ready` (the list holding it has come). */
+export function useBringIntoView(elementId: string | null, ready: boolean) {
+  useEffect(() => {
+    if (ready && elementId) document.getElementById(elementId)?.scrollIntoView({ block: 'center' })
+  }, [elementId, ready])
 }

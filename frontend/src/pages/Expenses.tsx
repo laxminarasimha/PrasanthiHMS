@@ -8,10 +8,11 @@ import { SelectField, TextField } from '../components/Field'
 import { PAYMENT_MODES, longDate, modeLabel, rupees, today } from '../format'
 import { useLoadOnChange } from '../loading'
 import { useNotice } from '../notices'
-import { useChoiceInAddress, useRangeInAddress } from '../rangeInAddress'
+import { useAskedRecord, useBringIntoView, useChoiceInAddress, useRangeInAddress } from '../rangeInAddress'
 import { useUnsaved } from '../unsaved'
 import { saveFile } from '../workforce/sensitiveStep'
 import { EXPENSE_STATUS_CLASS, EXPENSE_STATUS_LABEL, approvalHint, ordinal, type Expense, type ExpenseList, type Heading } from './expenseRules'
+import { PanelClose, SidePanel } from '../components/SidePanel'
 
 type Form = { id?: number; status?: string; spent_on: string; category: string; department_id: string; paid_to: string; bill_no: string; description: string; amount: string; tax: string; mode: string; reference: string; stage: 'paid' | 'submitted' | 'draft' }
 type Show = 'all' | 'waiting' | 'to_pay' | 'drafts' | 'summary' | 'setup'
@@ -59,6 +60,9 @@ export function Expenses() {
   // being written stays as it is.
   useNotice(['expense'], load)
   const shown = data?.show === list ? data : null
+  // An expense opened from a To do card: brought into view and marked, with its Approve or Pay on its row.
+  const asked = useAskedRecord('expense')
+  useBringIntoView(asked ? `expense-${asked}` : null, Boolean(shown))
   const vendors = useVendors()
 
   useUnsaved(Boolean(form && (form.amount !== '' || form.category !== '' || form.paid_to !== '')) && !form?.id, 'This expense is not saved yet. Leave without saving it?')
@@ -233,7 +237,7 @@ export function Expenses() {
                 </thead>
                 <tbody>
                   {shown?.rows.map((r) => (
-                    <tr key={r.id} className={`static ${r.cancelled_at ? 'faded' : ''} ${form?.id === r.id || acting?.row.id === r.id ? 'selected' : ''}`}>
+                    <tr key={r.id} id={`expense-${r.id}`} className={`static ${r.cancelled_at ? 'faded' : ''} ${form?.id === r.id || acting?.row.id === r.id ? 'selected' : ''}${r.id === asked ? ' asked' : ''}`}>
                       <td data-label="No.">
                         <span className="mono">{r.expense_no}</span>
                         <small className="muted block">{longDate(r.paid_on ?? r.spent_on)}</small>
@@ -338,12 +342,10 @@ export function Expenses() {
       </section>
 
       {form && (
-        <form className="card panel" onSubmit={save} noValidate>
+        <SidePanel as="form" className="card panel" onSubmit={save} noValidate onClose={() => open(null)}>
           <div className="panel-head">
             <h2>{form.id ? 'Correct this expense' : 'Add an expense'}</h2>
-            <button type="button" className="btn ghost" onClick={() => open(null)}>
-              Close
-            </button>
+            <PanelClose />
           </div>
           <div className="grid">
             <TextField label="Amount (₹)" required type="number" min={0} step="0.01" inputMode="decimal" autoFocus value={form.amount} onChange={set('amount')} error={errors.amount} />
@@ -400,7 +402,7 @@ export function Expenses() {
               {busy ? 'Saving…' : form.id ? 'Save changes' : form.stage === 'paid' ? 'Save expense' : form.stage === 'submitted' ? 'Send for approval' : 'Keep as a draft'}
             </button>
           </div>
-        </form>
+        </SidePanel>
       )}
 
       {acting && (

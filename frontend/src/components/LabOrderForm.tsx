@@ -14,6 +14,8 @@ type Props = {
   visit?: { patient: Pick<Patient, 'id' | 'uhid' | 'name' | 'gender' | 'age' | 'mobile'>; appointmentId: number; doctor: string; advised: string }
   /** Set when the tests are ordered from an IPD case: the patient is fixed and the lab bill goes on the IPD bill. */
   admission?: { id: number; ipdNo: string; patient: Pick<Patient, 'id' | 'uhid' | 'name'>; doctor: string }
+  /** The patient the lab is showing (the lab opened for one patient): the order is for them unless another is chosen. */
+  patient?: Patient
   onClose: () => void
   onCreated: (order: LabOrder) => void
 }
@@ -74,9 +76,9 @@ export function matchAdvised(advised: string, tests: LabCatalogueTest[]) {
   return { ids: [...new Set(ids)], missing }
 }
 
-export function LabOrderForm({ tests, packages = [], visit, admission, onClose, onCreated }: Props) {
+export function LabOrderForm({ tests, packages = [], visit, admission, patient: forPatient, onClose, onCreated }: Props) {
   const advised = visit ? matchAdvised(visit.advised, tests) : null
-  const [patient, setPatient] = useState<Patient | null>(((admission?.patient ?? visit?.patient) as Patient | undefined) ?? null)
+  const [patient, setPatient] = useState<Patient | null>(((admission?.patient ?? visit?.patient) as Patient | undefined) ?? forPatient ?? null)
   const [chosen, setChosen] = useState<number[]>(advised?.ids ?? [])
   const [chosenPackages, setChosenPackages] = useState<number[]>([])
   // How many times a ticked test is done, when that is more than once (a CBP repeated the same day).

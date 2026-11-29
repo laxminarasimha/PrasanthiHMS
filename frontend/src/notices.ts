@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { canLeave } from './unsaved'
+import { leaveThen } from './unsaved'
 import type { User } from './types'
 
 /**
@@ -106,8 +106,8 @@ export function useOpenFromNotice(): void {
   useEffect(() => {
     const open = (event: Event) => {
       const url = (event as CustomEvent<unknown>).detail
-      if (!ownPage(url) || url === here.current || !canLeave()) return
-      navigate(url)
+      if (!ownPage(url) || url === here.current) return
+      leaveThen(() => navigate(url))
     }
     window.addEventListener(TAPPED, open)
     return () => window.removeEventListener(TAPPED, open)

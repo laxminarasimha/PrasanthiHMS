@@ -5,7 +5,7 @@ import { api } from '../api'
 import { fullName } from '../format'
 import { recentLine, useRecentPatients, type RecentPatient } from '../recentPatients'
 import type { Patient } from '../types'
-import { canLeave } from '../unsaved'
+import { leaveThen } from '../unsaved'
 
 /** Something other than a patient that the top search found: a bill, order or IPD number, a medicine, a doctor, staff or a rep. */
 type Found = { kind: string; label: string; detail: string | null; to?: string; new_tab?: boolean; doctor_id?: number }
@@ -71,7 +71,10 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
     setOpen(false)
     if (f.doctor_id) setDoctor(f.doctor_id)
     else if (f.to && f.new_tab) window.open(f.to, '_blank')
-    else if (f.to && canLeave()) navigate(f.to)
+    else if (f.to) {
+      const to = f.to
+      leaveThen(() => navigate(to))
+    }
   }
   const choose = (i: number) => {
     const list = offered ?? []
@@ -83,7 +86,7 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
     setOpen(false)
     if (onPick) onPick(p)
     else if (billing) navigate(`/pharmacy?patient=${p.id}`)
-    else if (canLeave()) navigate(`/patients/${p.id}`)
+    else leaveThen(() => navigate(`/patients/${p.id}`))
   }
 
   return (

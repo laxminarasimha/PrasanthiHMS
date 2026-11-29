@@ -17,6 +17,7 @@ use App\Models\Expense;
 use App\Models\LabOrder;
 use App\Models\LabOrderItem;
 use App\Models\PastRecord;
+use App\Models\Patient;
 use App\Models\PharmacySale;
 use App\Models\RepSample;
 use App\Models\RepVisit;
@@ -47,7 +48,7 @@ use Illuminate\Support\Facades\Cache;
 class ToDoList
 {
     /** The most lines listed under one heading; the count is always the full number, and "more" the lines left out. */
-    private const LIST = 8;
+    private const LIST = 25;
 
     /** How far back unfinished work is looked for. Older than this it is a report, not something to do today. */
     private const DAYS = 14;
@@ -145,11 +146,12 @@ class ToDoList
         $ready = LabOrder::unseenBy($user->id)->where('ready_at', '>=', today()->subDays(self::DAYS))->with(['patient:id,uhid,title,name', 'items:id,lab_order_id,test_name,reported_at', 'items.results:id,lab_order_item_id,flag'])->latest('ready_at')->get();
         $outside = fn (LabOrder $o) => $o->items->flatMap->results->whereIn('flag', ['high', 'low'])->count();
         $items[] = self::item('results_ready', 'Lab results ready to see', 'The tests you asked for are back. Open the report; it leaves this list once you have looked.', '/doctor/results',
-            $ready->map(fn (LabOrder $o) => ['text' => self::who($o->patient), 'to' => '/doctor/results',
+            // The doctor's results page, scrolled to this report and marked, with its Open report button.
+            $ready->map(fn (LabOrder $o) => ['text' => self::who($o->patient), 'to' => '/doctor/results?open='.$o->id,
                 'detail' => $o->items->whereNotNull('reported_at')->pluck('test_name')->unique()->take(4)->implode(', ').($outside($o) ? ' · '.$outside($o).' outside the normal range' : '').' · '.$o->ready_at->format('j M, g:i A')]),
             $ready->contains(fn (LabOrder $o) => $outside($o) > 0));
         $items[] = self::item('reps', 'Medical representatives waiting', 'They are logged at the desk; see them when you are free, or ask them to come another day.', '/reps',
-            $reps->map(fn (RepVisit $v) => ['text' => $v->rep->name.' · '.$v->rep->company->name, 'detail' => 'Came at '.$v->arrived_at->format('g:i A'), 'to' => '/reps']));
+            $reps->map(fn (RepVisit $v) => ['text' => $v->rep->name.' · '.$v->rep->company->name, 'detail' => 'Came at '.$v->arrived_at->format('g:i A'), 'to' => '/reps?day='.$v->arrived_at->toDateString().'&visit='.$v->id]));
 
         if ($user->allows('canWorkIpd')) {
             $stays = Admission::where('doctor_id', $user->id)->where('status', 'admitted')->with('patient:id,uhid,title,name')->orderBy('admitted_at')->get();
@@ -161,6 +163,29 @@ class ToDoList
         return $items;
     }
 
+    /**
+     * The front desk's day list for a day, narrowed to one patient by their ID in its search box: the row on which the
+     * work is done (the visit's status, its bills, the Tests button). The list keeps the day and the search in its address.
+     */
+    private static function deskFor(?Patient $patient, Carbon $day): string
+    {
+        $query = array_filter(['day' => $day->isToday() ? null : $day->toDateString(), 'q' => $patient?->uhid]);
+
+        return '/front-desk'.($query ? '?'.http_build_query($query) : '');
+    }
+
+    /** A lab order, open, on the lab's list of the day it was ordered. */
+    private static function labOrder(int $orderId, Carbon $orderedAt): string
+    {
+        return '/lab?'.http_build_query(array_filter(['day' => $orderedAt->isToday() ? null : $orderedAt->toDateString(), 'open' => $orderId]));
+    }
+
+    /** A medicine's own page, with its stock batch by batch, its suppliers and last prices; the pharmacy's overview if unknown. */
+    private static function medicine(?int $id): string
+    {
+        return $id ? "/pharmacy/medicines/{$id}" : '/pharmacy/manager';
+    }
+
     private static function frontDesk(User $user): array
     {
         if (! $user->allows('canWorkFrontDesk')) {
@@ -170,13 +195,15 @@ class ToDoList
             ->with(['patient:id,uhid,title,name', 'doctor:id,name'])->orderBy('scheduled_at')->get();
         $visit = fn (Appointment $a) => [
             'text' => ($a->token_no ? "Token {$a->token_no} · " : '').self::who($a->patient),
-            'detail' => ($a->doctor?->name ?? 'No doctor').' · '.$a->scheduled_at->format('g:i A'), 'to' => '/front-desk',
+            // The day list, narrowed to this patient: their row has the status to change and the visit to cancel.
+            'detail' => ($a->doctor?->name ?? 'No doctor').' · '.$a->scheduled_at->format('g:i A'), 'to' => self::deskFor($a->patient, $a->scheduled_at),
         ];
         $labBills = LabOrder::whereNotNull('bill_id')->where('ordered_at', '>=', today()->subDays(self::DAYS + 1))->pluck('bill_id');
         $dues = Bill::where('created_at', '>=', today()->subDays(self::DAYS))->whereNull('cancelled_at')->whereColumn('paid', '<', 'total')->whereNotIn('id', $labBills)
             ->with('patient:id,uhid,title,name')->withIpdTransfers()->latest()->get()->filter(fn (Bill $b) => $b->due > 0);
         $bill = fn (Bill $b) => [
-            'text' => "{$b->bill_no} · ".self::who($b->patient), 'detail' => self::rupees($b->due).' due · '.$b->created_at->format('j M'), 'to' => "/patients/{$b->patient_id}",
+            // The bill itself, open, with the money to collect on it.
+            'text' => "{$b->bill_no} · ".self::who($b->patient), 'detail' => self::rupees($b->due).' due · '.$b->created_at->format('j M'), 'to' => "/front-desk/bills?open={$b->id}",
         ];
         [$todays, $older] = $dues->partition(fn (Bill $b) => $b->created_at->isToday());
         $late = FollowUps::notReturned(today()->subDays(self::DAYS)->startOfDay(), today()->endOfDay());
@@ -187,7 +214,7 @@ class ToDoList
             self::item('desk_dues', 'Today’s bills with money due', 'Collect before the patient leaves.', '/front-desk', $todays->map($bill), true),
             self::item('desk_old_dues', 'Earlier bills still unpaid', 'From the last '.self::DAYS.' days. Collect, or give a discount for what will not come.', '/front-desk/bills', $older->map($bill)),
             self::item('follow_ups', 'Asked to come back, not come', 'Patients a doctor asked to return in the last '.self::DAYS.' days who have not been seen since.', '/front-desk',
-                $late->map(fn (array $r) => ['text' => self::who($r['patient'] ?? null), 'detail' => 'Was due '.Carbon::parse($r['follow_up_on'])->format('j M').(($r['doctor'] ?? null) ? ' · '.$r['doctor']->name : ''), 'to' => isset($r['patient']) ? '/patients/'.$r['patient']->id : null])),
+                $late->map(fn (array $r) => ['text' => self::who($r['patient'] ?? null), 'detail' => 'Was due '.Carbon::parse($r['follow_up_on'])->format('j M').(($r['doctor'] ?? null) ? ' · '.$r['doctor']->name : ''), 'to' => isset($r['patient']) ? '/front-desk?book='.$r['patient']->id : null])),
         ];
         // The two lines below name a doctor's patients, so a doctor is shown only their own.
         $doctorOnly = $user->role === Role::Doctor ? $user->id : null;
@@ -200,12 +227,12 @@ class ToDoList
             $tests->map(fn (array $r) => [
                 'text' => ($r['visit']->appointment?->token_no ? "Token {$r['visit']->appointment->token_no} · " : '').self::who($r['visit']->patient),
                 'detail' => ($r['visit']->doctor?->name ?? 'Doctor').' · '.$r['missing']->take(4)->implode(', ').($r['missing']->count() > 4 ? ' and '.($r['missing']->count() - 4).' more' : ''),
-                'to' => '/front-desk',
+                'to' => self::deskFor($r['visit']->patient, today()),
             ]));
         // Patients booked for a doctor on a day that doctor is now away: someone has to ring them and move the visit.
         $blocks = DoctorBlock::whereDate('to_date', '>=', today())->with('doctor:id,name')->get();
         $stranded = $blocks->flatMap(fn (DoctorBlock $b) => $b->booked()->where('status', 'booked')->filter(fn (Appointment $a) => $a->scheduled_at->gte(today()))
-            ->map(fn (Appointment $a) => ['id' => $a->id, 'text' => self::who($a->patient), 'detail' => ($b->doctor?->name ?? 'The doctor').' is away · booked for '.$a->scheduled_at->format('j M, g:i A'), 'to' => '/front-desk/calendar']))
+            ->map(fn (Appointment $a) => ['id' => $a->id, 'text' => self::who($a->patient), 'detail' => ($b->doctor?->name ?? 'The doctor').' is away · booked for '.$a->scheduled_at->format('j M, g:i A'), 'to' => '/front-desk/calendar?day='.$a->scheduled_at->toDateString().'&doctor='.$a->doctor_id]))
             ->unique('id')->map(fn (array $row) => array_diff_key($row, ['id' => 1]))->values();
         $items[] = self::item('doctor_away', 'Booked on a day the doctor is away', 'Ring the patient and move the visit to another day or doctor.', '/front-desk/calendar', $stranded, true);
 
@@ -217,19 +244,19 @@ class ToDoList
             $fromApp->map(fn (Appointment $a) => [
                 'text' => self::who($a->patient),
                 'detail' => ($a->doctor?->name ?? 'No doctor').' · '.($a->scheduled_at->isToday() ? 'Today ' : 'Tomorrow ').$a->scheduled_at->format('g:i A').($a->token_no ? " · Token {$a->token_no}" : ''),
-                'to' => '/patients/'.$a->patient_id,
+                'to' => self::deskFor($a->patient, $a->scheduled_at),
             ]));
 
         // Representatives asked to come back today who have not been logged yet: the desk knows whom to expect.
         $due = RepVisit::where('status', 'come_back')->whereDate('next_on', today())->with(['rep:id,rep_company_id,name', 'rep.company:id,name', 'doctor:id,name'])->get()
             ->reject(fn (RepVisit $v) => RepVisit::where('medical_rep_id', $v->medical_rep_id)->whereDate('arrived_at', today())->exists());
         $items[] = self::item('reps_due', 'Medical representatives asked to come today', 'Log them under Medical reps when they arrive.', '/reps',
-            $due->map(fn (RepVisit $v) => ['text' => $v->rep->name.' · '.$v->rep->company->name, 'detail' => 'To meet '.($v->doctor?->name ?? 'the doctor'), 'to' => '/reps']));
+            $due->map(fn (RepVisit $v) => ['text' => $v->rep->name.' · '.$v->rep->company->name, 'detail' => 'To meet '.($v->doctor?->name ?? 'the doctor'), 'to' => '/reps?day='.$v->arrived_at->toDateString().'&visit='.$v->id]));
 
         // Samples left by representatives that are about to go out of date, or already have, and are still on the shelf.
         $samples = RepSample::whereNotNull('expiry')->whereDate('expiry', '<=', today()->addDays(30))->with(['company:id,name', 'issues'])->orderBy('expiry')->get()->filter(fn (RepSample $s) => $s->in_hand > 0);
         $items[] = self::item('samples_expiring', 'Samples expired or expiring within 30 days', 'Give them out while they are in date, or throw away what has expired.', '/reps?tab=samples',
-            $samples->map(fn (RepSample $s) => ['text' => $s->name.' · '.($s->company?->name ?? ''), 'detail' => $s->in_hand.' left · '.($s->expiry->lt(today()) ? 'expired ' : 'expires ').$s->expiry->format('j M Y'), 'to' => '/reps?tab=samples']));
+            $samples->map(fn (RepSample $s) => ['text' => $s->name.' · '.($s->company?->name ?? ''), 'detail' => $s->in_hand.' left · '.($s->expiry->lt(today()) ? 'expired ' : 'expires ').$s->expiry->format('j M Y'), 'to' => '/reps?tab=samples&sample='.$s->id]));
         if ($user->allows('canFilePastRecords')) {
             $items[] = self::item('old_papers', 'Old papers waiting to be checked', 'Scanned and read; someone has to check them and file them.', '/past-records', [], false, PastRecord::where('status', 'to_check')->count());
         }
@@ -249,7 +276,9 @@ class ToDoList
         $byOrder = fn (Collection $rows) => $rows->groupBy('lab_order_id')->map(fn (Collection $same, $orderId) => [
             'text' => $orders[$orderId]->order_no.' · '.self::who($orders[$orderId]->patient),
             'detail' => $same->pluck('test_name')->take(4)->implode(', ').($same->count() > 4 ? ' and '.($same->count() - 4).' more' : '').' · '.$orders[$orderId]->ordered_at->format('j M, g:i A'),
-            'to' => '/lab',
+            // The order itself, open, on the lab's list of the day it was ordered: its sample is marked collected there,
+            // its results typed and approved.
+            'to' => self::labOrder($orderId, $orders[$orderId]->ordered_at),
         ])->values();
         // A sample sent to an outside lab is waited for there, not entered here: it is on its own line, and counted once.
         $sentOut = fn (LabOrderItem $i) => filled($i->outside_lab) && $i->sent_at && ! $i->reported_at;
@@ -267,7 +296,7 @@ class ToDoList
                     'text' => $orders[$orderId]->order_no.' · '.self::who($orders[$orderId]->patient),
                     'detail' => $same->map(fn (LabOrderItem $i) => $i->label().' at '.$i->outside_lab)->take(3)->implode(', ').($same->count() > 3 ? ' and '.($same->count() - 3).' more' : '')
                         .' · sent '.$same->sortBy('sent_at')->first()->sent_at->format('j M, g:i A'),
-                    'to' => '/lab?open='.$orderId,
+                    'to' => self::labOrder($orderId, $orders[$orderId]->ordered_at),
                 ])->values(),
                 $away->contains(fn (LabOrderItem $i) => $i->sent_at->lt(now()->subDays(self::OUTSIDE_LATE_DAYS))), $away->count()),
         ];
@@ -325,7 +354,7 @@ class ToDoList
         $order = PharmacyDesk::reorder();
         $expiry = PharmacyDesk::expiry();
         $soon = $expiry['expiring']->where('days_left', '<=', 30);
-        $batch = fn (array $b) => ['text' => $b['medicine'].' · batch '.$b['batch_no'], 'detail' => $b['units'].' on the shelf · '.Carbon::parse($b['expiry'])->format('M Y'), 'to' => '/pharmacy/manager'];
+        $batch = fn (array $b) => ['text' => $b['medicine'].' · batch '.$b['batch_no'], 'detail' => $b['units'].' on the shelf · '.Carbon::parse($b['expiry'])->format('M Y'), 'to' => self::medicine($b['medicine_id'] ?? null)];
 
         // Medicines ordered on the ward that nothing has been sent for yet, one line for each patient.
         $ward = WardMedicines::waiting();
@@ -342,13 +371,13 @@ class ToDoList
                     'to' => '/pharmacy?patient='.$cases[$id]->patient_id,
                 ])->values(), true, $ward->flatten(1)->count()),
             self::item('prescriptions', 'Prescriptions not billed yet', 'Written by a doctor today; no pharmacy bill has been made for the patient since.', '/pharmacy/orders',
-                $waiting->map(fn (Consultation $c) => ['text' => self::who($c->patient), 'detail' => ($c->doctor?->name ?? 'Doctor').' · '.$c->completed_at->format('g:i A'), 'to' => '/pharmacy/orders']), true),
+                $waiting->map(fn (Consultation $c) => ['text' => self::who($c->patient), 'detail' => ($c->doctor?->name ?? 'Doctor').' · '.$c->completed_at->format('g:i A'), 'to' => '/pharmacy?patient='.$c->patient_id]), true),
             self::item('pharmacy_dues', 'Pharmacy bills with money due', 'From the last '.self::DAYS.' days. Collect on the bill, or take the medicines back.', '/pharmacy/bills',
-                $dues->map(fn (PharmacySale $s) => ['text' => "{$s->bill_no} · ".self::who($s->patient, $s->customer_name), 'detail' => self::rupees($s->due).' due · '.$s->sold_at->format('j M'), 'to' => '/pharmacy/bills'])),
+                $dues->map(fn (PharmacySale $s) => ['text' => "{$s->bill_no} · ".self::who($s->patient, $s->customer_name), 'detail' => self::rupees($s->due).' due · '.$s->sold_at->format('j M'), 'to' => '/pharmacy/bills?open='.$s->id])),
             self::item('out_of_stock', 'Medicines out of stock or nearly', 'Sold regularly, with nothing or very little left. Order these first.', '/pharmacy/manager',
-                $order->whereIn('class', ['out', 'urgent'])->map(fn (array $m) => ['text' => $m['name'], 'detail' => $m['class'] === 'out' ? 'None left' : $m['usable'].' left'.($m['days_cover'] !== null ? ', about '.$m['days_cover'].' days' : ''), 'to' => '/pharmacy/manager']), true),
+                $order->whereIn('class', ['out', 'urgent'])->map(fn (array $m) => ['text' => $m['name'], 'detail' => $m['class'] === 'out' ? 'None left' : $m['usable'].' left'.($m['days_cover'] !== null ? ', about '.$m['days_cover'].' days' : ''), 'to' => self::medicine($m['medicine_id'] ?? null)]), true),
             self::item('reorder', 'Medicines to order', 'Below the level kept for them.', '/pharmacy/manager',
-                $order->where('class', 'low')->map(fn (array $m) => ['text' => $m['name'], 'detail' => $m['usable'].' left · order '.$m['suggest_packs'].' pack(s)', 'to' => '/pharmacy/manager'])),
+                $order->where('class', 'low')->map(fn (array $m) => ['text' => $m['name'], 'detail' => $m['usable'].' left · order '.$m['suggest_packs'].' pack(s)', 'to' => self::medicine($m['medicine_id'] ?? null)])),
             self::item('orders_late', 'Supplier orders not arrived', 'Ordered from a stockist and not received by the day expected. Ring the supplier, or cancel the order if it is not coming.', '/pharmacy/purchase-orders',
                 $notCome->map(fn (array $o) => [
                     'text' => $o['order_no'].' · '.($o['stockist'] ?? 'Stockist'),
@@ -377,7 +406,7 @@ class ToDoList
         $overdue = PharmacyDesk::payables()['invoices']->where('days_overdue', '>', 0);
 
         return self::item('supplier_bills', 'Supplier bills past their date', 'Invoices from medicine suppliers that should have been paid by now.', '/pharmacy/purchases',
-            $overdue->sortByDesc('days_overdue')->map(fn (array $i) => ['text' => $i['stockist'].' · '.$i['invoice_no'], 'detail' => self::rupees((float) $i['owed']).' · '.$i['days_overdue'].' days late', 'to' => '/pharmacy/purchases']));
+            $overdue->sortByDesc('days_overdue')->map(fn (array $i) => ['text' => $i['stockist'].' · '.$i['invoice_no'], 'detail' => self::rupees((float) $i['owed']).' · '.$i['days_overdue'].' days late', 'to' => '/pharmacy/purchases?invoice='.$i['id']]));
     }
 
     private static function ipd(User $user): array
@@ -664,14 +693,14 @@ class ToDoList
             $busy = collect(Bill::where('created_at', '>=', today()->subDays(7))->where('created_at', '<', today())->pluck('created_at')->map->toDateString())
                 ->merge(PharmacySale::where('sold_at', '>=', today()->subDays(7))->where('sold_at', '<', today())->pluck('sold_at')->map->toDateString())->unique();
             $closed = DayClose::whereNull('reopened_at')->whereDate('day', '>=', today()->subDays(7))->get(['day'])->map(fn (DayClose $c) => $c->day->toDateString());
-            $items[] = self::item('day_close', 'Days not closed', 'Count the cash and close each day, so its bills and money cannot be changed afterwards.', '/reports',
-                $busy->diff($closed)->sort()->values()->map(fn (string $day) => ['text' => Carbon::parse($day)->format('l, j M'), 'detail' => 'Accounts still open', 'to' => '/reports']));
+            $items[] = self::item('day_close', 'Days not closed', 'Count the cash and close each day, so its bills and money cannot be changed afterwards.', '/reports?tab=close',
+                $busy->diff($closed)->sort()->values()->map(fn (string $day) => ['text' => Carbon::parse($day)->format('l, j M'), 'detail' => 'Accounts still open', 'to' => '/reports?tab=close&day='.$day]));
         }
 
         if ($user->allows('wf:leave:view')) {
             $leave = Access::narrow(LeaveRequest::query(), $user, 'wf:leave:view')->where('status', 'pending')->with('employee:id,name')->orderBy('from_date')->get();
             $items[] = self::item('leave', 'Leave requests to decide', 'Staff are waiting to hear.', '/workforce/leave',
-                $leave->map(fn (LeaveRequest $l) => ['text' => $l->employee?->name ?? 'Staff', 'detail' => Carbon::parse($l->from_date)->format('j M').' to '.Carbon::parse($l->to_date)->format('j M'), 'to' => '/workforce/leave']), true);
+                $leave->map(fn (LeaveRequest $l) => ['text' => $l->employee?->name ?? 'Staff', 'detail' => Carbon::parse($l->from_date)->format('j M').' to '.Carbon::parse($l->to_date)->format('j M'), 'to' => '/workforce/leave?request='.$l->id]), true);
         }
         if ($user->allows('wf:attendance:view')) {
             $items[] = self::item('corrections', 'Attendance corrections to decide', 'Staff have asked for a day’s attendance to be put right.', '/workforce/attendance', [], false,
@@ -679,9 +708,10 @@ class ToDoList
         }
         if ($user->allows('wf:expenses:approve') && $user->allows('canRecordExpenses')) {
             $expenses = Expense::whereNull('cancelled_at')->whereIn('status', ['submitted', 'approved'])->orderBy('id')->get(['id', 'status', 'description', 'paid_to', 'amount']);
-            $line = fn (Expense $e) => ['text' => $e->description ?: ($e->paid_to ?: 'Expense'), 'detail' => self::rupees((float) $e->amount), 'to' => '/expenses'];
-            $items[] = self::item('expenses_approve', 'Expenses to approve', 'Handed in, and waiting for a yes or a no.', '/expenses', $expenses->where('status', 'submitted')->map($line));
-            $items[] = self::item('expenses_pay', 'Approved expenses to pay', 'Approved, and the money has not been paid out yet.', '/expenses', $expenses->where('status', 'approved')->map($line));
+            $line = fn (string $show) => fn (Expense $e) => ['text' => $e->description ?: ($e->paid_to ?: 'Expense'), 'detail' => self::rupees((float) $e->amount), 'to' => '/expenses?show='.$show.'&expense='.$e->id];
+            // The expenses list showing only those waiting for this step.
+            $items[] = self::item('expenses_approve', 'Expenses to approve', 'Handed in, and waiting for a yes or a no.', '/expenses?show=waiting', $expenses->where('status', 'submitted')->map($line('waiting')));
+            $items[] = self::item('expenses_pay', 'Approved expenses to pay', 'Approved, and the money has not been paid out yet.', '/expenses?show=to_pay', $expenses->where('status', 'approved')->map($line('to_pay')));
         }
         if ($user->allows('canPayConsultants')) {
             $items[] = self::consultants();
@@ -729,14 +759,15 @@ class ToDoList
                 return ConsultantFees::month($month->format('Y-m'))->filter(fn (array $r) => $r['due'] >= 0.01)->map(fn (array $r) => [
                     'text' => $r['doctor'],
                     'detail' => $month->format('F Y').' · '.($r['paid'] > 0 ? 'part paid' : 'nothing paid yet').($r['visits'] > 0 ? ' · '.$r['visits'].($r['visits'] === 1 ? ' ward visit' : ' ward visits') : ''),
-                    'to' => '/workforce/consultants?month='.$month->format('Y-m'),
+                    'to' => '/workforce/consultants?month='.$month->format('Y-m').'&doctor='.$r['doctor_id'],
                 ]);
             })->values()->all();
             Cache::put('todo.consultants', ['version' => $version, 'rows' => $rows], now()->addHour());
         }
 
         return self::item('consultants', 'Consultants to pay', 'Their share of their own cases and their ward visit fees for a finished month, not all paid yet. The amounts are on the Consultants page.',
-            $rows[0]['to'] ?? '/workforce/consultants', $rows);
+            // The screen itself opens on the month of the first line, with no one consultant open.
+            isset($rows[0]) ? preg_replace('/&doctor=\d+$/', '', $rows[0]['to']) : '/workforce/consultants', $rows);
     }
 
     /**
