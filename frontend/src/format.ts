@@ -154,3 +154,26 @@ export function parseCsv(text: string): string[][] {
   }
   return rows.filter((r) => r.some((c) => c.trim() !== ''))
 }
+
+/** Who the C/O person is, from how they are related: S/o and D/o name the father, W/o the husband. */
+export const careOfWho = (relation?: string | null): 'Father' | 'Husband' | 'Care of' =>
+  relation === 'S/o' || relation === 'D/o' ? 'Father' : relation === 'W/o' ? 'Husband' : 'Care of'
+
+/**
+ * The C/O line of a patient, as printed ("S/o Ramaiah"), and whether it names the father or the husband. Null when no
+ * name is written. A name with no relation reads as plain "C/o".
+ */
+export function careOf(p: { care_of?: string | null; care_of_relation?: string | null }): { name: string; who: 'Father' | 'Husband' | 'Care of'; line: string; fatherOrHusband: boolean } | null {
+  const name = (p.care_of ?? '').trim()
+  if (!name) return null
+  const relation = p.care_of_relation || 'C/o'
+  const who = careOfWho(relation)
+  return { name, who, line: `${relation} ${name}`, fatherOrHusband: who !== 'Care of' }
+}
+
+/** A bed as read out: "General Ward · Room 12 · Bed 3", leaving out the room when the hospital has not numbered it. */
+export function bedName(b: { ward?: string | null; room?: string | null; bed_no: string } | null | undefined, withWard = true): string {
+  if (!b) return ''
+  const room = (b.room ?? '').trim()
+  return [withWard ? b.ward : null, room ? `Room ${room}` : null, `Bed ${b.bed_no}`].filter((part) => part !== null && part !== undefined && part !== '').join(' · ')
+}

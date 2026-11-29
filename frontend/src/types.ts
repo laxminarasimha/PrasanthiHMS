@@ -113,7 +113,14 @@ export type Patient = {
   city: string | null
   pincode: string | null
   care_of: string | null
+  /** How the C/O person is related: S/o and D/o make care_of the father's name, W/o the husband's; C/o just someone. */
+  care_of_relation?: string | null
+  mother_name?: string | null
+  marital_status?: string | null
   occupation: string | null
+  religion?: string | null
+  nationality?: string | null
+  allergies?: string | null
   referred_by: string | null
   channel: string | null
   tag: string | null
@@ -624,6 +631,8 @@ export type PharmacySale = {
 export type Bed = {
   id: number
   ward: string
+  /** The room the bed is in, where the hospital numbers rooms. */
+  room?: string | null
   bed_no: string
   daily_charge: number
   /** For a ward bed also used for day care: what a day-care stay is charged a day instead. */
@@ -773,7 +782,64 @@ export type AdmissionCharge = {
 export type PharmacyInpatient = { admission_id: number; ipd_no: string; patient: Patient; bed: string | null; doctor: string | null; bill_approved: boolean; /** Medicines ordered on the ward that nothing has been sent for yet. */ orders_waiting?: number }
 
 /** One bed a patient occupied during a stay. `to_at` is null while they are still in it. */
-export type BedStay = { id: number; ward: string; bed_no: string; from_at: string; to_at: string | null; mover?: { id: number; name: string } | null }
+export type BedStay = { id: number; ward: string; room?: string | null; bed_no: string; from_at: string; to_at: string | null; mover?: { id: number; name: string } | null }
+
+/** The two admission papers the desk issues: the payment declaration and the general consent. */
+export type PaperKind = 'declaration' | 'general'
+/** How the bill will be paid, as declared at admission. (Not "Payment", which is a money row.) */
+export type DeclarationPayment = 'direct' | 'company' | 'insurance'
+export type PaperStaff = { name: string; employee_no: string | null }
+/** A declaration as issued: the hospital's wording and the answers, frozen. */
+export type DeclarationDetails = {
+  v: 1
+  title: string
+  answers: { payment: DeclarationPayment; insurer: string | null; company: string | null; policy_copy: boolean | null } | null
+  lines: { key: 'insurance' | 'undertaking' | 'company' | 'direct'; text: string; ticked: boolean }[]
+  note: string
+  closing: string
+  staff: PaperStaff | null
+  issued_at: string | null
+  wording_checked: boolean
+}
+export type Representative = { name: string; relation: string; age: number | null; gender: 'male' | 'female' | 'other' | null; address: string | null; phone: string | null }
+/** A general consent as issued: the hospital's wording and the answers, frozen. */
+export type GeneralDetails = {
+  v: 1
+  title: string
+  answers: { signer: 'patient' | 'representative'; representative: Representative | null; explained_by: string; explained_by_id: number | null } | null
+  intro: string
+  items: string[]
+  clauses: string[]
+  closing: string
+  staff: PaperStaff | null
+  issued_at: string | null
+  wording_checked: boolean
+}
+export type AdmissionPaper<D> = { id: number; doc_no: string; kind: PaperKind; title: string; language: 'en' | 'te'; issued_on: string; created_at: string; issuer: { id: number; name: string } | null; details: D }
+/** The admission papers of a stay, as the case page and the admission pages print read them. */
+export type AdmissionPapersState = {
+  declaration: AdmissionPaper<DeclarationDetails> | null
+  general: AdmissionPaper<GeneralDetails> | null
+  /** The wording as it would be issued now, for printing a paper not issued yet. */
+  blank: { declaration?: DeclarationDetails; general?: GeneralDetails }
+  cancelled: { id: number; doc_no: string; kind: PaperKind; cancel_reason: string | null; cancelled_at: string; canceller: { id: number; name: string } | null }[]
+  /** Particulars still blank, on the patient's record or on the stay. */
+  missing: { key: string; label: string; where: 'patient' | 'stay' }[]
+  printed_at: string | null
+  printed_by: { id: number; name: string } | null
+  signed_at: string | null
+  signed_by: { id: number; name: string } | null
+  /** Parts changed since the pages were signed and filed: they should be printed and signed again. */
+  changed_since_signing: string[]
+  wording: Record<PaperKind, { checked: boolean; te_ready: boolean }>
+}
+export type ConsentTexts = {
+  declaration: { title: string; insurance: string; undertaking: string; company: string; direct: string; note: string; closing: string }
+  general: { title: string; intro: string; items: string[]; clauses: string[]; closing: string }
+}
+export type ConsentWordingSet = {
+  [K in PaperKind]: { label: string; en: ConsentTexts[K]; te: ConsentTexts[K]; te_ready: boolean; checked_at: string | null; checked_by: string | null; blanks: string[] }
+}
 
 export type Admission = {
   id: number
@@ -795,6 +861,22 @@ export type Admission = {
   advised?: { appointment_id: number; on: string | null; doctor: string | null } | null
   attendant_name: string | null
   attendant_phone: string | null
+  attendant_relation?: string | null
+  attendant_address?: string | null
+  /** The department, when it is not the doctor's own. */
+  department?: string | null
+  referred_by?: string | null
+  referral_doctor_id?: number | null
+  referral_doctor?: { id: number; name: string; phone: string | null; specialization: string | null; place: string | null } | null
+  /** Medico-legal case: null until answered. */
+  is_mlc?: boolean | null
+  mlc_changed_at?: string | null
+  mlc_change_reason?: string | null
+  mlc_changer?: { id: number; name: string } | null
+  /** Who admitted the patient. */
+  creator?: { id: number; name: string } | null
+  /** The admission papers, for those who may read documents; null for others. */
+  papers?: AdmissionPapersState | null
   discharge_summary: string | null
   bill_approved_at: string | null
   bill_approver?: { id: number; name: string } | null
@@ -805,9 +887,27 @@ export type Admission = {
   net: number
   paid: number
   due: number
-  patient: Pick<Patient, 'id' | 'uhid' | 'name' | 'gender' | 'age' | 'age_label' | 'title' | 'mobile' | 'address' | 'city' | 'blood_group'>
+  patient: Pick<Patient, 'id' | 'uhid' | 'name' | 'gender' | 'age' | 'age_label' | 'title' | 'mobile' | 'address' | 'city' | 'blood_group'> &
+    Partial<
+      Pick<
+        Patient,
+        | 'date_of_birth'
+        | 'mobile_alt'
+        | 'pincode'
+        | 'allergies'
+        | 'care_of'
+        | 'care_of_relation'
+        | 'mother_name'
+        | 'marital_status'
+        | 'occupation'
+        | 'religion'
+        | 'nationality'
+        | 'referred_by'
+        | 'preferred_language'
+      >
+    >
   doctor: { id: number; name: string; department?: string | null; signature_text?: string | null }
-  bed: { id: number; ward: string; bed_no: string; daily_charge?: number; day_care_charge?: number | null } | null
+  bed: { id: number; ward: string; room?: string | null; bed_no: string; daily_charge?: number; day_care_charge?: number | null } | null
   charges?: AdmissionCharge[]
   /** Numbered bills made from the charges, oldest first. */
   bills?: { id: number; bill_no: string; billed_on: string; notes: string | null; total: number; creator?: { id: number; name: string } | null }[]
