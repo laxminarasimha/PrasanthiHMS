@@ -4,7 +4,9 @@ import { noWhy, whyFields } from './discountFields'
 import { useAuth } from '../auth'
 import { api, fieldErrors } from '../api'
 import { PAYMENT_MODES, modeLabel, rupees, stampDate, today } from '../format'
-import type { Bill, Payment, Service } from '../types'
+import type { Bill, BillItem, Payment, Service } from '../types'
+import { ask } from '../questions'
+import { useSendOnce } from '../sendOnce'
 import { DepositBox } from './DepositBox'
 import { SelectField, TextField } from './Field'
 import { useBillingPreferences } from './useBillingPreferences'
@@ -64,22 +66,20 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, 
     api.get<Bill>(`/bills/${billId}`).then((res) => apply(res.data))
   }, [billId])
 
-  // Runs one change against the API, then shows the updated bill or the reason it was refused.
-  /** True while something is being saved, so the money buttons cannot be pressed a second time meanwhile. */
-  const [busy, setBusy] = useState(false)
-  const run = async (request: Promise<{ data: Bill }>) => {
-    setBusy(true)
-    try {
-      apply((await request).data)
-      onChange()
-      return true
-    } catch (err) {
-      setError(Object.values(fieldErrors(err))[0])
-      return false
-    } finally {
-      setBusy(false)
-    }
-  }
+  // Runs one change against the API, then shows the updated bill or the reason it was refused. One at a time: while
+  // a change is on its way, busy is true for the money buttons, and a second press of any of them sends nothing.
+  const [busy, once] = useSendOnce()
+  const run = async (request: () => Promise<{ data: Bill }>) =>
+    (await once(async () => {
+      try {
+        apply((await request()).data)
+        onChange()
+        return true
+      } catch (err) {
+        setError(Object.values(fieldErrors(err))[0])
+        return false
+      }
+    })) ?? false
 
   const pickService = (value: string) => {
     const service = services.find((s) => String(s.id) === value)
@@ -92,7 +92,7 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, 
 
   const addLine = async (e: FormEvent) => {
     e.preventDefault()
-    const ok = await run(
+    const ok = await run(() =>
       api.post(`/bills/${billId}/items`, {
         service_id: line.service_id || null,
         description: line.description || null,
@@ -105,19 +105,31 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, 
     if (ok) setLine({ service_id: '', description: '', unit_price: '', quantity: '1', line_discount: '' })
   }
 
-  const pay = (e: FormEvent) => {
+  const pay = async (e: FormEvent) => {
     e.preventDefault()
-    run(api.post(`/bills/${billId}/payments`, { type: payType, amount, mode, reference: reference || null, paid_on: payType === 'payment' ? earlier(paidOn) : null })).then(() => {
+    if (!bill) return
+    // Money going back out is asked about first, naming whose bill, how much and how; taking money in is not.
+    if (payType === 'refund' && !(await ask({ title: `Refund ${rupees(Number(amount))} to ${bill.patient.name}?`, sub: `Bill ${bill.bill_no} · by ${modeLabel(mode)}`, body: 'It is recorded on this bill as money given back.', yes: `Refund ${rupees(Number(amount))}`, no: 'Go back', danger: true }))) return
+    const ok = await run(() => api.post(`/bills/${billId}/payments`, { type: payType, amount, mode, reference: reference || null, paid_on: payType === 'payment' ? earlier(paidOn) : null }))
+    if (ok) {
       setReference('')
       setPaidOn(today())
-    })
+    }
+  }
+
+  /** Takes one charge off the bill, once the person has seen which and for how much. */
+  const removeLine = async (item: BillItem) => {
+    if (!bill) return
+    const charge = rupees(item.amount + item.tax)
+    if (!(await ask({ title: `Remove this charge from bill ${bill.bill_no}?`, sub: `${bill.patient.name} · ${bill.patient.uhid}`, body: `${item.description}${item.quantity > 1 ? ` × ${item.quantity}` : ''}, ${charge}, comes off the bill.`, yes: 'Remove charge', no: 'Keep it', danger: true }))) return
+    await run(() => api.delete(`/bills/${billId}/items/${item.id}`))
   }
 
   const fixMode = async (e: FormEvent) => {
     e.preventDefault()
     if (!fixing) return
     setNotice('')
-    const ok = await run(api.put(`/bills/${billId}/payments/${fixing.id}`, { mode: fix.mode, reference: fix.reference.trim() || null, reason: fix.reason }))
+    const ok = await run(() => api.put(`/bills/${billId}/payments/${fixing.id}`, { mode: fix.mode, reference: fix.reference.trim() || null, reason: fix.reason }))
     if (ok) setNotice(`Recorded as ${modeLabel(fix.mode)} now. The change is kept in the record with your reason.`)
   }
   // Staff who take money on these bills may correct how it was entered.
@@ -250,7 +262,7 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, 
               <td className="num">{rupees(item.amount)}</td>
               <td className="num">
                 {!isLab && (
-                  <button className="link danger" title="Remove from bill" onClick={() => run(api.delete(`/bills/${billId}/items/${item.id}`))}>
+                  <button className="link danger" title="Remove from bill" disabled={busy} onClick={() => void removeLine(item)}>
                     Remove
                   </button>
                 )}
@@ -302,9 +314,11 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, 
         <dd>
           <form
             className="row"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault()
-              run(api.put(`/bills/${billId}`, { discount: discount || 0, ...(excess > 0 ? { refund_excess: true, refund_mode: refundMode } : {}), ...(billNeedsWhy ? whyFields(why) : {}) }))
+              // A discount that leaves the bill worth less than was paid gives the difference back: that is asked first.
+              if (excess > 0 && !(await ask({ title: `Apply the discount and refund ${rupees(excess)}?`, sub: `Bill ${bill.bill_no} · ${bill.patient.name}`, body: `The bill comes to ${rupees(worth)}, less than the ${rupees(bill.paid)} paid, so ${rupees(excess)} is given back by ${modeLabel(refundMode)}.`, yes: `Apply and refund ${rupees(excess)}`, no: 'Go back', danger: true }))) return
+              void run(() => api.put(`/bills/${billId}`, { discount: discount || 0, ...(excess > 0 ? { refund_excess: true, refund_mode: refundMode } : {}), ...(billNeedsWhy ? whyFields(why) : {}) }))
             }}
           >
             <input className="qty" type="number" min={0} step="0.01" value={discount} onChange={(e) => setDiscount(e.target.value)} aria-label="Discount amount" />
@@ -341,12 +355,16 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, 
 
       <DepositBox patientId={bill.patient.id} balance={bill.deposit_balance ?? 0} onChange={(balance) => setBill((b) => (b ? { ...b, deposit_balance: balance } : b))} />
       {(bill.deposit_balance ?? 0) > 0 && bill.due > 0 && (
-        <button type="button" className="btn ghost gap-top" disabled={busy} onClick={() => run(api.post(`/bills/${billId}/use-deposit`, { amount: Math.min(bill.deposit_balance ?? 0, bill.due) }))}>
+        <button type="button" className="btn ghost gap-top" disabled={busy} onClick={() => void run(() => api.post(`/bills/${billId}/use-deposit`, { amount: Math.min(bill.deposit_balance ?? 0, bill.due) }))}>
           Pay {rupees(Math.min(bill.deposit_balance ?? 0, bill.due))} from the deposit
         </button>
       )}
 
-      {error && !fixing && <p className="form-error">{error}</p>}
+      {error && !fixing && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
 
       <h3>{payType === 'payment' ? 'Collect payment' : 'Give refund'}</h3>
       <form onSubmit={pay}>
@@ -367,8 +385,8 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, 
           >
             {payType === 'payment' ? 'Give a refund instead' : 'Back to collecting payment'}
           </button>
-          <button className="btn primary" disabled={busy || !amount || Number(amount) <= 0}>
-            {payType === 'payment' ? 'Collect payment' : 'Refund'}
+          <button className={`btn primary${payType === 'refund' ? ' danger' : ''}`} disabled={busy || !amount || Number(amount) <= 0}>
+            {busy ? 'Saving…' : payType === 'payment' ? 'Collect payment' : Number(amount) > 0 ? `Refund ${rupees(Number(amount))}` : 'Refund'}
           </button>
         </div>
       </form>
@@ -376,7 +394,11 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, 
       {bill.payments.length > 0 && (
         <>
           <h3>Payment history</h3>
-          {notice && <p className="notice">{notice}</p>}
+          {notice && (
+            <p className="notice" role="status">
+              {notice}
+            </p>
+          )}
           <ul className="history payments-list">
             {bill.payments.map((p) => (
               <li key={p.id}>
@@ -425,13 +447,17 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, 
                   <TextField label="Reason for the change" required value={fix.reason} onChange={(v) => setFix({ ...fix, reason: v })} />
                 </div>
               </div>
-              {error && <p className="form-error">{error}</p>}
+              {error && (
+                <p className="form-error" role="alert">
+                  {error}
+                </p>
+              )}
               <div className="panel-foot row">
                 <button type="button" className="btn ghost" onClick={() => setFixing(null)}>
                   Cancel
                 </button>
-                <button className="btn primary" disabled={fix.reason.trim().length < 3 || (fix.mode === fixing.mode && fix.reference.trim() === (fixing.reference ?? ''))}>
-                  Save as {modeLabel(fix.mode)}
+                <button className="btn primary" disabled={busy || fix.reason.trim().length < 3 || (fix.mode === fixing.mode && fix.reference.trim() === (fixing.reference ?? ''))}>
+                  {busy ? 'Saving…' : `Save as ${modeLabel(fix.mode)}`}
                 </button>
               </div>
             </form>
@@ -443,9 +469,13 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, 
         <details className="cancel-bill">
           <summary>Cancel this bill</summary>
           <form
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault()
-              void run(api.post(`/bills/${billId}/cancel`, { reason: cancelling.reason, ...(bill.paid > 0 ? { refund_mode: cancelling.mode } : {}) }))
+              // The reason is typed in the form; the last word is a question naming the bill and what it undoes.
+              const refund = bill.paid > 0 ? ` ${rupees(bill.paid)} is given back by ${modeLabel(cancelling.mode)}.` : ''
+              const lab = isLab ? ' Its lab order comes off the lab list.' : ''
+              if (!(await ask({ title: `Cancel bill ${bill.bill_no}?`, sub: `${bill.patient.name} · ${bill.patient.uhid} · ${rupees(bill.total)}`, body: `It stays on record as cancelled and counts for nothing.${refund}${lab} This cannot be undone.`, yes: bill.paid > 0 ? `Cancel bill and refund ${rupees(bill.paid)}` : 'Cancel bill', no: 'Keep the bill', danger: true }))) return
+              void run(() => api.post(`/bills/${billId}/cancel`, { reason: cancelling.reason, ...(bill.paid > 0 ? { refund_mode: cancelling.mode } : {}) }))
             }}
           >
             <p className="muted small">
@@ -456,7 +486,11 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, 
               <TextField label="Reason" required value={cancelling.reason} onChange={(reason) => setCancelling((c) => ({ ...c, reason }))} placeholder="for example: entered for the wrong patient" />
               {bill.paid > 0 && <SelectField label={`Refund ${rupees(bill.paid)} by`} required value={cancelling.mode} onChange={(mode) => setCancelling((c) => ({ ...c, mode }))} options={PAYMENT_MODES.filter((m) => m.value !== 'insurance')} />}
             </div>
-            {error && <p className="form-error">{error}</p>}
+            {error && (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            )}
             <div className="panel-foot">
               <button className="btn danger-btn" disabled={busy || cancelling.reason.trim().length < 3}>
                 {busy ? 'Saving…' : bill.paid > 0 ? `Cancel bill and refund ${rupees(bill.paid)}` : 'Cancel bill'}

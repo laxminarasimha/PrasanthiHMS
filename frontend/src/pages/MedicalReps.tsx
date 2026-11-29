@@ -148,7 +148,7 @@ export function MedicalReps() {
     if (tab === 'companies') void loadCompanies()
   }
   const remove = async (v: Visit) => {
-    if (!(await ask({ title: `Take ${v.rep?.name ?? 'this representative'} off the list?`, body: 'Use this only for a visit logged by mistake.', yes: 'Take it off', danger: true }))) return
+    if (!(await ask({ title: `Take ${v.rep?.name ?? 'this representative'} off the list?`, body: 'Use this only for a visit logged by mistake.', yes: 'Take the visit off', no: 'Keep it', danger: true }))) return
     try {
       await api.delete(`/reps/visits/${v.id}`)
       done('Taken off the list.')

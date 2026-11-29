@@ -190,7 +190,7 @@ export function Todo() {
             <button type="button" className="link" onClick={() => edit(t)}>
               Change
             </button>
-            <button type="button" className="link danger" disabled={busy} onClick={async () => (await ask({ title: `Remove "${t.title}" from the list?`, body: t.repeats !== 'none' ? 'It will stop repeating.' : undefined, yes: 'Remove it', danger: true })) && void run(api.delete(`/tasks/${t.id}`))}>
+            <button type="button" className="link danger" disabled={busy} onClick={async () => (await ask({ title: `Remove "${t.title}" from the list?`, body: t.repeats !== 'none' ? 'It will stop repeating.' : undefined, yes: 'Remove the task', no: 'Keep it', danger: true })) && void run(api.delete(`/tasks/${t.id}`))}>
               Remove
             </button>
           </span>

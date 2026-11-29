@@ -28,20 +28,36 @@ describe('the app’s own question box', () => {
     await screen.findByText('Cancel bill B00012?')
     expect(screen.getByText('Ramesh · ₹580')).toBeTruthy()
     expect(screen.getByText('Its charges stay on the case.')).toBeTruthy()
-    // The step that takes something away is red, and the keyboard is already on it, as the browser's box had it.
+    // The step that takes something away is red, and the keyboard starts on the button that goes back, so a key
+    // pressed without reading changes nothing. It is read out as a warning, with what it does.
     expect(button('Cancel the bill').className).toContain('danger')
+    expect(screen.getByRole('alertdialog').getAttribute('aria-describedby')).toBe(screen.getByText('Its charges stay on the case.').id)
     // The keyboard moves once the window is up, a moment after it is drawn.
-    await waitFor(() => expect(document.activeElement).toBe(button('Cancel the bill')))
+    await waitFor(() => expect(document.activeElement).toBe(button('Go back')))
     fireEvent.click(button('Cancel the bill'))
     expect(await answer).toBe(true)
     expect(screen.queryByText('Cancel bill B00012?')).toBeNull()
     // The keyboard goes back to the button that asked.
     await waitFor(() => expect(document.activeElement).toBe(button('Cancel bill')))
 
-    answer = ask({ title: 'Remove this note?', yes: 'Remove it' })
-    fireEvent.click(await screen.findByRole('button', { name: 'Go back' }))
+    // A step that takes nothing away starts on the button that goes ahead, and is an ordinary window.
+    answer = ask({ title: 'Check out now?', yes: 'Check out' })
+    await screen.findByText('Check out now?')
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(button('Check out')))
+    fireEvent.click(button('Go back'))
     expect(await answer).toBe(false)
     expect(browser).not.toHaveBeenCalled()
+  })
+
+  it('goes back, not ahead, when Enter is pressed on a warning without reading it', async () => {
+    render(<AskHost />)
+    const answer = ask({ title: 'Remove this charge from bill B00012?', yes: 'Remove charge', no: 'Keep it', danger: true })
+    await screen.findByText('Remove this charge from bill B00012?')
+    await waitFor(() => expect(document.activeElement).toBe(button('Keep it')))
+    // Enter on a focused button presses that button.
+    fireEvent.click(document.activeElement!)
+    expect(await answer).toBe(false)
   })
 
   it('closes only itself on Escape: a pop-up it was asked from stays open', async () => {
@@ -56,7 +72,7 @@ describe('the app’s own question box', () => {
     )
     const answer = ask({ title: 'Cancel this payment?', yes: 'Cancel the payment', danger: true })
     await screen.findByText('Cancel this payment?')
-    await waitFor(() => expect(document.activeElement).toBe(button('Cancel the payment')))
+    await waitFor(() => expect(document.activeElement).toBe(button('Go back')))
     // A key goes to whatever has the keyboard, and travels up through the page from there.
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
     expect(await answer).toBe(false)
@@ -103,10 +119,10 @@ describe('the app’s own question box', () => {
 
   it('asks only once when the same button is pressed twice quickly', async () => {
     render(<AskHost />)
-    const first = ask({ title: 'Remove this entry?', yes: 'Remove it', danger: true })
-    const second = ask({ title: 'Remove this entry?', yes: 'Remove it', danger: true })
+    const first = ask({ title: 'Remove this entry?', yes: 'Remove the entry', danger: true })
+    const second = ask({ title: 'Remove this entry?', yes: 'Remove the entry', danger: true })
     expect(await second).toBe(false)
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove it' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove the entry' }))
     expect(await first).toBe(true)
     expect(screen.queryByText('Remove this entry?')).toBeNull()
   })

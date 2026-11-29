@@ -309,7 +309,7 @@ export function MedicineLibrary({ rows, doctorId, run }: { rows: PrescribedMedic
                   <button className="link" onClick={() => open(r)}>
                     Edit
                   </button>
-                  <button className="link danger" onClick={async () => (await ask({ title: `Remove ${r.medicine} from the library?`, yes: 'Remove it', danger: true })) && run(() => api.delete(`/doctor/medicine-defaults/${r.id}`), 'Medicine removed from the library.')}>
+                  <button className="link danger" onClick={async () => (await ask({ title: `Remove ${r.medicine} from the library?`, yes: 'Remove the medicine', no: 'Keep it', danger: true })) && run(() => api.delete(`/doctor/medicine-defaults/${r.id}`), 'Medicine removed from the library.')}>
                     Remove
                   </button>
                 </td>

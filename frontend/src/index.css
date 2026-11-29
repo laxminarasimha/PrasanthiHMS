@@ -719,6 +719,9 @@ h2.gap-top { margin-top: 20px; }
 .three-up { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 24px; margin-top: 8px; }
 td.actions { white-space: nowrap; }
 td.actions > * + * { margin-left: 12px; }
+/* A step that takes something away (Delete, Remove) stands apart from the everyday ones beside it, behind a thin
+   line, so it is not pressed by a hand aiming at its neighbour. */
+td.actions > * + .link.danger { margin-left: 10px; padding-left: 10px; border-left: 1px solid var(--field-line); }
 td.actions a.link { text-decoration: none; }
 .action-box { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-top: 14px; }
 .action-box h3 { margin-top: 0; }

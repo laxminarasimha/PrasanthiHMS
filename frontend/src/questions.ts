@@ -22,7 +22,10 @@ export type Question = {
   yes: string
   /** The words on the button that goes back. */
   no?: string
-  /** A step that takes something away or cannot be undone: its button is red. */
+  /**
+   * A step that takes something away, gives money back or cannot be undone: its button is red, and the box opens with
+   * the keyboard on the button that goes back, so Enter pressed without reading changes nothing.
+   */
   danger?: boolean
 }
 

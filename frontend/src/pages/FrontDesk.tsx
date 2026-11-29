@@ -16,6 +16,7 @@ import { PatientLink } from '../components/PatientLink'
 import { DoctorLink } from '../components/DoctorLink'
 import { FromApp } from '../components/FromApp'
 import { dayIn, useKeptInAddress } from '../rangeInAddress'
+import { ask } from '../questions'
 
 type DayList = { data: Appointment[]; counts: Partial<Record<AppointmentStatus, number>> }
 type Department = 'all' | 'appointment' | 'lab' | 'other'
@@ -165,6 +166,8 @@ export function FrontDesk() {
   }
 
   const changeStatus = async (appointment: Appointment, next: AppointmentStatus) => {
+    // Cancelled is one pick away in the status box, beside the everyday ones: it is asked about, naming the visit.
+    if (next === 'cancelled' && !(await ask({ title: `Cancel ${appointment.patient.name}’s appointment?`, sub: `${clock(appointment.scheduled_at)} · ${appointment.doctor.name}${appointment.token_no ? ` · token ${appointment.token_no}` : ''}`, body: 'It stays on the day’s list, marked as cancelled.', yes: 'Cancel the appointment', no: 'Keep it', danger: true }))) return
     await api.put(`/appointments/${appointment.id}`, { status: next })
     load()
   }

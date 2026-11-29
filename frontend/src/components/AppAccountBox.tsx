@@ -51,7 +51,7 @@ export function AppAccountBox({ patientId, canManage }: { patientId: number; can
       {canManage && (
         <div className="row wrap">
           {account.verified_at ? (
-            <button className="btn ghost small-btn" onClick={() => run('verify', { verified: false }, { title: 'Take back the verification?', body: 'The app will stop showing prescriptions and lab reports.', yes: 'Take it back', danger: true })}>
+            <button className="btn ghost small-btn" onClick={() => run('verify', { verified: false }, { title: 'Take back the verification?', body: 'The app will stop showing prescriptions and lab reports.', yes: 'Take back the verification', no: 'Keep it', danger: true })}>
               Take back verification
             </button>
           ) : (

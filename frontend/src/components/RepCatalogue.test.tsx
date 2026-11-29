@@ -175,7 +175,7 @@ describe('ordering from the companies’ catalogues', () => {
     // Asked first, in the app's own box, which names the brand and the company.
     await screen.findByText('Take Samplepan 40 out of Sample Pharma catalogue?')
     expect(del).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Take it out' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Take it out of the catalogue' }))
     await waitFor(() => expect(screen.queryByText('Samplepan 40', { selector: 'strong' })).toBeNull())
     expect(del).toHaveBeenCalledWith('/reps/products/1')
     // Nothing is left to order, so nothing can be sent for the brand that is gone.
