@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { monthStart, today } from './format'
 
@@ -106,4 +106,22 @@ export function useKeptInAddress(values: Record<string, string>) {
     // Replaced, not added: Back leaves the screen, as before, instead of stepping through every filter tried.
     if (wanted !== now) setParams(new URLSearchParams(wanted), { replace: true })
   }, [wanted, now, setParams])
+}
+
+/**
+ * A record named in the address (`?expense=12`), as a To do card sends it: read once when the screen opens, then let
+ * go of, so a refresh does not single it out again. Its id, or null.
+ */
+export function useAskedRecord(key: string): number | null {
+  const [params] = useSearchParams()
+  const [asked] = useState(() => Number(params.get(key)) || null)
+  useKeptInAddress({ [key]: '' })
+  return asked
+}
+
+/** Brings the element with this id into the middle of the screen once `ready` (the list holding it has come). */
+export function useBringIntoView(elementId: string | null, ready: boolean) {
+  useEffect(() => {
+    if (ready && elementId) document.getElementById(elementId)?.scrollIntoView({ block: 'center' })
+  }, [elementId, ready])
 }

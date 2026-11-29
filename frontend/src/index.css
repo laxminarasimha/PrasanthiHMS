@@ -1878,6 +1878,9 @@ table.compact td.lab-last { white-space: nowrap; font-variant-numeric: tabular-n
 .result-list > li:first-child { border-top: 0; }
 .result-list > li.seen { opacity: 0.75; }
 /* The report a To do line was opened for: marked, so the eye lands on it. */
+/* A row a To do card was opened for, in any list: marked, so the eye lands on it. */
+tr.asked > td { background: var(--brand-soft); }
+tr.asked > td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
 .result-list > li.asked { outline: 2px solid var(--brand); outline-offset: 2px; background: var(--brand-soft); border-radius: 10px; }
 .result-list .grow { flex: 1 1 280px; min-width: 0; }
 .result-list .pill { margin-left: 6px; text-decoration: none; }
@@ -2373,34 +2376,17 @@ tr.cancelled td { color: var(--muted); }
 .todo-figures { display: grid; grid-template-columns: repeat(3, minmax(130px, 1fr)); gap: 10px; }
 .todo-figures .tile.hot { border-color: var(--danger-line); background: var(--danger-soft); }
 .todo-figures .tile.hot strong { color: var(--danger); }
-.todo-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
 .todo .panel-head { margin-bottom: 6px; }
 .todo .panel-head .tabs { margin: 0; }
 .todo-clear { margin: 18px 0 6px; padding: 14px 16px; border: 1px dashed var(--border); border-radius: 10px; color: var(--muted); text-align: center; }
 .todo-section h3 { margin: 18px 0 6px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
-.todo-waiting, .todo-list { list-style: none; margin: 0; padding: 0; }
-.todo-waiting > li { border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; background: var(--surface); }
-.todo-waiting > li.urgent { border-left: 4px solid var(--danger); }
-.todo-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 10px; }
-.todo-item:hover { background: var(--hover); }
-.todo-count { flex: none; min-width: 2.3em; padding: 4px 8px; border-radius: 999px; background: var(--neutral-soft); font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; }
-.todo-waiting > li.urgent .todo-count { background: var(--danger-soft); color: var(--danger); }
+.todo-list { list-style: none; margin: 0; padding: 0; }
 .todo-what { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
 .todo-what strong { font-weight: 600; overflow-wrap: anywhere; }
 .todo-what small { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 2px 12px; }
 .todo-what small.todo-notes { color: var(--text); white-space: pre-wrap; }
 .todo-what .late { color: var(--danger); font-weight: 600; }
 .todo-what .ok { color: var(--ok); }
-.todo-chevron { flex: none; color: var(--muted); font-size: 1.4rem; line-height: 1; }
-/* The lines of one kind of waiting work, in a window: each a whole line to press, going to the record it is about. */
-.todo-pick { list-style: none; margin: 0 0 8px; padding: 0; display: grid; grid-gap: 8px; }
-.todo-pick a, .todo-pick > li > span { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; color: inherit; text-decoration: none; }
-.todo-pick a:hover, .todo-pick a:focus-visible { border-color: var(--brand); background: var(--brand-soft); }
-.todo-pick-what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.todo-pick-what strong { font-weight: 600; overflow-wrap: anywhere; }
-.todo-pick-go { flex: none; color: var(--brand); font-weight: 700; white-space: nowrap; }
-.todo-views { margin: 2px 0 10px; }
-.todo-views .tabs { margin: 0; }
 .todo-add { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 4px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
 .todo-add-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
 .todo-add-row .field { margin: 0; flex: 1 1 130px; }
@@ -2425,9 +2411,25 @@ tr.cancelled td { color: var(--muted); }
 .todo-tick.on::after { content: ''; position: absolute; left: 6px; top: 2px; width: 5px; height: 10px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .todo-tick.idle { border-style: dashed; cursor: default; }
 .todo-acts { flex: none; display: flex; gap: 10px; font-size: 0.86rem; }
+/* To do as one list: the add button at the top, then a card per record or task, several to a row on a wide screen.
+   Pressing a card opens the record it is about. */
+.todo-bar { margin-bottom: 0; }
+.todo-part { margin: 18px 0 4px; font-size: 1.05rem; }
+.todo-section + .todo-section { margin-top: 12px; padding-top: 4px; border-top: 1px solid var(--border); }
+.todo-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); grid-gap: 10px; }
+.todo .todo-card { border: 0; border-radius: 12px; }
+.todo .todo-card > a, .todo .todo-card > div { display: flex; flex-direction: column; gap: 3px; height: 100%; padding: 11px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: inherit; text-decoration: none; }
+.todo .todo-card.urgent > a, .todo .todo-card.urgent > div { border-left: 4px solid var(--danger); }
+.todo .todo-card > a:hover, .todo .todo-card > a:focus-visible { text-decoration: none; border-color: var(--brand); background: var(--brand-soft); box-shadow: 0 2px 8px var(--shadow-soft); }
+.todo-card-kind { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.todo-card.urgent .todo-card-kind { color: var(--danger); }
+.todo-card strong { font-weight: 600; overflow-wrap: anywhere; }
+.todo-card-go { margin-top: auto; padding-top: 4px; color: var(--brand); font-size: 0.88rem; font-weight: 700; }
+.todo-cards.todo-list > li { flex-wrap: wrap; padding: 11px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.todo-cards.todo-list > li.important { border-left: 4px solid var(--danger); }
+.todo-cards.todo-list .todo-acts { flex-basis: 100%; padding-left: 32px; }
 .todo-done { margin-top: 16px; }
 .todo-done summary { cursor: pointer; color: var(--muted); }
-@media screen and (max-width: 1000px) { .todo-columns { grid-template-columns: 1fr; } }
 @media screen and (max-width: 700px) {
   .todo-figures { grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; gap: 6px; }
   .todo-figures .tile { padding: 8px; }

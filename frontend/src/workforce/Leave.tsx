@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { SelectField, TextField } from '../components/Field'
 import { clock, longDate } from '../format'
-import { useChoiceInAddress } from '../rangeInAddress'
+import { useAskedRecord, useBringIntoView, useChoiceInAddress } from '../rangeInAddress'
 import { saveFile } from './sensitiveStep'
 import { PART_LABEL, REQUEST_CLASS, REQUEST_LABEL, days, useWorkforce, type LeaveRequest, type LeaveType, type StaffBrief } from './shared'
 import { PersonLink } from './PersonLink'
@@ -72,6 +72,9 @@ function Requests() {
   }, [status])
   useEffect(load, [load])
   const shown = rows?.status === status ? rows.list : null
+  // A request opened from a To do card: brought into view and marked, so it is decided straight away.
+  const asked = useAskedRecord('request')
+  useBringIntoView(asked ? `leave-${asked}` : null, Boolean(shown))
 
   const send = async (r: LeaveRequest, path: string, body: Record<string, unknown>, done: string) => {
     setBusy(r.id)
@@ -153,7 +156,7 @@ function Requests() {
             </thead>
             <tbody>
               {shown?.map((r) => (
-                <tr key={r.id} className="static">
+                <tr key={r.id} id={`leave-${r.id}`} className={`static${r.id === asked ? ' asked' : ''}`}>
                   <td className="fit-wrap">
                     <strong>
                       <PersonLink id={r.employee?.id}>{r.employee?.name ?? '—'}</PersonLink>

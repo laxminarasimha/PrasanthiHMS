@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { MemoryRouter, useLocation, useSearchParams } from 'react-router-dom'
-import { afterEach, describe, expect, it } from 'vitest'
-import { dayIn, useKeptInAddress } from './rangeInAddress'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { dayIn, useAskedRecord, useBringIntoView, useKeptInAddress } from './rangeInAddress'
 
 afterEach(cleanup)
 
@@ -56,3 +56,42 @@ describe('a screen’s choices kept in its address', () => {
     expect(dayIn(new URLSearchParams('day=2026-11-12'))).toBe('2026-11-12')
   })
 })
+
+/** A list as the screens have it: a To do card names one row, which is marked and brought into view. */
+function Requests() {
+  const asked = useAskedRecord('request')
+  useBringIntoView(asked ? `leave-${asked}` : null, true)
+  const where = useLocation()
+  return (
+    <>
+      <table>
+        <tbody>
+          {[4, 5, 6].map((id) => (
+            <tr key={id} id={`leave-${id}`} className={id === asked ? 'asked' : ''}>
+              <td>Request {id}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <output>{where.search}</output>
+    </>
+  )
+}
+
+describe('a record named by a To do card', () => {
+  it('is marked and brought into view once, and the address lets it go', async () => {
+    const scrolled = vi.fn()
+    window.HTMLElement.prototype.scrollIntoView = scrolled
+    render(
+      <MemoryRouter initialEntries={['/workforce/leave?show=pending&request=5']}>
+        <Requests />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('Request 5').closest('tr')!.className).toBe('asked')
+    expect(screen.getByText('Request 4').closest('tr')!.className).toBe('')
+    expect(scrolled).toHaveBeenCalledTimes(1)
+    expect(scrolled.mock.contexts[0]).toBe(screen.getByText('Request 5').closest('tr'))
+    expect(screen.getByRole('status').textContent).toBe('?show=pending')
+  })
+})
+

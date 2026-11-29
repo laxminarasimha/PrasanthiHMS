@@ -159,6 +159,8 @@ class ToDoTest extends TestCase
         $lab = $this->items($this->getJson('/api/todo')->json());
         $this->assertSame(1, $lab['lab.samples']['count']);
         $this->assertStringContainsString('CBP', $lab['lab.samples']['rows'][0]['detail']);
+        // The card opens the order itself, where its sample is marked collected (ordered today, so no day is named).
+        $this->assertMatchesRegularExpression('#^/lab\?open=\d+$#', $lab['lab.samples']['rows'][0]['to']);
         $this->assertSame([], array_filter(array_keys($lab), fn ($key) => ! str_starts_with($key, 'lab.') && ! str_starts_with($key, 'office.')));
 
         // Once the bill is paid it leaves the desk's list by itself.

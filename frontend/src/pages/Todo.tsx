@@ -71,7 +71,6 @@ export function Todo() {
   const [chosen, setChosen] = useState<number[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [open, setOpen] = useState<string | null>(null)
   // The task being written or changed, in a window over the lists.
   const [writing, setWriting] = useState(false)
 
@@ -205,9 +204,35 @@ export function Todo() {
         <h3 className={tone}>
           {label} <span className="todo-n">{tasks.length}</span>
         </h3>
-        <ul className="todo-list">{tasks.map(taskLine)}</ul>
+        <ul className="todo-cards todo-list">{tasks.map(taskLine)}</ul>
       </>
     )
+
+  /** One card for one record: pressing it opens that record, where the work is done. */
+  const card = (item: Item, key: string, row: { text: string; detail: string | null; to: string | null }) => {
+    const inside = (
+      <>
+        <span className="todo-card-kind">{item.label}</span>
+        <strong>{row.text}</strong>
+        {row.detail && <small className="muted">{row.detail}</small>}
+        {row.to && <span className="todo-card-go">Open ›</span>}
+      </>
+    )
+    return (
+      <li key={key} className={`todo-card${item.urgent ? ' urgent' : ''}`}>
+        {row.to ? <Link to={row.to}>{inside}</Link> : <div>{inside}</div>}
+      </li>
+    )
+  }
+  /** The cards for one kind of waiting work: a card per record; a kind counted but not listed is one card for its screen. */
+  const cards = (item: Item) => {
+    if (item.rows.length === 0) return [card(item, item.key, { text: `${item.count} waiting`, detail: item.help, to: item.to })]
+    const more = item.count - item.rows.length
+    return [
+      ...item.rows.map((row, i) => card(item, `${item.key}.${i}`, row)),
+      ...(more > 0 ? [card(item, `${item.key}.more`, { text: `and ${more} more`, detail: 'On the screen where this is done.', to: item.to })] : []),
+    ]
+  }
 
   return (
     <div className="todo">
@@ -235,104 +260,27 @@ export function Todo() {
       </div>
       {failed && <p className="form-error">{failed}</p>}
 
-      <div className="todo-columns">
-        <section className="card">
-          <div className="panel-head">
-            <h2>Waiting for you</h2>
-            <button type="button" className="btn ghost small-btn" onClick={() => void load()}>
-              Refresh
-            </button>
-          </div>
-          <p className="muted small">Read from the hospital’s records. Each line goes away by itself once the work is done.</p>
-          {data.waiting.length === 0 && <p className="todo-clear">Nothing is waiting for you right now.</p>}
-          {data.waiting.map((section) => (
-            <div key={section.key} className="todo-section">
-              <h3>{section.label}</h3>
-              <ul className="todo-waiting">
-                {section.items.map((item) => {
-                  const id = `${section.key}.${item.key}`
-                  return (
-                    <li key={item.key} className={item.urgent ? 'urgent' : ''}>
-                      <button type="button" className="todo-item" onClick={() => setOpen(id)} aria-haspopup="dialog">
-                        <span className="todo-count">{item.count}</span>
-                        <span className="todo-what">
-                          <strong>{item.label}</strong>
-                          <small className="muted">{item.help}</small>
-                        </span>
-                        <span className="todo-chevron" aria-hidden="true">
-                          ›
-                        </span>
-                      </button>
-                      {/* The lines of one kind of work in a window over the list: each opens the record it is about. */}
-                      {open === id && (
-                        <Popup
-                          title={item.label}
-                          sub={item.help}
-                          onClose={() => setOpen(null)}
-                          foot={
-                            <Link className="btn primary" to={item.to}>
-                              Open the screen to do this
-                            </Link>
-                          }
-                        >
-                          {item.rows.length > 0 && (
-                            <ul className="todo-pick">
-                              {item.rows.map((row, i) => (
-                                <li key={i}>
-                                  {row.to ? (
-                                    <Link to={row.to}>
-                                      <span className="todo-pick-what">
-                                        <strong>{row.text}</strong>
-                                        {row.detail && <small className="muted">{row.detail}</small>}
-                                      </span>
-                                      <span className="todo-pick-go">Open ›</span>
-                                    </Link>
-                                  ) : (
-                                    <span>
-                                      <span className="todo-pick-what">
-                                        <strong>{row.text}</strong>
-                                        {row.detail && <small className="muted">{row.detail}</small>}
-                                      </span>
-                                    </span>
-                                  )}
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                          {item.count > item.rows.length && (
-                            <p className="muted small">
-                              {item.rows.length > 0 ? `and ${item.count - item.rows.length} more, ` : `${item.count} in all, `}on the screen where this is done.
-                            </p>
-                          )}
-                        </Popup>
-                      )}
-                    </li>
-                  )
-                })}
-              </ul>
+      <section className="card">
+        {/* The one way to add, at the top, as on the front desk; below it, everything waiting, each card opening its record. */}
+        <div className="toolbar todo-bar">
+          {data.can_give && (
+            <div className="tabs flush">
+              <button type="button" className={view === 'mine' ? 'active' : ''} onClick={() => setView('mine')}>
+                My list <span>{data.tasks.length + waiting}</span>
+              </button>
+              <button type="button" className={view === 'given' ? 'active' : ''} onClick={() => setView('given')}>
+                Given to others
+              </button>
             </div>
-          ))}
-        </section>
-
-        <section className="card">
-          <div className="panel-head">
-            <h2>Tasks</h2>
-            <button type="button" className="btn primary small-btn" onClick={write}>
-              + New task
-            </button>
-          </div>
-          <div className="todo-views">
-            {data.can_give && (
-              <div className="tabs">
-                <button type="button" className={view === 'mine' ? 'active' : ''} onClick={() => setView('mine')}>
-                  Mine <span>{data.tasks.length}</span>
-                </button>
-                <button type="button" className={view === 'given' ? 'active' : ''} onClick={() => setView('given')}>
-                  Given to others
-                </button>
-              </div>
-            )}
-          </div>
+          )}
+          <span className="grow" />
+          <button type="button" className="btn ghost small-btn" onClick={() => void load()}>
+            Refresh
+          </button>
+          <button type="button" className="btn primary" onClick={write}>
+            + Add task
+          </button>
+        </div>
 
           {writing && (
             <Popup
@@ -405,14 +353,31 @@ export function Todo() {
 
           {view === 'mine' && (
             <>
-              {data.tasks.length === 0 && <p className="todo-clear">No tasks on your list. Press “+ New task” to write one, or wait to be given one.</p>}
-              {group('Late', late, 'late')}
-              {group('Today', todays)}
-              {group('Coming up', coming)}
-              {group('Any time', someday)}
+              {data.tasks.length > 0 && (
+                <div className="todo-section">
+                  <h2 className="todo-part">Your tasks</h2>
+                  {group('Late', late, 'late')}
+                  {group('Today', todays)}
+                  {group('Coming up', coming)}
+                  {group('Any time', someday)}
+                </div>
+              )}
+
+              <div className="todo-section">
+                <h2 className="todo-part">Waiting for you</h2>
+                <p className="muted small">Read from the hospital’s records. Each card opens the record it is about, and goes away by itself once the work is done.</p>
+                {data.waiting.length === 0 && <p className="todo-clear">Nothing is waiting for you right now.</p>}
+                {data.waiting.map((section) => (
+                  <div key={section.key} className="todo-group">
+                    <h3>{section.label}</h3>
+                    <ul className="todo-cards">{section.items.flatMap(cards)}</ul>
+                  </div>
+                ))}
+              </div>
+
               {data.done.length > 0 && (
                 <details className="todo-done">
-                  <summary>Done in the last 7 days ({data.done.length})</summary>
+                  <summary>Tasks done in the last 7 days ({data.done.length})</summary>
                   <ul className="todo-list done">
                     {data.done.map((t) => (
                       <li key={t.id}>
@@ -436,13 +401,12 @@ export function Todo() {
               )}
             </>
           )}
-
           {view === 'given' && (
             <>
               {given === null && <p className="loading">Loading…</p>}
-              {given?.length === 0 && <p className="todo-clear">You have not given anyone a task yet. Press “+ New task” and choose who it is for.</p>}
+              {given?.length === 0 && <p className="todo-clear">You have not given anyone a task yet. Press “+ Add task” and choose who it is for.</p>}
               {given && given.length > 0 && (
-                <ul className="todo-list given">
+                <ul className="todo-cards todo-list given">
                   {given.map((t) => {
                     const when = due(t, data.today)
                     return (
@@ -476,8 +440,7 @@ export function Todo() {
               )}
             </>
           )}
-        </section>
-      </div>
+      </section>
     </div>
   )
 }
