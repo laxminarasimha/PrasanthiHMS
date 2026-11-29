@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { clock, downloadCsv, longDate, modeLabel, rupees, today } from '../format'
+import { ask } from '../questions'
 
 type Row = { text: string; detail?: string | null; to?: string | null }
 type Check = { key: string; label: string; blocking: boolean; help: string; count: number; rows: Row[] }
@@ -103,8 +104,8 @@ export function DayClose() {
 
   const variance = book && counted !== '' ? Math.round((Number(counted) - book.expected_cash) * 100) / 100 : null
 
-  const close = () => {
-    if (!book || !window.confirm(`Close the accounts for ${longDate(book.day)}? After this, money for that day cannot be added or changed unless an admin reopens it.`)) return
+  const close = async () => {
+    if (!book || !(await ask({ title: `Close the accounts for ${longDate(book.day)}?`, body: 'After this, money for that day cannot be added or changed unless an admin reopens it.', yes: 'Close the day', danger: true }))) return
     setBusy(true)
     api
       .post<Book>('/day-close', { day, counted_cash: counted === '' ? null : Number(counted), kept_cash: kept === '' ? 0 : Number(kept), variance_note: varianceNote, override_reason: override })

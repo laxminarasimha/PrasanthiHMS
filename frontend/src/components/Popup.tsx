@@ -13,6 +13,8 @@ type Props = {
   children: ReactNode
   /** The buttons along the foot. */
   foot?: ReactNode
+  /** No Close button at the top, for a question whose foot already has a button that goes back. */
+  noClose?: boolean
 }
 
 /**
@@ -20,7 +22,7 @@ type Props = {
  * payment. It opens where the eye already is, the page behind stays as it was, and Escape or a click outside closes
  * it. A longer piece of work that is done beside a list stays in a side panel.
  */
-export function Popup({ title, sub, onClose, onSubmit, size, children, foot }: Props) {
+export function Popup({ title, sub, onClose, onSubmit, size, children, foot, noClose }: Props) {
   const box = useRef<HTMLDivElement & HTMLFormElement>(null)
   // The latest close, without re-running the opening below each time the page draws (that would pull the cursor back).
   const close = useRef(onClose)
@@ -43,9 +45,11 @@ export function Popup({ title, sub, onClose, onSubmit, size, children, foot }: P
           <h2>{title}</h2>
           {sub && <span className="muted">{sub}</span>}
         </div>
-        <button type="button" className="btn ghost" onClick={onClose} aria-label="Close">
-          Close
-        </button>
+        {!noClose && (
+          <button type="button" className="btn ghost" onClick={onClose} aria-label="Close">
+            Close
+          </button>
+        )}
       </div>
       {children}
       {foot && <div className="panel-foot row end wrap">{foot}</div>}

@@ -7,6 +7,7 @@ import type { LabOrder, LabOrderFile, LabOrderItem, LabSettings } from '../types
 import { flagFor } from './labFlag'
 import { PatientLink } from './PatientLink'
 import { testLabel } from '../labName'
+import { ask } from '../questions'
 
 type Props = {
   orderId: number
@@ -167,7 +168,7 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
     window.open(URL.createObjectURL(res.data), '_blank')
   }
   const removeFile = async (f: LabOrderFile) => {
-    if (!window.confirm(`Remove "${f.title}" from this order?`)) return
+    if (!(await ask({ title: `Remove "${f.title}" from this order?`, yes: 'Remove the file', danger: true }))) return
     setOrder((await api.delete<LabOrder>(`/lab/files/${f.id}`)).data)
   }
   const tabular = tabularChoice ?? Boolean(settings?.tabular_print)

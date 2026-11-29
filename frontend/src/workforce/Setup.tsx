@@ -5,6 +5,7 @@ import { SelectField, TextField } from '../components/Field'
 import { longDate } from '../format'
 import { WEEKDAYS, hours } from './shared'
 import { WorkforceTabs } from './WorkforceTabs'
+import { ask } from '../questions'
 
 type Shift = { id: number; name: string; starts_at: string; ends_at: string; grace_minutes: number; early_leave_minutes: number; break_minutes: number; half_day_minutes: number | null; full_day_minutes: number | null; overtime_after_minutes: number | null; is_active: boolean }
 type Calendar = { id: number; name: string; is_default: boolean; holidays: { id: number; on: string; name: string; is_optional: boolean }[] }
@@ -186,7 +187,7 @@ export function WorkforceSetup() {
                             <button className="link" onClick={() => open({ what: 'holiday', id: h.id, calendarId: c.id }, { on: h.on.slice(0, 10), name: h.name, is_optional: h.is_optional })}>
                               Change
                             </button>
-                            <button className="link danger" onClick={() => window.confirm(`Take ${h.name} off this calendar?`) && void removeHoliday(c.id, h.id)}>
+                            <button className="link danger" onClick={async () => (await ask({ title: `Take ${h.name} off this calendar?`, yes: 'Remove the holiday', danger: true })) && void removeHoliday(c.id, h.id)}>
                               Remove
                             </button>
                           </span>
@@ -299,7 +300,7 @@ export function WorkforceSetup() {
                       </>
                     )}
                     {all.your_address && !all.settings.attendance.self_check_in_networks.includes(all.your_address) && (
-                      <button type="button" className="btn small-btn" onClick={() => window.confirm(`Add the connection this computer is on now (${all.your_address}) as the hospital's own? Do this only while you are at the hospital, on its Wi-Fi or network.`) && void saveSettings({ attendance: { self_check_in_networks: [...all.settings.attendance.self_check_in_networks, all.your_address!] } })}>
+                      <button type="button" className="btn small-btn" onClick={async () => (await ask({ title: "Add this connection as the hospital's own?", sub: all.your_address, body: 'Do this only while you are at the hospital, on its Wi-Fi or network.', yes: 'Add the connection' })) && void saveSettings({ attendance: { self_check_in_networks: [...all.settings.attendance.self_check_in_networks, all.your_address!] } })}>
                         Add the connection this computer is on now
                       </button>
                     )}

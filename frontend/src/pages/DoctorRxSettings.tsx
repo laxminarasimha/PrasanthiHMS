@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { api } from '../api'
 import { useSignature } from '../components/useSignature'
 import type { PrescribedMedicine, RxPrint, RxSettings } from '../types'
+import { ask } from '../questions'
 
 type Run = (action: () => Promise<unknown>, done?: string) => Promise<boolean>
 
@@ -308,7 +309,7 @@ export function MedicineLibrary({ rows, doctorId, run }: { rows: PrescribedMedic
                   <button className="link" onClick={() => open(r)}>
                     Edit
                   </button>
-                  <button className="link danger" onClick={() => window.confirm(`Remove ${r.medicine} from the library?`) && run(() => api.delete(`/doctor/medicine-defaults/${r.id}`), 'Medicine removed from the library.')}>
+                  <button className="link danger" onClick={async () => (await ask({ title: `Remove ${r.medicine} from the library?`, yes: 'Remove it', danger: true })) && run(() => api.delete(`/doctor/medicine-defaults/${r.id}`), 'Medicine removed from the library.')}>
                     Remove
                   </button>
                 </td>

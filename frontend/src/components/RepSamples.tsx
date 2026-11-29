@@ -4,6 +4,7 @@ import { daysUntil, longDate, today } from '../format'
 import type { Doctor, Patient } from '../types'
 import { SelectField, TextField } from './Field'
 import { PatientPicker } from './PatientPicker'
+import { ask } from '../questions'
 
 type Issue = { id: number; kind: 'given' | 'discarded'; quantity: number; given_on: string; note: string | null; patient?: { id: number; uhid: string; name: string } | null; giver?: { id: number; name: string } | null }
 type Sample = {
@@ -101,7 +102,7 @@ export function RepSamples({ doctors, start }: { doctors: Doctor[]; start?: Samp
     }
   }
   const remove = async (s: Sample) => {
-    if (!window.confirm(`Take the entry for ${s.name} off the register? Use this only for an entry made by mistake.`)) return
+    if (!(await ask({ title: `Take the entry for ${s.name} off the register?`, body: 'Use this only for an entry made by mistake.', yes: 'Take it off', danger: true }))) return
     try {
       await api.delete(`/reps/samples/${s.id}`)
       setDraft(null)
@@ -129,7 +130,7 @@ export function RepSamples({ doctors, start }: { doctors: Doctor[]; start?: Samp
     }
   }
   const takeBack = async (issue: Issue) => {
-    if (!window.confirm('Take this entry back? The samples will count as on the shelf again.')) return
+    if (!(await ask({ title: 'Take this entry back?', body: 'The samples will count as on the shelf again.', yes: 'Take it back', danger: true }))) return
     await api.delete(`/reps/samples/issues/${issue.id}`)
     void load()
   }

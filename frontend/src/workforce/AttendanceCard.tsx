@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { clock, today } from '../format'
 import { punchMyToday, useMyToday } from './myToday'
+import { ask } from '../questions'
 
 /** "23 Nov" for a spell that began on another day, such as last night's duty. */
 const shortDay = (dateTime: string) => new Date(`${dateTime.slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
@@ -25,7 +26,7 @@ export function AttendanceCard() {
   const cameAt = open?.check_in ?? ''
 
   const punch = async () => {
-    if (!user || (open && !window.confirm(`Check out now? You checked in at ${clock(cameAt)}.`))) return
+    if (!user || (open && !(await ask({ title: 'Check out now?', body: `You checked in at ${clock(cameAt)}.`, yes: 'Check out' })))) return
     setBusy(true)
     setFailed(await punchMyToday(user.id))
     setBusy(false)

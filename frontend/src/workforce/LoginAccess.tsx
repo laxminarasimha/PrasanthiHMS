@@ -6,6 +6,7 @@ import { useSignature } from '../components/useSignature'
 import { clock, longDate } from '../format'
 import type { Ability, Availability, RoleOption, Staff as Login } from '../types'
 import type { Employee } from './shared'
+import { ask } from '../questions'
 
 const GENDERS = [
   { value: 'male', label: 'Male' },
@@ -107,7 +108,7 @@ export function LoginAccess({ person, loginId, onChanged }: { person?: Employee;
   useEffect(load, [load])
 
   const newPin = async () => {
-    if (!id || !window.confirm(`Give ${person?.name ?? 'this person'} a new starting PIN? Their present PIN stops working and their phone is signed out.`)) return
+    if (!id || !(await ask({ title: `Give ${person?.name ?? 'this person'} a new starting PIN?`, body: 'Their present PIN stops working and their phone is signed out.', yes: 'Give a new PIN', danger: true }))) return
     setFailed('')
     try {
       setPin((await api.post<{ starting_pin: string }>(`/staff/${id}/starting-pin`)).data.starting_pin)
@@ -491,7 +492,7 @@ function LoginForm({ login, person, catalogue, isAdmin, seesPay, isSelf, mine, o
           )}
           {!isSelf && !none && login.role === 'doctor' && form.role === 'doctor' && form.is_active && (
             <p>
-              <button type="button" className="link" disabled={saving} onClick={() => window.confirm(`Stop ${person?.name ?? login.name} signing in? They are signed out everywhere and stay on the doctors' list.`) && void save(null, true)}>
+              <button type="button" className="link" disabled={saving} onClick={async () => (await ask({ title: `Stop ${person?.name ?? login.name} signing in?`, body: "They are signed out everywhere and stay on the doctors' list.", yes: 'Stop them signing in', danger: true })) && void save(null, true)}>
                 Stop them signing in, and keep them on the doctors' list
               </button>
             </p>

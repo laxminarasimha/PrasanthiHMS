@@ -6,6 +6,7 @@ import { MedicineRows, emptyMedicine, filledMedicines } from '../components/Medi
 import { longDate } from '../format'
 import type { Doctor, DoctorLibrary as Library, PhraseKind, PrescribedMedicine, RememberedPhrase, RxGroup } from '../types'
 import { MedicineLibrary, RxSettingsForm } from './DoctorRxSettings'
+import { ask } from '../questions'
 
 const PHRASE_TABS: [PhraseKind, string][] = [['complaint', 'Complaints'], ['diagnosis', 'Diagnoses'], ['advice', 'Advice']]
 type Tab = PhraseKind | 'rx' | 'templates' | 'pad' | 'medicines' | 'settings'
@@ -131,7 +132,7 @@ export function DoctorLibrary() {
                   <td className="wrap">{t.content.diagnosis || '—'}</td>
                   <td className="wrap">{(t.content.medicines ?? []).map((m) => m.medicine).join(', ') || '—'}</td>
                   <td className="num">
-                    <button className="link danger" onClick={() => window.confirm(`Delete the template "${t.name}"?`) && run(() => api.delete(`/doctor/templates/${t.id}`), 'Template deleted.')}>
+                    <button className="link danger" onClick={async () => (await ask({ title: `Delete the template "${t.name}"?`, yes: 'Delete the template', danger: true })) && run(() => api.delete(`/doctor/templates/${t.id}`), 'Template deleted.')}>
                       Delete
                     </button>
                   </td>
@@ -339,9 +340,9 @@ function RxGroups({ groups, doctorId, run, names, defaults }: { groups: RxGroup[
               <td className="num">
                 <button
                   className="link danger"
-                  onClick={(e) => {
+                  onClick={async (e) => {
                     e.stopPropagation()
-                    if (window.confirm(`Delete the Rx group "${g.name}"?`)) run(() => api.delete(`/doctor/rx-groups/${g.id}`), 'Rx group deleted.').then(() => setEditing(null))
+                    if (await ask({ title: `Delete the Rx group "${g.name}"?`, yes: 'Delete the group', danger: true })) run(() => api.delete(`/doctor/rx-groups/${g.id}`), 'Rx group deleted.').then(() => setEditing(null))
                   }}
                 >
                   Delete

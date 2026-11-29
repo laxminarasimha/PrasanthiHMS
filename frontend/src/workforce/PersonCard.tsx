@@ -5,6 +5,7 @@ import { api, fieldErrors } from '../api'
 import { Popup } from '../components/Popup'
 import { clock, longDate, today } from '../format'
 import { DAY_CLASS, DAY_LABEL, STATUS_LABEL, TYPE_LABEL, hours, type Employee, type Spell } from './shared'
+import { ask } from '../questions'
 
 type Card = {
   person: Employee
@@ -45,7 +46,7 @@ export function PersonCard({ id, onClose, onChanged }: { id: number; onClose: ()
   const t = card?.today
   const punch = async () => {
     if (!p || !t) return
-    if (t.on && !window.confirm(`Check ${p.name} out now?`)) return
+    if (t.on && !(await ask({ title: `Check ${p.name} out now?`, yes: 'Check out' }))) return
     setBusy(true)
     setFailed('')
     try {

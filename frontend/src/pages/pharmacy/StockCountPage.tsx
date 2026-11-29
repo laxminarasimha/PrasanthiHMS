@@ -4,6 +4,7 @@ import { api, fieldErrors } from '../../api'
 import { PharmacyTabs } from '../../components/PharmacyTabs'
 import { expiryLabel, rupees } from '../../format'
 import { COUNT_STATUS, COUNT_STATUS_CLASS, REASONS, stamp, type CountFull, type CountRow } from './auditTypes'
+import { ask } from '../../questions'
 
 type Found = { id: number; medicine: string | null; batch_no: string; expiry: string | null; rack_no: string | null }
 type Review = Record<number, { reason: string; note: string; recount: boolean }>
@@ -323,7 +324,7 @@ export function StockCountPage() {
 
         <div className="count-actions no-print">
           {(counting || count.status === 'submitted') && (counting || count.can_approve) && (
-            <button className="link danger" disabled={busy} onClick={() => window.confirm('Cancel this count? Nothing changes in the stock, and the batches can be counted afresh.') && run(api.post(`${url}/cancel`, { cancel: true }), 'Count cancelled.')}>
+            <button className="link danger" disabled={busy} onClick={async () => (await ask({ title: 'Cancel this count?', body: 'Nothing changes in the stock, and the batches can be counted afresh.', yes: 'Cancel the count', no: 'Keep counting', danger: true })) && run(api.post(`${url}/cancel`, { cancel: true }), 'Count cancelled.')}>
               Cancel this count
             </button>
           )}
@@ -332,7 +333,7 @@ export function StockCountPage() {
             <button
               className="btn primary"
               disabled={busy || count.counted === 0}
-              onClick={() => (left === 0 || window.confirm(`${left} batch${left === 1 ? ' has not been counted and will be left as it is' : 'es have not been counted and will be left as they are'}. Hand in the count?`)) && run(api.post(`${url}/submit`, { done: true }), 'Handed in for checking.')}
+              onClick={async () => (left === 0 || (await ask({ title: 'Hand in the count?', body: `${left} batch${left === 1 ? ' has not been counted and will be left as it is' : 'es have not been counted and will be left as they are'}.`, yes: 'Hand it in' }))) && run(api.post(`${url}/submit`, { done: true }), 'Handed in for checking.')}
             >
               Hand in for checking
             </button>
@@ -346,8 +347,8 @@ export function StockCountPage() {
                 className="btn primary"
                 disabled={busy || recounts > 0}
                 title={recounts ? 'Untick Recount, or send the count back first' : ''}
-                onClick={() =>
-                  window.confirm(different ? `Approve this count? ${different} batch${different === 1 ? '' : 'es'} will be corrected in the stock. This cannot be undone, only corrected again.` : 'Approve this count? Nothing differs, so the stock stays as it is.') &&
+                onClick={async () =>
+                  (await ask({ title: 'Approve this count?', body: different ? `${different} batch${different === 1 ? '' : 'es'} will be corrected in the stock. This cannot be undone, only corrected again.` : 'Nothing differs, so the stock stays as it is.', yes: 'Approve the count', danger: Boolean(different) })) &&
                   run(api.post(`${url}/approve`, reviewed()), 'Count approved. The stock has been corrected.')
                 }
               >

@@ -16,6 +16,7 @@ import { useNotice } from '../notices'
 import type { Doctor } from '../types'
 import { DoctorLink } from '../components/DoctorLink'
 import { StockistLink } from '../components/RecordLinks'
+import { ask, askText } from '../questions'
 
 type Company = {
   id: number
@@ -143,7 +144,7 @@ export function MedicalReps() {
     if (tab === 'companies') void loadCompanies()
   }
   const remove = async (v: Visit) => {
-    if (!window.confirm(`Take ${v.rep?.name ?? 'this representative'} off the list? Use this only for a visit logged by mistake.`)) return
+    if (!(await ask({ title: `Take ${v.rep?.name ?? 'this representative'} off the list?`, body: 'Use this only for a visit logged by mistake.', yes: 'Take it off', danger: true }))) return
     try {
       await api.delete(`/reps/visits/${v.id}`)
       done('Taken off the list.')
@@ -714,12 +715,12 @@ function Companies({ companies, canChange, canChooseStockist, onChange }: { comp
     window.open(URL.createObjectURL(res.data), '_blank')
   }
   const remove = async (f: CompanyFile) => {
-    if (!window.confirm(`Remove “${f.title}”?`)) return
+    if (!(await ask({ title: `Remove “${f.title}”?`, yes: 'Remove the file', danger: true }))) return
     await api.delete(`/reps/files/${f.id}`)
     onChange()
   }
   const rename = async (company: Company) => {
-    const name = window.prompt('The company’s name', company.name)?.trim()
+    const name = await askText({ title: 'Change the company’s name', label: 'Name', value: company.name, yes: 'Save the name' })
     if (!name || name === company.name) return
     try {
       await api.put(`/reps/companies/${company.id}`, { name, notes: company.notes })

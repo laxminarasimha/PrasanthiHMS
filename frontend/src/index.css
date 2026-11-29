@@ -122,6 +122,11 @@ h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color
 .modal.popup .panel-head { display: flex; flex-wrap: nowrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .modal.popup .panel-head > div { min-width: 0; }
 .modal.popup .panel-head > .btn { flex: none; }
+/* A question the app asks before a step (questions.ts): what happens, in plain lines, over the two buttons. */
+.ask-body { margin: 0 0 4px; line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; }
+.ask-body + .field { margin-top: 14px; }
+.btn.primary.danger { background: var(--danger); }
+.btn.primary.danger:hover:not(:disabled) { background: var(--danger); filter: brightness(0.9); }
 /* Workforce duty roster: a week of duties per person, a day box coloured by duty, and the counts at the foot. */
 .wf-roster-grid td.wf-duty { min-width: 118px; padding: 3px; text-align: left; vertical-align: top; }
 .wf-roster-grid td.wf-duty select { width: 100%; min-height: 32px; padding: 3px 6px; font-size: 0.8rem; }

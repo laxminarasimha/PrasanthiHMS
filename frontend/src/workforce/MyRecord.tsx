@@ -11,6 +11,7 @@ import { shortTime } from './dutyWords'
 import { ADVANCE_CLASS, ADVANCE_LABEL, PAYMENT_CLASS, PAYMENT_LABEL, inr, type Advance } from './pay'
 import { DAY_CLASS, DAY_LABEL, DAY_LETTER, PART_LABEL, REQUEST_CLASS, REQUEST_LABEL, addMonths, days as dayCount, hours, monthName, thisMonth, type Correction, type Day, type LeaveRequest, type LeaveType, type Spell, type Totals } from './shared'
 import { WorkforceTabs } from './WorkforceTabs'
+import { ask } from '../questions'
 
 /** With no staff record joined to the login, only `employee: null` comes back. */
 type Mine = {
@@ -70,7 +71,7 @@ export function MyRecord() {
     }
   }
   const withdraw = async (r: LeaveRequest) => {
-    if (!window.confirm('Withdraw this leave request?')) return
+    if (!(await ask({ title: 'Withdraw this leave request?', yes: 'Withdraw the request', danger: true }))) return
     try {
       await api.post(`/workforce/me/leave/${r.id}/cancel`)
       setNotice('The leave request was withdrawn.')

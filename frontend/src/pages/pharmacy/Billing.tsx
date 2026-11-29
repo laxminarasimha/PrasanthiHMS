@@ -15,6 +15,7 @@ import { PharmacyDay } from '../../components/PharmacyDay'
 import { EarlierDate } from '../../components/EarlierDate'
 import { BillLink, IpdLink } from '../../components/RecordLinks'
 import { fillFromBatches, shortOf, visitOf, type CardTag } from './rxFill'
+import { ask } from '../../questions'
 
 type Line = {
   batchId: number
@@ -912,7 +913,7 @@ export function PharmacyBilling() {
             </button>
           </div>
           <div className="bill-links">
-            <button type="button" className="link" onClick={() => (lines.length === 0 || window.confirm('Clear this bill? The medicines on it will be taken off.')) && reset()}>
+            <button type="button" className="link" onClick={async () => (lines.length === 0 || (await ask({ title: 'Clear this bill?', body: 'The medicines on it will be taken off.', yes: 'Clear the bill', danger: true }))) && reset()}>
               Clear bill
             </button>
             <button type="button" className="link" onClick={printPrevious}>

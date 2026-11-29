@@ -8,6 +8,7 @@ import { saveFile } from './sensitiveStep'
 import { PART_LABEL, REQUEST_CLASS, REQUEST_LABEL, days, useWorkforce, type LeaveRequest, type LeaveType, type StaffBrief } from './shared'
 import { PersonLink } from './PersonLink'
 import { WorkforceTabs } from './WorkforceTabs'
+import { ask, type Question } from '../questions'
 
 type Balances = { year: number; from: string; to: string; types: { id: number; code: string; name: string; is_paid: boolean }[]; rows: (StaffBrief & { balances: Record<string, { left: number; taken: number }> })[] }
 type Ledger = { year: number; lines: { id: number; date: string; type: string; kind: string; days: number; balance: number; note: string | null }[]; balances: Record<string, number> }
@@ -321,8 +322,8 @@ function BalanceSheet() {
   useEffect(load, [load])
   const shown = sheet && (yearText === '' || String(sheet.year) === yearText) ? sheet : null
 
-  const housekeeping = async (step: 'accrue' | 'close_year' | 'expire_carried', ask: string, done: (lines: number) => string) => {
-    if (!shown || !window.confirm(ask)) return
+  const housekeeping = async (step: 'accrue' | 'close_year' | 'expire_carried', question: Question, done: (lines: number) => string) => {
+    if (!shown || !(await ask(question))) return
     setBusy(step)
     setNotice('')
     try {
@@ -349,10 +350,10 @@ function BalanceSheet() {
         <span className="grow" />
         {can('wf:leave:edit') && shown && (
           <>
-            <button className="btn ghost" disabled={busy !== ''} onClick={() => void housekeeping('accrue', `Give everyone the leave they have earned so far in this leave year? Anything already given is not given again.`, (n) => (n > 0 ? `${n} lines of earned leave were added.` : 'Everyone already had what they have earned.'))}>
+            <button className="btn ghost" disabled={busy !== ''} onClick={() => void housekeeping('accrue', { title: 'Give everyone the leave they have earned so far in this leave year?', body: 'Anything already given is not given again.', yes: 'Give the leave' }, (n) => (n > 0 ? `${n} lines of earned leave were added.` : 'Everyone already had what they have earned.'))}>
               {busy === 'accrue' ? 'Working…' : 'Give out earned leave'}
             </button>
-            <button className="btn ghost" disabled={busy !== ''} onClick={() => void housekeeping('close_year', `Close this leave year? What is left of each kind of leave is carried into next year up to its limit, and the rest lapses. This cannot be undone, though it can be corrected line by line.`, (n) => (n > 0 ? `The year was closed: ${n} lines written.` : 'Nothing was left to carry or lapse.'))}>
+            <button className="btn ghost" disabled={busy !== ''} onClick={() => void housekeeping('close_year', { title: 'Close this leave year?', body: 'What is left of each kind of leave is carried into next year up to its limit, and the rest lapses. This cannot be undone, though it can be corrected line by line.', yes: 'Close the leave year', danger: true }, (n) => (n > 0 ? `The year was closed: ${n} lines written.` : 'Nothing was left to carry or lapse.'))}>
               {busy === 'close_year' ? 'Working…' : 'Close the year'}
             </button>
           </>

@@ -15,6 +15,7 @@ import { clock, longDate, rupees, stampDate, stampTime, today } from '../format'
 import type { Consultation, DoctorLibrary, LabCatalogueTest, LabOrder, PhraseKind, PrescribedMedicine as Medicine, PrescriptionTemplate, RxGroup, Visit } from '../types'
 import { testLabel } from '../labName'
 import { LabOrderLink } from '../components/RecordLinks'
+import { ask } from '../questions'
 
 const VITALS = [
   { key: 'weight_kg', label: 'Weight (kg)' },
@@ -875,7 +876,7 @@ export function VisitPad() {
               </p>
             ))}
             {h.medicines.length > 0 && canEdit && (
-              <button type="button" className="link" onClick={() => (filled().length === 0 || window.confirm('Replace the medicines already written on this visit with these?')) && setMedicines(h.medicines.map(({ id: _id, ...rest }) => rest))}>
+              <button type="button" className="link" onClick={async () => (filled().length === 0 || (await ask({ title: 'Replace the medicines already written on this visit with these?', yes: 'Replace them' }))) && setMedicines(h.medicines.map(({ id: _id, ...rest }) => rest))}>
                 Repeat these medicines
               </button>
             )}
