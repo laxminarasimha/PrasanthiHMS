@@ -5,6 +5,7 @@ import { ClinicFooter, ClinicHeader } from '../../components/ClinicHeader'
 import { useSignature } from '../../components/useSignature'
 import { ADMISSION_STATUS, clock, longDate, fullName } from '../../format'
 import type { Admission, DischargeSummary } from '../../types'
+import { summaryTitle } from './bookletParts'
 import { AFTER_PARTS, SUMMARY_PARTS } from './IpdSummary'
 
 /** The discharge summary as handed to the patient; opens the print dialog once loaded. */
@@ -21,8 +22,6 @@ export function IpdSummaryPrint() {
       setTimeout(() => window.print(), 800)
     })
   }, [id])
-  const signer = s?.approver ?? a?.doctor
-  const signature = useSignature(signer?.id)
 
   if (!a || !s) return <p className="loading">Loading summary…</p>
   if (!s.id) return <p className="loading">The discharge summary has not been written yet.</p>
@@ -30,9 +29,25 @@ export function IpdSummaryPrint() {
   return (
     <div className="receipt prescription">
       <ClinicHeader>
-        <h2>Discharge summary{s.approved_at ? '' : ' (draft, not yet approved)'}</h2>
+        <h2>{summaryTitle(s)}</h2>
       </ClinicHeader>
+      <SummaryBody a={a} s={s} />
+      <ClinicFooter />
+    </div>
+  )
+}
 
+/**
+ * A discharge summary below its heading: whose it is, each part that was written, the medicines and advice, and the
+ * signature of the doctor who approved it (the case doctor's while it is a draft). Used by the summary print and by
+ * the case sheet.
+ */
+export function SummaryBody({ a, s }: { a: Admission; s: DischargeSummary }) {
+  const signer = s.approver ?? a.doctor
+  const signature = useSignature(signer?.id)
+
+  return (
+    <>
       <div className="receipt-meta">
         <div>
           <strong>{fullName(a.patient)}</strong>
@@ -122,7 +137,6 @@ export function IpdSummaryPrint() {
         {signature && <img src={signature} alt="" />}
         <strong>{signer?.signature_text || signer?.name}</strong>
       </div>
-      <ClinicFooter />
-    </div>
+    </>
   )
 }

@@ -88,6 +88,28 @@ export function PaperHeader({ paper, suffix, children }: { paper: Paper; suffix?
   )
 }
 
+/**
+ * The page margins for a print of many sheets on letterhead paper: room for the printed heading and foot on every
+ * sheet. Set once per print, never once per sheet. On plain paper the printer's own margins are kept.
+ */
+export function PaperMargins({ paper }: { paper: Paper }) {
+  return paper.letterhead ? <style>{`@media print { @page { margin: ${paper.top}mm 12mm ${paper.bottom}mm; } }`}</style> : null
+}
+
+/**
+ * The top of one sheet of a print of many (the case sheet): the hospital's heading on plain paper, or just the title on
+ * letterhead paper. Unlike PaperHeader it sets no page margins, which PaperMargins sets once for the whole print.
+ * `name` and `address` replace the hospital's, for the lab's own heading.
+ */
+export function SheetHeader({ paper, name, address, children }: { paper: Paper; name?: string | null; address?: string | null; children: ReactNode }) {
+  if (paper.letterhead) return <header className="on-letterhead">{children}</header>
+  return (
+    <ClinicHeader name={name} address={address} layout={paper.heading} size={paper.headingSize} logoSize={paper.logoSize}>
+      {children}
+    </ClinicHeader>
+  )
+}
+
 /** The hospital's own line at the foot, on plain paper only: a letterhead carries its own. */
 export function PaperFooter({ paper }: { paper: Paper }) {
   return paper.letterhead ? null : <ClinicFooter plain={paper.size === 'thermal'} />

@@ -3,15 +3,16 @@ import { useParams } from 'react-router-dom'
 import { api } from '../../api'
 import { ClinicFooter, ClinicHeader } from '../../components/ClinicHeader'
 import { ObservationGraphs, type Reading } from '../../components/ObservationGraphs'
-import { ADMISSION_STATUS, clock, fullName, longDate } from '../../format'
+import { ADMISSION_STATUS, bedName, clock, fullName, longDate } from '../../format'
 import type { Admission } from '../../types'
 
 type Who = { name: string } | null
-type Vital = Reading & { id: number; pain_score: number | null; notes: string | null; recorder: Who }
-type Dose = { id: number; given_at: string; status: 'given' | 'held' | 'refused'; remarks: string | null; giver: Who }
-type Order = { id: number; kind: string; title: string; dose: string | null; route: string | null; frequency: string | null; instructions: string | null; started_at: string; stopped_at: string | null; orderer: Who; stopper: Who; doses: Dose[] }
-type Fluid = { id: number; recorded_at: string; direction: 'in' | 'out'; kind: string; amount_ml: number; notes: string | null; recorder: Who }
-type Chart = { vitals: Vital[]; orders: Order[]; fluids: Fluid[]; fluid_days: { date: string; in: number; out: number; balance: number }[] }
+export type Vital = Reading & { id: number; pain_score: number | null; notes: string | null; recorder: Who }
+export type Dose = { id: number; given_at: string; status: 'given' | 'held' | 'refused'; remarks: string | null; giver: Who }
+export type Order = { id: number; kind: string; title: string; dose: string | null; route: string | null; frequency: string | null; instructions: string | null; started_at: string; stopped_at: string | null; orderer: Who; stopper: Who; doses: Dose[] }
+export type Fluid = { id: number; recorded_at: string; direction: 'in' | 'out'; kind: string; amount_ml: number; notes: string | null; recorder: Who }
+/** The bedside chart of a stay as the server sends it: newest first. */
+export type Chart = { vitals: Vital[]; orders: Order[]; fluids: Fluid[]; fluid_days: { date: string; in: number; out: number; balance: number }[] }
 
 const at = (value: string) => `${longDate(value)} ${clock(value)}`
 const DOSE = { given: 'Given', held: 'Held', refused: 'Refused' } as const
@@ -35,13 +36,27 @@ export function IpdChartPrint() {
 
   if (error) return <p className="form-error">{error}</p>
   if (!a || !chart) return <p className="loading">Loading chart…</p>
-  const oldestFirst = <T,>(rows: T[]) => [...rows].reverse()
 
   return (
     <div className="receipt prescription chart-print">
       <ClinicHeader>
         <h2>Inpatient chart</h2>
       </ClinicHeader>
+      <ChartBody a={a} chart={chart} />
+      <ClinicFooter />
+    </div>
+  )
+}
+
+/**
+ * The bedside chart below its heading, oldest first: whose it is, the observations with their graphs, the orders with
+ * every dose, and intake and output. Used by the chart print and by the case sheet.
+ */
+export function ChartBody({ a, chart }: { a: Admission; chart: Chart }) {
+  const oldestFirst = <T,>(rows: T[]) => [...rows].reverse()
+
+  return (
+    <>
       <div className="receipt-meta">
         <div>
           <strong>{fullName(a.patient)}</strong>
@@ -55,7 +70,7 @@ export function IpdChartPrint() {
           <br />
           Admitted: {at(a.admitted_at)}
           <br />
-          {a.discharged_at ? `${ADMISSION_STATUS[a.status]}: ${at(a.discharged_at)}` : `Still admitted${a.bed ? ` · ${a.bed.ward}, bed ${a.bed.bed_no}` : ''}`}
+          {a.discharged_at ? `${ADMISSION_STATUS[a.status]}: ${at(a.discharged_at)}` : `Still admitted${a.bed ? ` · ${bedName(a.bed)}` : ''}`}
         </div>
       </div>
 
@@ -188,7 +203,6 @@ export function IpdChartPrint() {
           </>
         )}
       </section>
-      <ClinicFooter />
-    </div>
+    </>
   )
 }
