@@ -1,5 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { DiscountWhy } from './DiscountWhy'
+import { BillDiscountBox } from './BillDiscountBox'
+import { BillSummary } from './BillSummary'
+import { discountRupees, noDiscount, type BillDiscount } from './billDiscount'
 import { noWhy, whyFields } from './discountFields'
 import { useAuth } from '../auth'
 import { api, fieldErrors } from '../api'
@@ -35,7 +38,8 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, 
   const [bill, setBill] = useState<Bill | null>(null)
   const [error, setError] = useState('')
   const [line, setLine] = useState({ service_id: '', description: '', unit_price: '', quantity: '1', line_discount: '' })
-  const [discount, setDiscount] = useState('')
+  // The bill discount being typed, in rupees or as a percentage; the bill keeps the rupees it comes to.
+  const [discount, setDiscount] = useState<BillDiscount>(noDiscount())
   const [why, setWhy] = useState(noWhy)
   const [refundMode, setRefundMode] = useState('cash')
   const [payType, setPayType] = useState<'payment' | 'refund'>('payment')
@@ -54,7 +58,7 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, 
 
   const apply = (next: Bill) => {
     setBill(next)
-    setDiscount(String(next.discount))
+    setDiscount({ mode: 'amount', typed: next.discount ? String(next.discount) : '' })
     setWhy(noWhy)
     setAmount(next.due > 0 ? String(next.due) : '')
     setPayType('payment')
@@ -86,9 +90,14 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, 
     setLine((l) => ({ ...l, service_id: value, description: service?.name ?? '', unit_price: service ? String(service.price) : l.unit_price }))
   }
 
+  // The discount is of the whole bill: its charges and the GST on them.
+  const base = bill ? Math.round((bill.subtotal + bill.tax) * 100) / 100 : 0
+  const discountNow = discountRupees(discount, base)
+  // A discount of more than the bill, or of more than 100%, cannot be applied.
+  const discountTooBig = discount.mode === 'percent' ? Number(discount.typed || 0) > 100 : Number(discount.typed || 0) > base
   // A discount on a line is explained once per bill; a new bill discount is explained each time the amount changes.
   const lineNeedsWhy = Number(line.line_discount || 0) > 0 && !bill?.discount_reason
-  const billNeedsWhy = Number(discount || 0) > 0 && Number(discount || 0) !== bill?.discount
+  const billNeedsWhy = discountNow > 0 && discountNow !== bill?.discount
 
   const addLine = async (e: FormEvent) => {
     e.preventDefault()
@@ -202,9 +211,10 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, 
   }
 
   // A discount that takes the bill below what is paid needs the difference handed back.
-  const worth = bill.subtotal + bill.tax - Number(discount || 0)
+  const worth = base - discountNow
   const excess = Math.round((bill.paid - worth) * 100) / 100
   const isLab = bill.kind === 'lab'
+  const sum = (type: Payment['type'], depositOnly = false) => Math.round(bill.payments.filter((p) => p.type === type && (!depositOnly || p.mode === 'deposit')).reduce((all, p) => all + p.amount, 0) * 100) / 100
 
   return (
     <WorkFrame
@@ -232,8 +242,8 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, 
         </>
       }
       actions={
-        <a className="btn ghost" href={`/bills/${bill.id}/print`} target="_blank" rel="noreferrer">
-          Print
+        <a className="btn ghost" href={`/bills/${bill.id}/print`} target="_blank" rel="noreferrer" title={`Prints bill ${bill.bill_no} as it is saved now. Nothing on it changes.`}>
+          Print this bill
         </a>
       }
     >
@@ -301,57 +311,49 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, 
 
       {lineNeedsWhy && <DiscountWhy id="line-why" value={why} onChange={setWhy} />}
 
-      <dl className="totals">
-        <dt>Subtotal</dt>
-        <dd>{rupees(bill.subtotal)}</dd>
-        {bill.tax > 0 && (
-          <>
-            <dt>GST</dt>
-            <dd>{rupees(bill.tax)}</dd>
-          </>
-        )}
-        <dt>Bill discount</dt>
-        <dd>
-          <form
-            className="row"
-            onSubmit={async (e) => {
-              e.preventDefault()
-              // A discount that leaves the bill worth less than was paid gives the difference back: that is asked first.
-              if (excess > 0 && !(await ask({ title: `Apply the discount and refund ${rupees(excess)}?`, sub: `Bill ${bill.bill_no} · ${bill.patient.name}`, body: `The bill comes to ${rupees(worth)}, less than the ${rupees(bill.paid)} paid, so ${rupees(excess)} is given back by ${modeLabel(refundMode)}.`, yes: `Apply and refund ${rupees(excess)}`, no: 'Go back', danger: true }))) return
-              void run(() => api.put(`/bills/${billId}`, { discount: discount || 0, ...(excess > 0 ? { refund_excess: true, refund_mode: refundMode } : {}), ...(billNeedsWhy ? whyFields(why) : {}) }))
-            }}
-          >
-            <input className="qty" type="number" min={0} step="0.01" value={discount} onChange={(e) => setDiscount(e.target.value)} aria-label="Discount amount" />
-            <button className="btn ghost" disabled={busy || Number(discount || 0) === bill.discount}>
-              {excess > 0 ? `Apply and refund ${rupees(excess)}` : 'Apply'}
-            </button>
-          </form>
-          {billNeedsWhy && <DiscountWhy id="bill-why" value={why} onChange={setWhy} />}
-          {!billNeedsWhy && bill.discount_reason && (
-            <small className="muted block">
-              {bill.discount_reason} · allowed by {bill.discount_allowed_by}
-            </small>
-          )}
-          {excess > 0 && (
-            <div className="row refund-by">
-              <small className="muted">Refund by</small>
-              <select value={refundMode} onChange={(e) => setRefundMode(e.target.value)} aria-label="Refund mode">
-                {PAYMENT_MODES.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-        </dd>
-        <dt className="strong">Total</dt>
-        <dd className="strong">{rupees(bill.total)}</dd>
-        <dt>Paid</dt>
-        <dd>{rupees(bill.paid)}</dd>
-        <dt className="strong">Due</dt>
-        <dd className={bill.due > 0 ? 'strong due' : 'strong settled'}>{rupees(bill.due)}</dd>
-      </dl>
+      {/* What changes the bill is typed here, apart from the figures below, which only read what is saved. */}
+      <form
+        className="discount-row"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          // A discount that leaves the bill worth less than was paid gives the difference back: that is asked first.
+          if (excess > 0 && !(await ask({ title: `Apply the discount and refund ${rupees(excess)}?`, sub: `Bill ${bill.bill_no} · ${bill.patient.name}`, body: `The bill comes to ${rupees(worth)}, less than the ${rupees(bill.paid)} paid, so ${rupees(excess)} is given back by ${modeLabel(refundMode)}.`, yes: `Apply and refund ${rupees(excess)}`, no: 'Go back', danger: true }))) return
+          void run(() => api.put(`/bills/${billId}`, { discount: discountNow, ...(excess > 0 ? { refund_excess: true, refund_mode: refundMode } : {}), ...(billNeedsWhy ? whyFields(why) : {}) }))
+        }}
+      >
+        <span className="field-label">Bill discount</span>
+        <BillDiscountBox value={discount} onChange={setDiscount} subtotal={base} />
+        <button className="btn ghost" disabled={busy || discountTooBig || discountNow === bill.discount}>
+          {discountTooBig ? 'Apply discount' : excess > 0 ? `Apply and refund ${rupees(excess)}` : discountNow === 0 && bill.discount > 0 ? 'Take the discount off' : 'Apply discount'}
+        </button>
+      </form>
+      {billNeedsWhy && <DiscountWhy id="bill-why" value={why} onChange={setWhy} />}
+      {excess > 0 && !discountTooBig && (
+        <div className="row refund-by">
+          <small className="muted">Refund by</small>
+          <select value={refundMode} onChange={(e) => setRefundMode(e.target.value)} aria-label="Refund mode">
+            {PAYMENT_MODES.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      <BillSummary
+        money={{
+          charges: bill.subtotal,
+          tax: bill.tax,
+          discount: bill.discount,
+          discountNote: bill.discount_reason ? `${bill.discount_reason} · allowed by ${bill.discount_allowed_by}` : undefined,
+          total: bill.total,
+          paid: bill.paid,
+          refunded: sum('refund'),
+          fromDeposit: sum('payment', true),
+          due: bill.due,
+        }}
+      />
 
       <DepositBox patientId={bill.patient.id} balance={bill.deposit_balance ?? 0} onChange={(balance) => setBill((b) => (b ? { ...b, deposit_balance: balance } : b))} />
       {(bill.deposit_balance ?? 0) > 0 && bill.due > 0 && (

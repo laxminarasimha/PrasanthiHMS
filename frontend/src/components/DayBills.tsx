@@ -120,7 +120,7 @@ export function DayBills({ patient, date, onClose, onChange, onOpenBill, onAdd }
           </button>
           {live.length > 0 && (
             <a className="btn" href={`/front-desk/patients/${patient.id}/bills/${date}/print`} target="_blank" rel="noreferrer" title="One sheet with all of today's bills for this patient">
-              Print all
+              {live.length === 1 ? 'Print this bill' : `Print all ${live.length} bills`}
             </a>
           )}
         </>
@@ -162,8 +162,8 @@ export function DayBills({ patient, date, onClose, onChange, onOpenBill, onAdd }
                   <button type="button" className="link" onClick={() => onOpenBill(b.id)} title="Open this bill by itself: discount, refund, or change its lines">
                     Open
                   </button>
-                  <a className="link" href={`/bills/${b.id}/print`} target="_blank" rel="noreferrer">
-                    Print
+                  <a className="link" href={`/bills/${b.id}/print`} target="_blank" rel="noreferrer" title={`Prints bill ${b.bill_no} on its own`}>
+                    Print {b.bill_no}
                   </a>
                 </span>
               </header>
