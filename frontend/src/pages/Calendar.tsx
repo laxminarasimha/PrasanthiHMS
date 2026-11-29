@@ -14,6 +14,7 @@ import { DoctorLink } from '../components/DoctorLink'
 import { FromApp } from '../components/FromApp'
 import { dayIn, useKeptInAddress } from '../rangeInAddress'
 import { ask } from '../questions'
+import { PanelClose, SidePanel } from '../components/SidePanel'
 
 type View = 'day' | 'week'
 type Column = { key: string; title: string; sub?: string; date: string; doctorId: string; today: boolean }
@@ -63,12 +64,10 @@ function HoursPanel({ settings, onClose, onSaved }: { settings: CalendarSettings
   }
 
   return (
-    <form className="card panel" onSubmit={save} noValidate>
+    <SidePanel as="form" className="card panel" onSubmit={save} noValidate onClose={onClose}>
       <div className="panel-head">
         <h2>OPD hours</h2>
-        <button type="button" className="btn ghost" onClick={onClose}>
-          Close
-        </button>
+        <PanelClose />
       </div>
       <div className="grid">
         <TextField label="Morning from" {...time('morning_start')} />
@@ -84,7 +83,7 @@ function HoursPanel({ settings, onClose, onSaved }: { settings: CalendarSettings
       <div className="panel-foot">
         <button className="btn primary">Save hours</button>
       </div>
-    </form>
+    </SidePanel>
   )
 }
 

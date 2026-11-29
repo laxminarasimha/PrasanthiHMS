@@ -10,6 +10,7 @@ import { saveFile, usePasswordAgain } from './sensitiveStep'
 import { addMonths, hours, thisMonth } from './shared'
 import { WorkforceTabs } from './WorkforceTabs'
 import { ask } from '../questions'
+import { PanelClose, SidePanel } from '../components/SidePanel'
 
 /** Payroll: the runs month by month, and one run worked through from draft to paid. */
 export function WorkforcePayroll() {
@@ -548,15 +549,13 @@ function SlipPanel({ id, run, onClose, onChanged }: { id: number; run: RunDetail
     )
 
   return (
-    <aside className="card panel">
+    <SidePanel className="card panel" onClose={onClose}>
       <div className="panel-head">
         <div>
           <h2>{slip?.employee?.name ?? 'Payslip'}</h2>
           <span className="muted">{[slip?.slip_no ?? (slip && !slip.final ? 'Draft' : ''), slip?.period_name].filter(Boolean).join(' · ')}</span>
         </div>
-        <button type="button" className="btn ghost" onClick={onClose}>
-          Close
-        </button>
+        <PanelClose />
       </div>
       {failed && <div className="form-error">{failed}</div>}
       {!slip && !failed && <p className="loading">Loading the payslip…</p>}
@@ -642,6 +641,6 @@ function SlipPanel({ id, run, onClose, onChanged }: { id: number; run: RunDetail
           )}
         </>
       )}
-    </aside>
+    </SidePanel>
   )
 }

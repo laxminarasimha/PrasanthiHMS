@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { Popup } from './Popup'
+import { PanelClose, SidePanel } from './SidePanel'
 
 type Props = {
   /**
@@ -26,13 +27,9 @@ export function WorkFrame({ as, title, sub, actions, focus, onClose, children }:
       </Popup>
     )
   }
-  const close = (
-    <button type="button" className="btn ghost" onClick={onClose}>
-      Close
-    </button>
-  )
+  const close = <PanelClose />
   return (
-    <aside className="card panel wide">
+    <SidePanel className="card panel wide" onClose={onClose}>
       <div className="panel-head">
         <div>
           <h2>{title}</h2>
@@ -48,6 +45,6 @@ export function WorkFrame({ as, title, sub, actions, focus, onClose, children }:
         )}
       </div>
       {children}
-    </aside>
+    </SidePanel>
   )
 }

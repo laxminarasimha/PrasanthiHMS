@@ -10,6 +10,7 @@ import { PharmacyTabs } from '../../components/PharmacyTabs'
 import { MedicineForm } from '../../components/MedicineForm'
 import { downloadCsv, placeLabel, rupees, today } from '../../format'
 import type { Manufacturer, Medicine, Stockist } from '../../types'
+import { PanelClose, SidePanel } from '../../components/SidePanel'
 
 // The dosage forms offered. The three joined ones are how the medicine list first loaded names them, so a medicine filed that way shows its form here instead of a blank.
 const CATEGORIES = MEDICINE_CATEGORIES
@@ -319,14 +320,12 @@ export function PharmacyMedicines() {
           />
         )}
         {editing && editing.kind !== 'medicine' && (
-          <form className="card panel" onSubmit={save} noValidate>
+          <SidePanel as="form" className="card panel" onSubmit={save} noValidate onClose={() => setEditing(null)}>
             <div className="panel-head">
               <h2>
                 {editing.id ? 'Edit' : 'Add'} {editing.kind}
               </h2>
-              <button type="button" className="btn ghost" onClick={() => setEditing(null)}>
-                Close
-              </button>
+              <PanelClose />
             </div>
             <fieldset disabled={!canEdit}>
               {editing.kind === 'manufacturer' ? (
@@ -360,7 +359,7 @@ export function PharmacyMedicines() {
                 </button>
               </div>
             )}
-          </form>
+          </SidePanel>
         )}
       </div>
     </>

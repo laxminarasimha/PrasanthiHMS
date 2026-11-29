@@ -9,6 +9,7 @@ import { PART_LABEL, REQUEST_CLASS, REQUEST_LABEL, days, useWorkforce, type Leav
 import { PersonLink } from './PersonLink'
 import { WorkforceTabs } from './WorkforceTabs'
 import { ask, type Question } from '../questions'
+import { PanelClose, SidePanel } from '../components/SidePanel'
 
 type Balances = { year: number; from: string; to: string; types: { id: number; code: string; name: string; is_paid: boolean }[]; rows: (StaffBrief & { balances: Record<string, { left: number; taken: number }> })[] }
 type Ledger = { year: number; lines: { id: number; date: string; type: string; kind: string; days: number; balance: number; note: string | null }[]; balances: Record<string, number> }
@@ -442,15 +443,13 @@ function LedgerPanel({ person, year, types, onClose, onChanged }: { person: Staf
   }
 
   return (
-    <aside className="card panel">
+    <SidePanel className="card panel" onClose={onClose}>
       <div className="panel-head">
         <div>
           <h2>{person.name}</h2>
           <span className="muted">Leave account · {person.employee_no}</span>
         </div>
-        <button type="button" className="btn ghost" onClick={onClose}>
-          Close
-        </button>
+        <PanelClose />
       </div>
       {!ledger ? (
         <p className="loading">Loading the account…</p>
@@ -498,6 +497,6 @@ function LedgerPanel({ person, year, types, onClose, onChanged }: { person: Staf
           </div>
         </form>
       )}
-    </aside>
+    </SidePanel>
   )
 }

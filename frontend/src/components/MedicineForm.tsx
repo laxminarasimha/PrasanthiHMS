@@ -4,6 +4,7 @@ import { MEDICINE_CATEGORIES as CATEGORIES, MEDICINE_TYPES as TYPES } from '../p
 import type { Manufacturer, Stockist } from '../types'
 import { SelectField, TextField } from './Field'
 import { Popup } from './Popup'
+import { PanelClose, SidePanel } from './SidePanel'
 
 const VED = [{ value: 'V', label: 'Vital' }, { value: 'E', label: 'Essential' }, { value: 'D', label: 'Desirable' }]
 const SDE = [{ value: 'S', label: 'Scarce' }, { value: 'D', label: 'Difficult to get' }, { value: 'E', label: 'Easy to get' }]
@@ -186,16 +187,14 @@ export function MedicineForm({ medicine, as, canEdit, onClose, onSaved, stockist
     )
   }
   return (
-    <form className="card panel" onSubmit={save} noValidate>
+    <SidePanel as="form" className="card panel" onSubmit={save} noValidate onClose={onClose}>
       <div className="panel-head">
         <h2>{medicine ? 'Edit medicine' : 'Add medicine'}</h2>
-        <button type="button" className="btn ghost" onClick={onClose}>
-          Close
-        </button>
+        <PanelClose />
       </div>
       {fields}
       {errors._ && <p className="form-error">{errors._}</p>}
       {button && <div className="panel-foot">{button}</div>}
-    </form>
+    </SidePanel>
   )
 }

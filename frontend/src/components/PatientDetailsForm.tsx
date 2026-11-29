@@ -7,6 +7,7 @@ import { PatientParticulars } from './PatientParticulars'
 import { Popup } from './Popup'
 import { ReferredBy } from './ReferredBy'
 import { SameMobile } from './SameMobile'
+import { PanelClose, SidePanel } from './SidePanel'
 
 const GENDERS = [
   { value: 'male', label: 'Male' },
@@ -131,15 +132,13 @@ export function PatientDetailsForm({ patient, as, onClose, onSaved, onUseExistin
     )
   }
   return (
-    <form className="card panel" onSubmit={save} noValidate>
+    <SidePanel as="form" className="card panel" onSubmit={save} noValidate onClose={onClose}>
       <div className="panel-head">
         <h2>{isNew ? 'Register patient' : `Edit patient · ${patient.uhid}`}</h2>
-        <button type="button" className="btn ghost" onClick={onClose}>
-          Close
-        </button>
+        <PanelClose />
       </div>
       {fields}
       <div className="panel-foot">{button}</div>
-    </form>
+    </SidePanel>
   )
 }
