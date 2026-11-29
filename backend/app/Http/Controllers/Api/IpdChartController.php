@@ -173,8 +173,10 @@ class IpdChartController extends Controller
     }
 
     /**
-     * The doctor who gave an order by telephone confirms it: only that doctor, while they may approve IPD work, and
-     * once. It can still be confirmed after the order was stopped or the patient went home: the countersign is owed.
+     * The doctor who gave an order by telephone confirms it: only that doctor, while they may approve IPD work and have
+     * the IPD bedside chart (where Confirm is), and once. Anyone else is refused as not that doctor; that doctor, once
+     * either was taken from their login, is told which. It can still be confirmed after the order was stopped or the
+     * patient went home: the countersign is owed.
      */
     public function confirmOrder(Request $request, Admission $admission, AdmissionOrder $order): JsonResponse
     {
@@ -188,7 +190,9 @@ class IpdChartController extends Controller
             if ($locked->confirmed_at !== null) {
                 throw ValidationException::withMessages(['order' => 'This telephone order was already confirmed.']);
             }
-            abort_unless($locked->mayConfirm($user), 403, 'Only the doctor who gave this telephone order can confirm it.');
+            if (! $locked->mayConfirm($user)) {
+                abort(403, self::whyNotConfirm($locked, $user));
+            }
             $locked->update(['confirmed_at' => now(), 'confirmed_by' => $user->id]);
             $taken = trim(($locked->orderer?->name ?? 'someone').' '.$locked->started_at?->format('j M g:i A'));
             AuditLog::record('ipd.order_confirmed', $admission->patient_id, $admission, "IPD {$admission->ipd_no}: Confirmed a telephone order · {$locked->title}, taken by {$taken}");
@@ -502,6 +506,23 @@ class IpdChartController extends Controller
         }
 
         return ['frequency' => $frequency !== '' ? $frequency : null, 'slots' => $ticks, 'prn' => $prn, 'stat' => $stat, 'planned_stop_on' => $lastDay, 'dose_each_time' => $eachTime];
+    }
+
+    /**
+     * Why this person may not confirm this telephone order, which is still to be confirmed: anyone else is not the
+     * doctor who gave it; that doctor is told what their login no longer has of the two Confirm needs.
+     */
+    private static function whyNotConfirm(AdmissionOrder $order, User $user): string
+    {
+        if ($user->id !== (int) $order->telephone_doctor_id) {
+            return 'Only the doctor who gave this telephone order can confirm it.';
+        }
+        $missing = array_keys(array_filter(['IPD approval' => ! $user->allows('canApproveIpd'), 'the IPD bedside chart' => ! $user->chartsIpd()]));
+        if ($missing === []) {
+            return 'You cannot confirm this telephone order now. Ask an admin.';
+        }
+
+        return 'You can no longer confirm telephone orders: '.implode(' and ', $missing).(count($missing) === 1 ? ' was' : ' were').' taken away from your login. Ask an admin.';
     }
 
     /** The doctor named on a telephone order, if they may be: a doctor who can confirm it, and not whoever is writing it. */

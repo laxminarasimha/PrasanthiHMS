@@ -27,6 +27,9 @@ use Throwable;
  *   is a blank on the chart, so a nurse is never asked to give two doses at once.
  * - A dose given late or early covers the same order's other times within half its shortest interval: those are not
  *   asked. A dose decided at each time (insulin and the like) never covers.
+ * - A medicine stopped in a time's due hour, up to the time itself, keeps that time on the chart so a dose given
+ *   before the stop can be written up in it. Holding nothing, it reads stopped: no dose was owed, so it is never a
+ *   blank to sign, never asked and never listed, and it prints as a time with no dose.
  * - A dose written without a time (before the chart, or from a page not refreshed) is filed in the nearest of the
  *   order's times within three hours when the chart is read, and never written back.
  *
@@ -956,7 +959,7 @@ final class DoseSlots
      * Whether one of the order's times is on the chart: the order was written before that time's late mark and was
      * not stopped before its due hour began, and the patient was in, neither discharged before it nor admitted after
      * its late mark. A time whose due hour had begun when the order was stopped stays, so a dose given for it before
-     * the stop can still be written up.
+     * the stop can still be written up; a time at or after the stop reads stopped until one is written up in it.
      *
      * @param  array<string, mixed>  $chart
      */
@@ -1033,7 +1036,8 @@ final class DoseSlots
     // ---- Cells ----
 
     /**
-     * One of the order's times on a chart day, with its window and what it says now.
+     * One of the order's times on a chart day, with its window and what it says now. A time of a stopped order at or
+     * after the stop, holding nothing, reads stopped: it is on the chart only because its due hour had begun.
      *
      * @param  array<string, mixed>  $chart
      * @param  list<array<string, mixed>>  $others
@@ -1055,6 +1059,10 @@ final class DoseSlots
             $state = 'done';
         } elseif ($own !== []) {
             $state = 'not_given';
+        } elseif ($chart['stopped'] !== null && $at >= $chart['stopped']) {
+            // Stopped before its time, in its due hour: kept only so a dose given before the stop can be written up in
+            // it. No dose was owed at it, so it is never missed and never asked.
+            $state = 'stopped';
         } elseif (! $chart['each_time'] && ($cover = self::coverOf($chart, $at, $day, $own)) !== null) {
             $state = 'covered';
         } elseif ($chart['stopped'] !== null || ! $chart['open']) {

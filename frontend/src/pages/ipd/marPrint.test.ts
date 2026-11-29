@@ -134,6 +134,28 @@ describe('the medication administration record on paper', () => {
     expect(plan.orders[0]).toMatchObject({ stop: '28 Nov 9:55 AM by Dr Sample Rao', planned: null })
   })
 
+  it('prints a dash where the medicine was stopped before the time with nothing given, and still a box to sign where that dose was owed', () => {
+    // Both BD at 10:00 and 22:00, written at 8:00. One stopped at 9:40, before its 10:00: the server keeps that 10:00,
+    // holding nothing, as stopped. The other stopped at 10:20, after its 10:00, which was owed and not recorded.
+    const switched = order(1, { started_at: '2026-11-28 08:00', stopped_at: '2026-11-28 09:40', stopper: doctor })
+    const owed = order(2, { started_at: '2026-11-28 08:00', stopped_at: '2026-11-28 10:20', stopper: doctor })
+    const plan = marPrint(
+      record(
+        [switched, owed],
+        [day('2026-11-28', [row(1, { cells: { '10:00': cell('2026-11-28', '10:00', 'stopped', [], { window_to: '2026-11-28 09:40' }) } }), row(2, { cells: { '10:00': cell('2026-11-28', '10:00', 'missed', [], { window_to: '2026-11-28 10:20' }) } })])],
+      ),
+    )
+    expect(plan.days[0].rows.map((r) => r.drug)).toEqual(['Inj Sample 1', 'Inj Sample 2'])
+    // A dash, exactly as at a time it had no dose: no box, and no note.
+    expect(boxAt(plan, 0, '10:00', 0)).toEqual({ none: true, marks: [], see: null })
+    expect(boxAt(plan, 0, '10:00', 0)).toEqual(boxAt(plan, 0, '22:00', 0))
+    expect(boxAt(plan, 0, '10:00', 1)).toEqual({ none: false, marks: [], see: null })
+    expect(plan.notes).toEqual([])
+    // Once a dose given before the stop is written up in it, it prints in its box.
+    const written = marPrint(record([switched], [day('2026-11-28', [row(1, { cells: { '10:00': cell('2026-11-28', '10:00', 'done', [tick('2026-11-28', '10:00', '2026-11-28 09:30')]) } })])]))
+    expect(boxAt(written, 0, '10:00').marks.map((m) => `${m.initials} ${m.time}`)).toEqual(['SN 09:30'])
+  })
+
   it('lists the doses of a 6-hourly order, which has no set times, in the PRN / other column under one note', () => {
     const sixHourly = order(1, { frequency: '6 hourly', timing: 'unset', ticks: [], ticks_from: null })
     const doses = [dose('2026-11-28 06:05'), dose('2026-11-28 00:10'), dose('2026-11-28 12:00', { giver: nandini, given_by: nandini.id }), dose('2026-11-28 18:10')]

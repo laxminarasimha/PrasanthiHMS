@@ -72,6 +72,11 @@ export function OrderForm({ mar, telephone, caseDoctor, url, before, send, onClo
     setTicks(next)
     setTiming(next.length ? 'times' : '')
   }
+  /** A word chip as it is said and hovered: the word, then the times it ticks ("TDS: 6 AM, 2 PM, 10 PM"). */
+  const wordName = (word: Mar['words'][number]) => {
+    const times = word.stat ? 'once, now' : word.prn ? 'as needed' : word.ticks.map(slotWord).join(', ')
+    return times ? `${word.label}: ${times}` : word.label
+  }
   const pickTiming = (value: Timing) => {
     setTiming(timing === value ? '' : value)
     setTicks([])
@@ -223,7 +228,7 @@ export function OrderForm({ mar, telephone, caseDoctor, url, before, send, onClo
               {mar && mar.words.length > 0 && (
                 <div className="chips choice-chips" role="group" aria-label="How often">
                   {mar.words.map((w) => (
-                    <button key={w.key} type="button" className={`chip ${frequency === w.frequency ? 'on' : ''}`} aria-pressed={frequency === w.frequency} onClick={() => pickWord(w)} title={w.ticks.length ? w.ticks.map(slotWord).join(', ') : w.label}>
+                    <button key={w.key} type="button" className={`chip ${frequency === w.frequency ? 'on' : ''}`} aria-pressed={frequency === w.frequency} onClick={() => pickWord(w)} aria-label={wordName(w)} title={wordName(w)}>
                       {w.label}
                     </button>
                   ))}

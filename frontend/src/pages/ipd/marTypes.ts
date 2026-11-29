@@ -25,7 +25,13 @@ export type MarDose = {
   removable: boolean
 }
 
-export type MarState = 'upcoming' | 'due' | 'overdue' | 'missed' | 'done' | 'not_given' | 'covered'
+/**
+ * What a cell says. `stopped`: a time of a stopped order, at or after the stop, kept on the chart only because its due
+ * hour began before the stop, and holding nothing. No dose was owed at it: never asked, never missed, and printed "–"
+ * as a time with no dose. A dose given before the stop can still be written up in it (up to window_to, the stop), and
+ * the cell then reads done or not given like any other. Final: chase_until is null.
+ */
+export type MarState = 'upcoming' | 'due' | 'overdue' | 'missed' | 'done' | 'not_given' | 'covered' | 'stopped'
 
 export type MarCell = {
   /** "HH:mm", or "STAT". */

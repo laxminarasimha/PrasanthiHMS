@@ -6,8 +6,8 @@ import { initialsOf, type ActionsFor, type Mar, type MarAction, type MarCell, ty
 /**
  * The medicine chart laid out for the screen. Nothing here works out what is due: the server sends each cell with its
  * state and the times it changes. Between answers a cell only moves forward by the clock, at those times: upcoming →
- * due → overdue → missed. It never moves back, never leaves done, not given, missed or covered, and a cell the server
- * gave no chase time is final.
+ * due → overdue → missed. It never moves back, never leaves done, not given, missed, covered or stopped, and a cell the
+ * server gave no chase time is final.
  */
 
 /** Who wrote or recorded something on the chart. */
@@ -122,6 +122,12 @@ export const actionsFor: ActionsFor = (cell, order, nowMs) => {
   if (state === 'done' || state === 'not_given') {
     const actions: MarAction[] = cell.doses.some((d) => d.removable) ? ['remove', 'record_another'] : ['record_another']
     return { prompt: null, actions, enter: null }
+  }
+  if (state === 'stopped') {
+    // Stopped before this time: only a dose given before the stop is written up here, with the time it was given.
+    const stop = order.stopped_at ?? cell.window_to
+    const when = stop.slice(0, 10) === today ? `at ${clock(stop)}` : whenAt(stop, today)
+    return { prompt: `Stopped ${when}, before this dose. Record a dose only if it was given before then.`, actions: ['give_at'], enter: null }
   }
   if (state === 'covered') return { prompt: `${coveredLabel(cell)}. Not asked.`, actions: ['record_anyway'], enter: null }
   if (state === 'missed' || nowMs > serverMs(cell.window_to)) return { prompt: null, actions: ['give_at', 'not_given'], enter: null }
@@ -286,7 +292,7 @@ export function cellShown(cell: MarCell, nowMs: number): { state: MarState; word
   const first: MarDose | undefined = given[0] ?? cell.doses[0]
   const who = first ? `${initialsOf(first.giver?.name)}${cell.doses.length > 1 ? ` +${cell.doses.length - 1}` : ''}` : ''
   const time = first ? clock(first.given_at) : ''
-  const word: Record<MarState, string> = { upcoming: '', due: 'Due', overdue: 'Overdue', missed: '', done: 'Given', not_given: first?.status === 'refused' ? 'Refused' : 'Not given', covered: 'Covered' }
+  const word: Record<MarState, string> = { upcoming: '', due: 'Due', overdue: 'Overdue', missed: '', done: 'Given', not_given: first?.status === 'refused' ? 'Refused' : 'Not given', covered: 'Covered', stopped: 'Stopped' }
   return { state, word: word[state], who, time, by: first ? `${initialsOf(first.giver?.name)} ${time}${cell.doses.length > 1 ? ` +${cell.doses.length - 1}` : ''}` : '', className: `mar-cell mar-${state.replace('_', '-')}` }
 }
 

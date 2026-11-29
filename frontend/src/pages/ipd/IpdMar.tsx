@@ -495,13 +495,14 @@ function MedicineRow({ order, row, day, mar, nowMs, today, canTap, canStop, conf
     const state = stateAt(c, nowMs)
     const word = c.slot === 'STAT' ? 'STAT' : slotWord(c.slot)
     if (state === 'covered') notes.push({ slot: `${c.slot}-covered`, text: `${word}: ${coveredLabel(c)}. Not asked.`, warn: false })
-    const other = state === 'done' || state === 'not_given' ? null : otherOrderLine(c, mar.orders)
+    // A time the medicine was stopped before is not given again: nothing to check before giving.
+    const other = state === 'done' || state === 'not_given' || state === 'stopped' ? null : otherOrderLine(c, mar.orders)
     if (other) notes.push({ slot: `${c.slot}-other`, text: `${word}: ${other}`, warn: true })
   }
   const cellButton = (cell: MarCell, label: string) => {
     const shown = cellShown(cell, nowMs)
     const opens = (canTap && tappable(cell, order, nowMs)) || cell.doses.length > 0 || shown.state === 'covered'
-    const words = [shown.word, shown.by].filter(Boolean).join(', ')
+    const words = shown.state === 'stopped' ? 'stopped before this time' : [shown.word, shown.by].filter(Boolean).join(', ')
     return (
       <button key={cell.slot} type="button" className={shown.className} disabled={!opens} onClick={() => onTap({ kind: 'cell', orderId: order.id, day, slot: cell.slot })} aria-label={`${label}: ${words || (shown.state === 'missed' ? 'not recorded' : 'not yet due')}`}>
         <small>{label}</small>
@@ -696,8 +697,8 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
   else if (target.kind === 'plain') offered = { prompt: null, actions: ['give_at', 'not_given'], enter: null }
   if (!write) offered = { ...offered, actions: [], enter: null }
   const state = cell ? stateAt(cell, nowMs) : null
-  // A dose whose time has gone is written with the time it happened, never as now.
-  const late = Boolean(cell && (state === 'missed' || nowMs > serverMs(cell.window_to)))
+  // A dose whose time has gone, or one given before a stop, is written with the time it happened, never as now.
+  const late = Boolean(cell && (state === 'missed' || state === 'stopped' || nowMs > serverMs(cell.window_to)))
   const entries: MarDose[] = cell ? cell.doses : target.kind === 'prn' ? (row?.prn ?? []) : target.kind === 'free' ? (row?.other ?? []) : []
 
   // The limits of the time box: the cell's window, or the day, never after the server's now (nor after a stop).

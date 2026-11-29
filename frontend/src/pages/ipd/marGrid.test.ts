@@ -97,8 +97,8 @@ describe('a cell moves only forward by the clock, at the times the server gave',
     expect(stateAt({ ...ten, state: 'due' }, ms('2026-11-29 08:00'))).toBe('due')
   })
 
-  it('never leaves a recorded, covered or missed cell, and never moves a cell the server gave no chase time', () => {
-    for (const state of ['done', 'not_given', 'covered', 'missed'] as const) expect(stateAt({ ...ten, state }, ms('2026-11-30 12:00'))).toBe(state)
+  it('never leaves a recorded, covered, missed or stopped cell, and never moves a cell the server gave no chase time', () => {
+    for (const state of ['done', 'not_given', 'covered', 'missed', 'stopped'] as const) expect(stateAt({ ...ten, state }, ms('2026-11-30 12:00'))).toBe(state)
     expect(stateAt({ ...ten, chase_until: null }, ms('2026-11-29 12:00'))).toBe('upcoming')
   })
 
@@ -159,6 +159,17 @@ describe('what a tap on a cell offers', () => {
     const missed = actionsFor(ten, bd, ms('2026-11-29 21:00'))
     expect(missed).toEqual({ prompt: null, actions: ['give_at', 'not_given'], enter: null })
     expect(actionsFor({ ...ten, state: 'overdue', window_to: '2026-11-29 10:30', chase_until: null }, bd, ms('2026-11-29 11:30')).actions).toEqual(['give_at', 'not_given'])
+  })
+
+  it('offers a time the medicine was stopped before only the time a dose was given, up to the stop, and shows it as Stopped', () => {
+    const stopped = order({ stopped_at: '2026-11-29 09:40', stopper: { id: 2, name: 'Dr Sample Rao' } })
+    const kept = cell('2026-11-29 10:00', null, { state: 'stopped', window_to: '2026-11-29 09:40' })
+    expect(actionsFor(kept, stopped, ms('2026-11-29 10:30'))).toEqual({ prompt: 'Stopped at 9:40 AM, before this dose. Record a dose only if it was given before then.', actions: ['give_at'], enter: null })
+    // Read on another day, the day of the stop is said.
+    expect(actionsFor(kept, stopped, ms('2026-11-30 08:00')).prompt).toBe('Stopped yesterday 9:40 AM, before this dose. Record a dose only if it was given before then.')
+    expect(timeBox(kept, ms('2026-11-29 10:30'))).toEqual({ min: '2026-11-29T07:00', max: '2026-11-29T09:40' })
+    expect(cellShown(kept, ms('2026-11-29 10:30'))).toMatchObject({ state: 'stopped', word: 'Stopped', by: '', className: 'mar-cell mar-stopped' })
+    expect(asking(stateAt(kept, ms('2026-11-29 10:30')))).toBe(false)
   })
 
   it('says a covered cell is not asked, and offers only a dose recorded anyway', () => {
@@ -255,6 +266,12 @@ describe('today’s page holds what is still asked from yesterday', () => {
     const held = marWith(statCell({ state: 'not_given', doses: [dose({ status: 'held', remarks: 'Not available on the ward', slot: 'STAT' })] }))
     expect(fromYesterday(held, ms('2026-11-29 08:00')).map((c) => c.state)).toEqual(['not_given'])
     expect(fromYesterday(held, ms('2026-11-29 23:30'))).toEqual([])
+  })
+
+  it('never carries a 10 PM the medicine was stopped before', () => {
+    const stopped = order({ stopped_at: '2026-11-28 21:30' })
+    const mar = chart({ now: '2026-11-29 00:30', orders: [stopped], days: [{ date: '2026-11-28', rows: [row(1, { '22:00': cell('2026-11-28 22:00', null, { state: 'stopped', window_to: '2026-11-28 21:30' }) })] }, { date: '2026-11-29', rows: [] }] })
+    expect(fromYesterday(mar, ms('2026-11-29 00:30'))).toEqual([])
   })
 
   it('holds nothing for a closed case', () => {

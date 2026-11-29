@@ -263,6 +263,38 @@ describe('recording a dose in a cell of the medicine chart', () => {
     expect(inDialog('Not given…')).toBeTruthy()
   })
 
+  it('draws a time the medicine was stopped before as Stopped, never as not recorded, and takes only a dose given before the stop', async () => {
+    // BD stopped at 9:40, before its 10 AM, and written again under the same name, whose 10 AM was given at 10:05.
+    // The server keeps the stopped order's 10 AM, holding nothing, for a dose given before the stop.
+    const stopped = { stopped_at: '2026-11-29 09:40', stopper: { id: 2, name: 'Dr Sample Rao' } }
+    const again = { at: '2026-11-29 10:05', order_id: 7, title: 'Inj Sample 1 g' }
+    const mar = bdMar('2026-11-29 10:30', { state: 'stopped', chase_until: null, window_to: '2026-11-29 09:40', other_order_dose: again }, stopped)
+    delete mar.days[1].rows[0].cells['22:00']
+    showChart(bedside(mar))
+    const ten = await cellButton(/^10 AM: stopped before this time$/)
+    expect([ten.className, ten.querySelector('b')?.textContent]).toEqual(['mar-cell mar-stopped', 'Stopped'])
+    expect(screen.queryByRole('button', { name: /^10 AM: not recorded/ })).toBeNull()
+    // Quiet: a medicine since stopped is not given again, so nothing to check before giving it.
+    expect(screen.queryByText(/check before giving/)).toBeNull()
+
+    fireEvent.click(ten)
+    expect(within(dialog()).getByText('Stopped at 9:40 AM, before this dose. Record a dose only if it was given before then.')).toBeTruthy()
+    expect(within(dialog()).queryByText('Nothing was recorded for this dose.')).toBeNull()
+    for (const name of ['Given now', 'Given now (early)', 'Not given…', 'Given at another time…']) expect(within(dialog()).queryByRole('button', { name })).toBeNull()
+    fireEvent.click(inDialog('It was given at…'))
+    const box = within(dialog()).getByLabelText(/Time it was given/) as HTMLInputElement
+    expect([box.value, box.min, box.max]).toEqual(['', '2026-11-29T07:00', '2026-11-29T09:40'])
+    fireEvent.click(inDialog('Record as given'))
+    expect(within(dialog()).getByText('Enter the time it was given.')).toBeTruthy()
+    expect(post).not.toHaveBeenCalled()
+    post.mockResolvedValue({ data: bedside(bdMar('2026-11-29 10:31', { state: 'done', chase_until: null, window_to: '2026-11-29 09:40', doses: [dose({ given_at: '2026-11-29 09:30' })] }, stopped)) })
+    fireEvent.change(box, { target: { value: '2026-11-29T09:30' } })
+    fireEvent.click(inDialog('Record as given'))
+    await waitFor(() => expect(post).toHaveBeenCalledWith(DOSES, { status: 'given', remarks: null, slot: '10:00', slot_on: '2026-11-29', given_at: '2026-11-29 09:30' }))
+    // Written up, it is a time given like any other.
+    expect(await cellButton(/^10 AM: Given, SN 9:30 AM/)).toBeTruthy()
+  })
+
   it('asks "Given early?" before a cell is due', async () => {
     showChart(bedside(bdMar('2026-11-29 20:30', { state: 'done', chase_until: null, doses: [dose()] })))
     fireEvent.click(await cellButton(/^10 PM: not yet due/))
@@ -533,6 +565,7 @@ describe('writing an order', () => {
   const WORDS = [
     { key: 'od', label: 'OD', frequency: 'OD', ticks: ['10:00'] },
     { key: 'bd', label: 'BD', frequency: 'BD', ticks: ['10:00', '22:00'] },
+    { key: 'tds', label: 'TDS', frequency: 'TDS', ticks: ['06:00', '14:00', '22:00'] },
     { key: 'sos', label: 'SOS / PRN', frequency: 'SOS', ticks: [], prn: true },
     { key: 'stat', label: 'STAT', frequency: 'STAT', ticks: [], stat: true },
   ]
@@ -551,7 +584,7 @@ describe('writing an order', () => {
     showChart(bedside(bdMar('2026-11-29 09:30', {}, {}, { words: WORDS })), { canOrder: true, userId: 2 })
     fireEvent.click(await screen.findByRole('button', { name: '+ New order' }))
     fireEvent.change(field(/^Medicine/), { target: { value: 'Inj New Sample' } })
-    fireEvent.click(inDialog('BD'))
+    fireEvent.click(inDialog('BD: 10 AM, 10 PM'))
     expect(field(/How often, in words/).value).toBe('BD')
     expect(within(dialog()).getByRole('button', { name: '10 AM', pressed: true })).toBeTruthy()
     expect(within(dialog()).getByRole('button', { name: '10 PM', pressed: true })).toBeTruthy()
@@ -562,11 +595,25 @@ describe('writing an order', () => {
     expect(await screen.findByText('First dose: 10 PM today. If a dose is needed sooner, also write it as a STAT.')).toBeTruthy()
   })
 
+  it('names each word for a screen reader by the word and then the times it ticks', async () => {
+    showChart(bedside(bdMar('2026-11-29 09:30', {}, {}, { words: WORDS })), { canOrder: true, userId: 2 })
+    fireEvent.click(await screen.findByRole('button', { name: '+ New order' }))
+    const words = within(within(dialog()).getByRole('group', { name: 'How often' }))
+    const named = (name: string) => words.getByRole('button', { name })
+    expect(['OD: 10 AM', 'BD: 10 AM, 10 PM', 'TDS: 6 AM, 2 PM, 10 PM', 'SOS / PRN: as needed', 'STAT: once, now'].map((name) => named(name).textContent)).toEqual(['OD', 'BD', 'TDS', 'SOS / PRN', 'STAT'])
+    expect(words.getAllByRole('button')).toHaveLength(WORDS.length)
+    // The same words when hovered, and said as pressed once chosen.
+    expect(named('TDS: 6 AM, 2 PM, 10 PM').title).toBe('TDS: 6 AM, 2 PM, 10 PM')
+    fireEvent.click(named('TDS: 6 AM, 2 PM, 10 PM'))
+    expect(words.getByRole('button', { name: 'TDS: 6 AM, 2 PM, 10 PM', pressed: true })).toBeTruthy()
+    expect(within(dialog()).getByRole('button', { name: '2 PM', pressed: true })).toBeTruthy()
+  })
+
   it('says a first dose is due now when it is', async () => {
     showChart(bedside(bdMar('2026-11-29 09:30', {}, {}, { words: WORDS })), { canOrder: true, userId: 2 })
     fireEvent.click(await screen.findByRole('button', { name: '+ New order' }))
     fireEvent.change(field(/^Medicine/), { target: { value: 'Inj New Sample' } })
-    fireEvent.click(inDialog('OD'))
+    fireEvent.click(inDialog('OD: 10 AM'))
     post.mockResolvedValue({ data: savedWith('2026-11-29 10:00', 'due') })
     fireEvent.click(inDialog('Save order'))
     expect(await screen.findByText('First dose: 10 AM today (due now).')).toBeTruthy()
@@ -594,7 +641,7 @@ describe('writing an order', () => {
     fireEvent.click(within(dialog()).getByLabelText(/Dose decided at each time/))
     expect(field(/^Dose$/).value).toBe('')
     expect(field(/^Dose$/).disabled).toBe(true)
-    fireEvent.click(inDialog('BD'))
+    fireEvent.click(inDialog('BD: 10 AM, 10 PM'))
     post.mockRejectedValueOnce(refusal({ slots: 'BD is twice a day: tick two times, or write another word.' }))
     fireEvent.click(inDialog('Save order'))
     expect(await within(dialog()).findByText('BD is twice a day: tick two times, or write another word.')).toBeTruthy()
@@ -613,7 +660,7 @@ describe('writing an order', () => {
     expect(from.value).toBe('')
     expect([...from.options].map((o) => o.textContent)).toEqual(['Choose the doctor who gave it', 'Dr Sample Rao (the patient’s doctor)', 'Dr Other Sample'])
     fireEvent.change(field(/^Medicine/), { target: { value: 'Inj Stat Sample' } })
-    fireEvent.click(inDialog('STAT'))
+    fireEvent.click(inDialog('STAT: once, now'))
     fireEvent.click(inDialog('Save telephone order'))
     expect(within(dialog()).getByText('Choose the doctor who gave this order by telephone.')).toBeTruthy()
     fireEvent.change(from, { target: { value: '2' } })

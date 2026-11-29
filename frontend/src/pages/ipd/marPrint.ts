@@ -5,7 +5,8 @@ import { initialsOf, type Mar, type MarCell, type MarDay, type MarDose, type Mar
  * The medication administration record laid out for paper, from the server's medicine chart and nothing else: the
  * medicines ordered, what goes in each box of the log, the numbered notes under it and the initials key. It shows only
  * what was recorded. It never works out what was due or suggests a dose: a box the chart had with nothing recorded in
- * it is left blank, as on the booklet's paper, whatever the time it is printed.
+ * it is left blank, as on the booklet's paper, whatever the time it is printed. A time the medicine was stopped before
+ * (the server's `stopped`) had no dose, and prints "–" like any other.
  */
 
 /** One entry as it prints: who recorded it, by initials, and when it was given. */
@@ -23,7 +24,10 @@ export type MarMark = {
   note: number | null
 }
 
-/** One box of the log: "–" when the chart had no dose then, else its entries, or "see n" for a time not asked. */
+/**
+ * One box of the log: "–" when the chart had no dose then (or the medicine was stopped before it), else its entries,
+ * or "see n" for a time not asked.
+ */
 export type MarBox = { none: boolean; marks: MarMark[]; see: number | null }
 
 /** One medicine on one day of the log: its name, and under it the dose (and STAT for a STAT order). */
@@ -224,6 +228,8 @@ export function marPrint(mar: Mar): MarPrint {
   const box = (cell: MarCell | null | undefined, rowDate: string, lane: Lane, o: MarOrder | undefined): MarBox => {
     if (!cell) return { none: true, marks: [], see: null }
     if (cell.doses.length > 0) return { none: false, marks: [...cell.doses].sort(byGiven).map((d) => mark(d, rowDate, lane, o)), see: null }
+    // Stopped before this time with nothing given: no dose was owed, so a dash as for a time with no dose, never a box to sign.
+    if (cell.state === 'stopped') return { none: true, marks: [], see: null }
     // Never printed as initials: no entry is there, and the dose that made it unasked is in its own box.
     if (cell.state === 'covered') return { none: false, marks: [], see: noteOf(covered(cell, rowDate)) }
     return { none: false, marks: [], see: null }
