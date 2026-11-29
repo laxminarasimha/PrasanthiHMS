@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLoadOnChange } from '../loading'
 import { api, fieldErrors } from '../api'
-import { canLeave } from '../unsaved'
+import { leaveThen } from '../unsaved'
 import { useAuth } from '../auth'
 import { BillPanel } from '../components/BillPanel'
 import { LabDay } from '../components/LabDay'
@@ -182,7 +182,9 @@ export function Lab() {
                 const many = list.length > 1
                 // One order opens its results as before; several open the patient's window with all of them.
                 const isOpen = many ? panel?.kind === 'day' && panel.key === key : panel?.kind === 'results' && panel.orderId === o.id
-                const open = () => isOpen || (canLeave() && setPanel(many ? { kind: 'day', key } : { kind: 'results', orderId: o.id }))
+                const open = () => {
+                  if (!isOpen) leaveThen(() => setPanel(many ? { kind: 'day', key } : { kind: 'results', orderId: o.id }))
+                }
                 const items = list.flatMap((order) => order.items)
                 const done = items.map((i) => i.reported_at).filter(Boolean).sort().pop()
                 const toCollect = list.filter((_, i) => each[i] === 'collect')
@@ -235,7 +237,7 @@ export function Lab() {
                     <td className="num col-bill" onClick={(e) => e.stopPropagation()}>
                       {bills.length > 0 && (
                         <>
-                          <button className="link" onClick={() => canLeave() && setPanel(many ? { kind: 'day', key } : { kind: 'bill', billId: bills[0].id })}>
+                          <button className="link" onClick={() => leaveThen(() => setPanel(many ? { kind: 'day', key } : { kind: 'bill', billId: bills[0].id }))}>
                             {rupees(total)}
                           </button>
                           <small className={`block ${due > 0 ? 'due' : 'settled'}`}>{many ? (due > 0 ? `${rupees(due)} due` : 'Paid') : settlement(bills[0].due, bills[0].moved_to_ipd, bills[0].total)}</small>
@@ -281,7 +283,7 @@ export function Lab() {
           }}
         />
       )}
-      {panel?.kind === 'results' && <LabResults key={panel.orderId} orderId={panel.orderId} onClose={() => canLeave() && setPanel(null)} onChange={load} />}
+      {panel?.kind === 'results' && <LabResults key={panel.orderId} orderId={panel.orderId} onClose={() => leaveThen(() => setPanel(null))} onChange={load} />}
       {panel?.kind === 'bill' && <BillPanel key={panel.billId} billId={panel.billId} services={services} onClose={() => setPanel(null)} onChange={load} />}
       {dayOrders && (
         <LabDay

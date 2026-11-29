@@ -18,7 +18,7 @@ import { NAV_ICONS } from '../navIcons'
 import { AttendanceCard } from '../workforce/AttendanceCard'
 import { CheckInPrompt } from '../workforce/CheckInPrompt'
 import { checkInDue, useCheckInPutAway, useMyToday } from '../workforce/myToday'
-import { canLeave } from '../unsaved'
+import { leaveThen } from '../unsaved'
 import { today } from '../format'
 import { loadEnded, loadStarted, useFirstLoad } from '../loading'
 
@@ -103,14 +103,8 @@ export function Layout() {
           </span>
         </div>
         {/* On phones the menu is opened by "More" on the bar at the foot and covers the screen, so close it once a page is chosen. */}
+        {/* Notes typed but not saved are asked about before any link acts, for every link at once (unsaved.ts). */}
         <nav
-          // Asked on the way down to the link, before the link itself acts: notes typed but not saved.
-          onClickCapture={(e) => {
-            if ((e.target as HTMLElement).closest('a') && !canLeave()) {
-              e.preventDefault()
-              e.stopPropagation()
-            }
-          }}
           onClick={() => setOpen(false)}
         >
           {menuTabs(user).map((t) => (
@@ -146,18 +140,18 @@ export function Layout() {
                 {user.branch ? ` · ${user.branch.name}` : ''}
               </small>
             </div>
-            <button className="btn ghost" onClick={() => canLeave() && signOut()}>
+            <button className="btn ghost" onClick={() => leaveThen(signOut)}>
               Sign out
             </button>
           </div>
         </nav>
         {!ownOnly && <PatientSearch />}
         <div className="whoami">
-          <NavLink className="avatar" to="/account" title={`${user.name} · ${user.role_label}: my account`} aria-label="My account" onClick={(e) => !canLeave() && e.preventDefault()}>
+          <NavLink className="avatar" to="/account" title={`${user.name} · ${user.role_label}: my account`} aria-label="My account">
             {initials(user.name)}
           </NavLink>
           <div className="who-text">
-            <NavLink className="who-link" to="/account" title="My account: password, appearance, menu" onClick={(e) => !canLeave() && e.preventDefault()}>
+            <NavLink className="who-link" to="/account" title="My account: password, appearance, menu">
               <strong>{user.name}</strong>
             </NavLink>
             <small>
@@ -165,7 +159,7 @@ export function Layout() {
               {user.branch ? ` · ${user.branch.name}` : ''}
             </small>
           </div>
-          <button className="btn ghost signout" title="Sign out" onClick={() => canLeave() && signOut()}>
+          <button className="btn ghost signout" title="Sign out" onClick={() => leaveThen(signOut)}>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9" />
             </svg>

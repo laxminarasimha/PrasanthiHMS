@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { canLeave, setUnsaved } from '../unsaved'
+import { setUnsaved } from '../unsaved'
 import { PatientDocuments } from '../components/PatientDocuments'
 import { IcdPicker, type IcdCode } from '../components/IcdPicker'
 import { HealthSummary } from '../components/HealthSummary'
@@ -650,7 +650,7 @@ export function VisitPad() {
         <div className="pad-head">
           {/* Two rows: who the patient is and the saving, then the visit's details and the two ways out of it. */}
           <div className="pad-top">
-            <Link className="btn ghost pad-back" to="/doctor" onClick={(e) => !canLeave() && e.preventDefault()}>
+            <Link className="btn ghost pad-back" to="/doctor">
               ← Queue
             </Link>
             <div className="pad-who">

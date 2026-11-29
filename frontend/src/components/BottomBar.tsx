@@ -2,7 +2,6 @@ import { Link, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { activeBottom, bottomTabs } from '../nav'
 import { NAV_ICONS } from '../navIcons'
-import { canLeave } from '../unsaved'
 
 function Icon({ name }: { name: string }) {
   return (
@@ -32,11 +31,8 @@ export function BottomBar({ menuOpen, onMenu }: { menuOpen: boolean; onMenu: (op
           to={t.to}
           className={active === t.key ? 'active' : undefined}
           aria-current={active === t.key ? 'page' : undefined}
-          onClick={(e) => {
-            // Notes typed but not saved are asked about first, as with the menu.
-            if (!canLeave()) return e.preventDefault()
-            onMenu(false)
-          }}
+          // Notes typed but not saved are asked about before the link acts, for every link at once (unsaved.ts).
+          onClick={() => onMenu(false)}
         >
           <Icon name={t.key} />
           <span>{t.label}</span>

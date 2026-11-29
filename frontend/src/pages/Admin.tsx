@@ -12,7 +12,7 @@ import { AdminList } from './AdminLists'
 import { usePartLoading } from '../loading'
 import { FormDesigner } from './FormDesigner'
 import { ConsentWordingSetup } from './ConsentWordingSetup'
-import { canLeave } from '../unsaved'
+import { leaveThen } from '../unsaved'
 import type { BillingPreferences, Clinic, PatientMerge, ReferralDoctor } from '../types'
 import { ask } from '../questions'
 import { useKeptInAddress } from '../rangeInAddress'
@@ -912,7 +912,9 @@ export function Admin() {
   // The part open is kept in the address, so a refresh or Back comes back to it.
   useKeptInAddress({ tab: tab === 'clinic' ? '' : tab })
   // A part with wording not yet saved (the consent wording) asks before it is closed for another.
-  const choose = (key: Tab) => tab !== key && canLeave() && setTab(key)
+  const choose = (key: Tab) => {
+    if (tab !== key) leaveThen(() => setTab(key))
+  }
 
   return (
     <>
