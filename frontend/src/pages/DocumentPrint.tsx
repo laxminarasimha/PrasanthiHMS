@@ -28,7 +28,10 @@ export type PrintedDocument = {
   created_at?: string
 }
 
-/** The admission desk's papers: they are printed with the admission pages they confirm, never on their own. */
+/**
+ * The admission desk's papers: a live one is printed with the admission pages it confirms, never on its own. A
+ * cancelled one is no longer on those pages, so it is shown here for the record, as every cancelled document is.
+ */
 const ADMISSION_PAPERS: readonly string[] = ['declaration', 'general'] satisfies readonly PaperKind[]
 
 /** A certificate, letter or consent form on the hospital's letterhead; opens the print dialog once loaded. */
@@ -42,8 +45,8 @@ export function DocumentPrint() {
       .get<PrintedDocument>(`/documents/${id}`)
       .then((res) => {
         setDoc(res.data)
-        // A cancelled paper is shown for the record but not sent to the printer on its own. An admission paper goes
-        // to its admission pages, which open the print dialog themselves.
+        // A cancelled paper is shown for the record but not sent to the printer on its own. A live admission paper
+        // goes to its admission pages, which open the print dialog themselves.
         if (!res.data.cancelled_at && !ADMISSION_PAPERS.includes(res.data.kind)) setTimeout(() => window.print(), 800)
       })
       .catch(() => setError('This document could not be opened.'))
@@ -51,7 +54,7 @@ export function DocumentPrint() {
 
   if (error) return <p className="form-error">{error}</p>
   if (!doc) return <p className="loading">Loading document…</p>
-  if (ADMISSION_PAPERS.includes(doc.kind)) {
+  if (ADMISSION_PAPERS.includes(doc.kind) && !doc.cancelled_at) {
     return doc.admission_id ? <Navigate to={`/ipd/${doc.admission_id}/admission-pages/print`} replace /> : <p className="loading">This admission paper is printed from its IPD case.</p>
   }
 
@@ -68,12 +71,14 @@ export function DocumentPrint() {
 
 /**
  * A certificate, letter or consent form below its heading: the cancelled stamp if any, whose it is, the words, and the
- * doctor's signature and seal. Used by the document print and by the case sheet.
+ * doctor's signature and seal. An admission paper has no doctor: the patient or attendant signed it on paper, so it
+ * says who issued it instead. Used by the document print and by the case sheet.
  */
 export function DocumentBody({ doc }: { doc: PrintedDocument }) {
   const signature = useSignature(doc.doctor?.id)
   const seal = useSignature(doc.doctor?.id, 0, 'seal')
   const p = doc.patient
+  const paperWithoutDoctor = ADMISSION_PAPERS.includes(doc.kind) && !doc.doctor
 
   return (
     <>
@@ -100,11 +105,15 @@ export function DocumentBody({ doc }: { doc: PrintedDocument }) {
 
       <div className="letter-body">{doc.body}</div>
 
-      <div className="signature">
-        {signature && <img src={signature} alt="" />}
-        {seal ? <img className="seal" src={seal} alt="" /> : <strong>{doc.doctor?.signature_text || doc.doctor?.name}</strong>}
-        {doc.doctor?.department && !seal && <small className="block">{doc.doctor.department}</small>}
-      </div>
+      {paperWithoutDoctor ? (
+        doc.issuer?.name && <div className="signature">Issued by {doc.issuer.name}</div>
+      ) : (
+        <div className="signature">
+          {signature && <img src={signature} alt="" />}
+          {seal ? <img className="seal" src={seal} alt="" /> : <strong>{doc.doctor?.signature_text || doc.doctor?.name}</strong>}
+          {doc.doctor?.department && !seal && <small className="block">{doc.doctor.department}</small>}
+        </div>
+      )}
     </>
   )
 }
