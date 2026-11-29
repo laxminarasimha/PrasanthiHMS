@@ -82,9 +82,15 @@ export const OTHER_NOTE = 'Not at a chart time.'
 /** Where an entry sits: under a chart time, as a STAT's one dose, in the PRN lane, or apart from the chart's times. */
 type Lane = 'box' | 'stat' | 'prn' | 'other'
 
-/** What the order's own times are, as the booklet's Frequency column has them: the doctor's word and the chart times. */
+/**
+ * What the order's times are, as the booklet's Frequency column has them: the doctor's word, with the chart times when
+ * they are the order's own. Times that follow the word are Setup's, and a change there moves them from its day on, so
+ * the ones the server sends (today's) need not be those of the days printed: for such an order only the word prints,
+ * and the log's columns show each day's times.
+ */
 function frequencyOf(o: MarOrder): string {
   const word = (o.frequency ?? '').trim()
+  if (o.timing === 'times' && o.ticks_from === 'word' && word) return word
   if (o.timing === 'times') return [word, o.ticks.join(', ')].filter(Boolean).join(' · ')
   if (o.timing === 'stat') return word || 'STAT'
   if (o.timing === 'prn') return word || 'As needed'

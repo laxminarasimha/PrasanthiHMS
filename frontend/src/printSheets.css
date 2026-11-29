@@ -79,12 +79,17 @@
  * The medication administration record, as on the booklet's last page: the medicines ordered, then the log, a row a
  * day for each medicine with a box for each chart time. Ruled with borders and never shaded, since Chrome leaves
  * backgrounds off a printed page unless asked. A4 upright like every other sheet, so the page count stays right.
+ * Past the heading every printed page shares, its class names are its own, with no rule in index.css: one kept there
+ * for the medicine chart screen once turned the PRN / other column into boxes floating at the top of each row
+ * (printRules.test.ts checks).
  */
 .booklet .mar-sheet { font-size: 12px; line-height: 1.35; }
 .booklet .mar-sheet section { margin-top: 12px; }
 .booklet .mar-sheet h3 { margin: 0 0 4px; }
 .booklet .mar-allergies { margin: -8px 0 8px; }
 .booklet .mar-sheet table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-bottom: 6px; font-size: 12px; }
+/* Room for the tables' right-hand rule: half of it lies outside the table, and paper cut it off at the right edge. */
+.booklet .mar-wrap { padding-right: 1px; }
 .booklet .mar-sheet th, .booklet .mar-sheet td { padding: 3px 4px; border: 1px solid var(--text); border-radius: 0; background: none; color: var(--text); white-space: normal; vertical-align: top; overflow-wrap: break-word; word-wrap: break-word; }
 .booklet .mar-sheet th { font-size: 0.72rem; letter-spacing: 0.02em; }
 .booklet .mar-sheet td small { display: block; font-size: 0.88em; }
@@ -95,6 +100,8 @@
 .booklet .mar-orders col.mar-o-frequency { width: 16%; }
 .booklet .mar-orders col.mar-o-start { width: 18%; }
 .booklet .mar-orders col.mar-o-stop { width: 18%; }
+/* A planned last day, lighter: it never stopped anything by itself. */
+.booklet .mar-orders .mar-planned { color: var(--muted); }
 /* The log in millimetres, about 182 in all on A4: the chart times share what the other columns leave. */
 .booklet .mar-wrap .mar-log col.mar-c-date { width: 15mm; }
 .booklet .mar-wrap .mar-log col.mar-c-drug { width: 40mm; }
@@ -103,12 +110,12 @@
 .booklet .mar-legend { margin: 0 0 4px; font-size: 0.88em; color: var(--muted); }
 .booklet .mar-log th.mar-whose { text-align: left; text-transform: none; letter-spacing: 0; font-size: 0.8rem; color: var(--text); }
 .booklet .mar-log .mar-slot { text-align: center; }
-.booklet .mar-log td.mar-none { color: var(--muted); }
+.booklet .mar-log td.mar-no-dose { color: var(--muted); }
 .booklet .mar-mark { display: block; margin-bottom: 2px; }
 .booklet .mar-mark sup { font-size: 0.75em; }
 .booklet .mar-time { display: block; font-size: 0.85em; color: var(--muted); }
 /* In the wider PRN / other column each entry keeps to one line, its time beside the initials. */
-.booklet .mar-log td.mar-other .mar-time { display: inline; margin-left: 4px; }
+.booklet .mar-log td.mar-prn .mar-time { display: inline; margin-left: 4px; }
 .booklet .mar-stat { font-weight: 700; }
 /* Not given: the initials ringed, as the booklet asks for a dose left out. */
 .booklet .mar-omitted { display: inline-block; padding: 0 3px; border: 1px solid var(--text); border-radius: 50%; }
