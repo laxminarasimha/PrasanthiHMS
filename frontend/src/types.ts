@@ -863,6 +863,8 @@ export type Admission = {
   attendant_phone: string | null
   attendant_relation?: string | null
   attendant_address?: string | null
+  /** The attendant lives at the patient's address: true, false, or null when nobody has been asked. */
+  attendant_same_address?: boolean | null
   /** The department, when it is not the doctor's own. */
   department?: string | null
   referred_by?: string | null
@@ -904,6 +906,7 @@ export type Admission = {
         | 'nationality'
         | 'referred_by'
         | 'preferred_language'
+        | 'is_temporary'
       >
     >
   doctor: { id: number; name: string; department?: string | null; signature_text?: string | null }
