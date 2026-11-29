@@ -64,6 +64,37 @@ describe('the bar at the foot of a phone’s screen', () => {
   })
 })
 
+describe('the bar of a nurse, who charts on the ward and does not approve IPD', () => {
+  const own = { 'wf:self:view': true }
+  const nurse = person({ role: 'nurse', can_front_desk: true, can_consult: true, can_ipd: true, can_chart_ipd: true, abilities: own })
+
+  it('has the IPD next to their first screen, and a case lights it', () => {
+    const bar = bottomTabs(nurse)
+    expect(bar.map((t) => [t.key, t.to])).toEqual([['home', '/front-desk'], ['ipd', '/ipd'], ['attendance', '/workforce/me'], ['profile', '/account']])
+    expect(activeBottom(bar, '/ipd/5')).toBe('ipd')
+    expect(activeBottom(bar, '/ipd')).toBe('ipd')
+    expect(activeBottom(bar, '/front-desk')).toBe('home')
+    expect(usualBarKeys(nurse)).toEqual(['front-desk', 'ipd', 'workforce', 'profile'])
+  })
+
+  it('keeps it without the visit pad, and with a remembered login that has only the visit pad', () => {
+    expect(bottomTabs({ ...nurse, can_consult: false }).map((t) => t.key)).toEqual(['home', 'ipd', 'attendance', 'profile'])
+    expect(bottomTabs({ ...nurse, can_chart_ipd: undefined }).map((t) => t.key)).toEqual(['home', 'ipd', 'attendance', 'profile'])
+  })
+
+  it('leaves the IPD off when the nurse hid it, and follows a bar they arranged themself', () => {
+    expect(bottomTabs({ ...nurse, hidden_tabs: ['ipd'] }).map((t) => [t.key, t.to])).toEqual([['home', '/front-desk'], ['doctor', '/doctor'], ['attendance', '/workforce/me'], ['profile', '/account']])
+    expect(bottomTabs({ ...nurse, bar_tabs: ['todo', 'front-desk', 'profile'] }).map((t) => t.key)).toEqual(['todo', 'front-desk', 'profile'])
+  })
+
+  it('is not given to someone who charts and also approves IPD, nor to someone who does not chart', () => {
+    const approves = person({ role: 'admin', can_front_desk: true, can_consult: true, can_ipd: true, can_chart_ipd: true, can_approve_ipd: true, abilities: own })
+    expect(bottomTabs(approves)[1].key).toBe('doctor')
+    const desk = person({ role: 'frontdesk', can_front_desk: true, can_ipd: true, can_chart_ipd: false, abilities: own })
+    expect(bottomTabs(desk)[1].key).toBe('lab')
+  })
+})
+
 describe('a login that opens only the person’s own record', () => {
   const ward = person({ role: 'staff', abilities: { 'wf:self:view': true, 'wf:self:create': true } })
 

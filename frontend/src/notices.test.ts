@@ -47,6 +47,8 @@ describe('who is offered notices', () => {
       'your expenses being approved or turned down',
       'discharge summaries ready for your approval',
     ])
+    // A nurse's list: STAT orders on the ward come first, as the server lists them.
+    expect(noticesFor(person({ notices: ['stat', 'task', 'leave', 'test'] }))).toEqual(['STAT medicines ordered on the ward', 'tasks given to you', 'your leave being decided'])
     expect(inWords(['tasks given to you'])).toBe('tasks given to you')
     expect(inWords(['a', 'b'])).toBe('a and b')
     expect(inWords(['a', 'b', 'c'])).toBe('a, b and c')

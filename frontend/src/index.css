@@ -1895,12 +1895,12 @@ table.compact td.lab-last { white-space: nowrap; font-variant-numeric: tabular-n
 .note header .pill { font-size: 0.7rem; padding: 2px 8px; }
 @media screen and (max-width: 700px) { .order-head > .grow { flex-basis: 100%; } .obs-latest { grid-template-columns: repeat(3, minmax(0, 1fr)); } .obs-latest strong { font-size: 1.05rem; } .tabs.sub { gap: 2px 14px; } }
 
-/* Ward round times in IPD setup */
-.round-times { display: grid; gap: 12px; }
-.round-row { display: grid; grid-template-columns: minmax(180px, 220px) auto 1fr; gap: 8px 16px; align-items: center; }
-.round-row .row { flex-wrap: wrap; gap: 8px; }
-.round-row input[type='time'] { width: 128px; }
-@media screen and (max-width: 700px) { .round-row { grid-template-columns: minmax(0, 1fr); gap: 4px; } .round-row input[type='time'] { width: calc(50% - 4px); } }
+/* Medicine chart times in IPD setup: each word's ticks over the chart's columns, one row each */
+.mar-times { display: grid; grid-gap: 10px; margin: 6px 0 12px; }
+.mar-times-row { display: grid; grid-template-columns: minmax(180px, 230px) minmax(0, 1fr) minmax(90px, auto); grid-gap: 4px 16px; align-items: center; padding: 8px 0; border-top: 1px solid var(--border); }
+.mar-times-row .chips.choice-chips { margin-bottom: -8px; }
+.mar-times-row .chip:disabled { cursor: default; opacity: 0.75; }
+@media screen and (max-width: 700px) { .mar-times-row { grid-template-columns: minmax(0, 1fr); } }
 
 /* Discharge summary */
 .summary-jump { position: sticky; top: var(--bar-h); z-index: 5; background: var(--surface); margin: 10px 0 4px; border-bottom: 1px solid var(--border); }
@@ -2464,3 +2464,102 @@ span.soon { color: var(--warn); font-weight: 600; }
 .wording-item-name .link { margin-left: 12px; }
 .consent-wording textarea[lang='te'] { font-family: 'Noto Sans Telugu', 'Nirmala UI', Gautami, system-ui, sans-serif; line-height: 1.7; }
 @media screen and (max-width: 700px) { .wording-pair { grid-template-columns: minmax(0, 1fr); } .wording-kind { padding: 12px; } }
+
+/* ---- The case sheet, stage 2: the medicine chart (IpdMar), its windows, and the Ward view (IpdWard) ---- */
+/* Kept to what Chrome 64-73 reads: spaced by margins (no flex gap), grid-gap on grids, no inset or min()/max(); a
+   phone's rules under "screen and". A cell's state is named mar-…: the plain class "due" is the money red. */
+.chart-prints { display: flex; flex-wrap: wrap; justify-content: flex-end; }
+.chart-prints .btn { margin: 0 0 4px 8px; }
+.mar-orders-bar { display: flex; flex-wrap: wrap; justify-content: flex-end; margin: 0 0 10px; }
+.mar-days { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; margin: 0 0 12px; }
+.mar-days > * { margin: 0 12px 6px 0; }
+.mar-days .tabs button { min-height: 40px; }
+.mar-other-day { display: flex; align-items: center; font-size: 0.84rem; font-weight: 600; color: var(--muted); }
+.mar-other-day span { margin-right: 8px; white-space: nowrap; }
+.mar-other-day input { width: auto; }
+.mar-to-strip, .mar-band { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; }
+.mar-to-strip { border: 1px solid var(--warn-line); border-left: 4px solid var(--warn); background: var(--warn-soft); }
+.mar-band { border: 1px solid var(--info-line); border-left: 4px solid var(--info); background: var(--info-soft); }
+.mar-to-strip h3, .mar-band h3 { margin: 0 0 8px; font-size: 0.86rem; }
+.mar-to-strip ul { list-style: none; margin: 0; padding: 0; }
+.mar-to-strip li { display: flex; flex-wrap: wrap; align-items: center; padding: 6px 0; border-top: 1px solid var(--warn-line); }
+.mar-to-strip li > .form-error { flex-basis: 100%; }
+.mar-to-strip li:first-child { border-top: 0; padding-top: 0; }
+.mar-to-strip li > .grow { min-width: 0; overflow-wrap: anywhere; }
+.mar-to-strip li > .btn { flex: none; margin-left: 10px; min-height: 40px; }
+.mar-band-items { display: flex; flex-wrap: wrap; margin: 0 -8px -8px 0; }
+.mar-band-item { font: inherit; text-align: left; min-height: 44px; max-width: 100%; margin: 0 8px 8px 0; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--info-line); background: var(--surface); color: var(--text); cursor: pointer; overflow-wrap: anywhere; }
+.mar-band-item:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+
+.mar-row { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; background: var(--surface); }
+.mar-row.stopped { background: var(--bg); }
+.mar-row.stopped .mar-head strong { text-decoration: line-through; color: var(--muted); }
+.mar-row-asking { border-left: 4px solid var(--info); }
+.mar-head { display: flex; align-items: flex-start; flex-wrap: wrap; }
+.mar-head > .grow { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.mar-head > .link { margin-left: 12px; padding: 10px 4px; }
+.mar-to-line, .mar-warn { color: var(--warn); font-weight: 600; }
+.mar-inline-btn { display: inline-block; margin: -8px 0 -8px 6px; padding: 8px 6px; }
+.mar-cells { display: grid; grid-gap: 4px; margin-top: 8px; }
+.mar-cells-one { grid-template-columns: minmax(0, 1fr); max-width: 280px; }
+.mar-cell { font: inherit; min-width: 0; min-height: 52px; padding: 4px 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--muted); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; line-height: 1.15; cursor: pointer; overflow: hidden; }
+.mar-cell:disabled { cursor: default; opacity: 1; }
+.mar-cell:focus-visible { outline: 3px solid var(--ring); outline-offset: 1px; }
+.mar-cell small { font-size: 0.72rem; font-weight: 600; }
+.mar-cell b { font-size: 0.82rem; }
+.mar-due { border-color: var(--info); background: var(--info-soft); color: var(--info); }
+.mar-overdue { border: 2px solid var(--warn); background: var(--warn-soft); color: var(--warn); }
+.mar-missed { border-style: dashed; background: var(--surface-2); }
+.mar-done { border-color: var(--ok-line); background: var(--ok-soft); color: var(--ok); }
+.mar-not-given { border-color: var(--danger-line); background: var(--danger-soft); color: var(--danger); }
+.mar-covered { background: var(--neutral-soft); }
+.mar-none { border-color: transparent; background: none; cursor: default; }
+.mar-lane, .mar-other { display: flex; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.mar-lane > *, .mar-other > * { margin: 0 12px 6px 0; }
+.mar-entry { font-size: 0.88rem; }
+.mar-entry.held, .mar-entry.refused { color: var(--danger); }
+
+.mar-window .notice { margin: 0 0 10px; }
+.mar-window .field { margin-top: 10px; }
+.mar-window .choice-chips { margin-top: 4px; }
+.mar-actions { display: flex; flex-wrap: wrap; margin: 12px -8px -8px 0; }
+.mar-actions .btn { margin: 0 8px 8px 0; min-height: 44px; white-space: normal; text-align: center; }
+.mar-entries { list-style: none; margin: 8px 0; padding: 0; }
+.mar-entries li { display: flex; align-items: baseline; padding: 6px 0; border-top: 1px dashed var(--border); overflow-wrap: anywhere; }
+.mar-entries li.held, .mar-entries li.refused { color: var(--danger); }
+.mar-entries li .link { margin-left: 10px; padding: 8px 4px; }
+.order-form .choice-chips { margin-bottom: -8px; }
+.order-form .field > .chips + small, .order-form .field > input + .field-error { margin-top: 4px; }
+
+.ward-group + .ward-group { margin-top: 18px; }
+.ward-group h3 { margin: 0 0 10px; }
+.ward-group h3 small { font-weight: 500; margin-left: 6px; text-transform: none; letter-spacing: 0; }
+.ward-beds { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); grid-gap: 12px; }
+.ward-bed { font: inherit; text-align: left; display: flex; flex-direction: column; align-items: stretch; min-height: 124px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); border-left: 4px solid var(--brand); background: var(--surface); color: var(--text); cursor: pointer; }
+.ward-bed > * { margin-bottom: 4px; }
+.ward-bed:hover { border-color: var(--brand); box-shadow: var(--card-shadow); }
+.ward-bed:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+.ward-bed.ward-urgent { border-left-color: var(--warn); }
+.ward-bed-no { display: flex; justify-content: space-between; align-items: baseline; font-size: 0.78rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.ward-bed-no small { margin-left: 8px; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--info); background: var(--info-soft); padding: 1px 8px; border-radius: 999px; }
+.ward-bed strong { font-size: 1rem; overflow-wrap: anywhere; }
+.ward-bed > .pill { align-self: flex-start; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.ward-pills { display: flex; flex-wrap: wrap; }
+.ward-pills .pill { margin: 0 6px 2px 0; }
+.ward-line { display: block; font-size: 0.88rem; line-height: 1.35; overflow-wrap: anywhere; }
+.ward-line-urgent { color: var(--warn); font-weight: 600; }
+
+@media screen and (max-width: 700px) {
+  .ward-beds { grid-template-columns: minmax(0, 1fr); }
+  .mar-days .tabs button { min-height: 44px; }
+}
+/* A 375 px phone: one card per medicine, its six cells in a row, each still big enough for a finger. */
+@media screen and (max-width: 520px) {
+  .mar-row { padding: 10px 8px; }
+  .mar-cells { grid-gap: 3px; }
+  .mar-cell { padding: 4px 1px; }
+  .mar-cell small { font-size: 0.66rem; }
+  .mar-cell b { font-size: 0.7rem; }
+  .mar-cell-time { display: none; }
+  .mar-other-day { width: 100%; }
+}

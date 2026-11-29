@@ -13,6 +13,15 @@ export function workforceHome(user: User): string | null {
 /** A login that reaches only the person's own attendance, leave and payslips. */
 export const ownRecordOnly = (user: User) => user.role === 'staff'
 
+/**
+ * May write the bedside chart: observations, fluids, and each medicine given or not given. The server works this out;
+ * a person remembered on the device from before it said so is judged by the visit pad, as the chart was until then.
+ */
+export const chartsIpd = (user: User | null | undefined): boolean => Boolean(user?.can_chart_ipd ?? user?.can_consult)
+
+/** Charts and does not approve IPD: the ward's nurses. Their case opens at the chart and their phone bar has the IPD. */
+export const onWard = (user: User | null | undefined): boolean => chartsIpd(user) && !user?.can_approve_ipd
+
 /** The first screen a person sees after signing in, by what their role does. */
 export function homeFor(user: User): string {
   if (ownRecordOnly(user)) return '/workforce/me'

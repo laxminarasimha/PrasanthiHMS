@@ -15,6 +15,8 @@ const NEWER: [RegExp, string][] = [
   [/\.replaceAll\(/, '.replaceAll() needs Chrome 85: use .replace() with a /g pattern'],
   [/\b(Object|Map)\.groupBy\b/, 'groupBy needs Chrome 117'],
   [/\bPromise\.(any|withResolvers)\b/, 'Promise.any needs Chrome 85, withResolvers 119'],
+  [/\bPromise\.allSettled\b/, 'Promise.allSettled needs Chrome 76: give each promise its own .catch and use Promise.all'],
+  [/\b(dateStyle|timeStyle)\b/, 'dateStyle and timeStyle need Chrome 76: name the parts (day, month, hour, minute) one by one'],
   [/\bAbortSignal\.timeout\b/, 'AbortSignal.timeout needs Chrome 103'],
   [/\bcrypto\.randomUUID\b/, 'crypto.randomUUID needs Chrome 92'],
   [/\bURL\.canParse\b/, 'URL.canParse needs Chrome 120'],

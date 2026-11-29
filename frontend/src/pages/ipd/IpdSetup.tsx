@@ -7,7 +7,7 @@ import { rupees } from '../../format'
 import type { Bed, IpdService } from '../../types'
 import { IpdBillTemplates } from './IpdBillTemplates'
 import { IpdBedCharging } from './IpdBedCharging'
-import { IpdRoundTimes } from './IpdRoundTimes'
+import { IpdMarTimes } from './IpdMarTimes'
 
 const blankBed = { ward: '', room: '', bed_no: '', daily_charge: '', day_care_charge: '', is_active: true }
 const blankService = { name: '', category: '', price: '', is_active: true }
@@ -174,7 +174,7 @@ export function IpdSetup() {
         </section>
         <IpdBillTemplates services={services} />
         <IpdBedCharging />
-        <IpdRoundTimes />
+        <IpdMarTimes />
       </div>
 
       {editing && (

@@ -1,14 +1,16 @@
 import { Popup } from '../../components/Popup'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLoadOnChange } from '../../loading'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, fieldErrors, type FieldErrors } from '../../api'
+import { chartsIpd, onWard } from '../../access'
 import { useAuth } from '../../auth'
 import { SelectField, TextField } from '../../components/Field'
 import { PatientPicker } from '../../components/PatientPicker'
 import { ADMISSION_STATUS, bedName, clock, longDate, nowLocal, rupees } from '../../format'
 import { PatientLink } from '../../components/PatientLink'
-import type { AdminEntry, Admission, AdmitAdvice, Bed, ConsentWordingSet, Doctor, Patient } from '../../types'
+import type { AdminEntry, Admission, AdmitAdvice, Bed, ConsentWordingSet, Doctor, Patient, User } from '../../types'
+import { IpdWard } from './IpdWard'
 import { DoctorLink } from '../../components/DoctorLink'
 import { ChoiceChips } from '../../components/ChoiceChips'
 import { ReferredBy } from '../../components/ReferredBy'
@@ -42,13 +44,26 @@ const stayDays = (from: string, to?: string | null) =>
 /** What is owed, or what is held in advance, in a few words. */
 const money = (due: number) => (due > 0 ? `${rupees(due)} due` : due < 0 ? `${rupees(-due)} advance` : 'Nothing due')
 
-type View = 'beds' | 'list'
-const savedView = (): View => {
+type View = 'beds' | 'list' | 'ward'
+/** Where this login's choice of view is remembered: per login, so a computer shared by the desk and a nurse keeps each one's. */
+const viewKey = (user: User | null) => `ipd_view:${user?.id ?? 0}`
+
+/**
+ * The view the page opens at: one asked for in the address (a To do line opens the Ward view), else the one this login
+ * chose last while it is still theirs, else the Ward view for the ward's nurses and the beds for everyone else.
+ */
+const startView = (user: User | null, asked: string | null): View => {
+  const may = (v: string | null): v is View => v === 'beds' || v === 'list' || (v === 'ward' && chartsIpd(user))
+  if (may(asked)) return asked
   try {
-    return localStorage.getItem('ipd_view') === 'list' ? 'list' : 'beds'
+    const kept = localStorage.getItem(viewKey(user))
+    if (may(kept)) return kept
+    // The list chosen before the choice was kept per login is still honoured, except for the ward's nurses.
+    if (!onWard(user) && localStorage.getItem('ipd_view') === 'list') return 'list'
   } catch {
-    return 'beds'
+    // Nothing remembered on this device.
   }
+  return onWard(user) ? 'ward' : 'beds'
 }
 
 export function Ipd() {
@@ -83,14 +98,19 @@ export function Ipd() {
   const [errors, setErrors] = useState<FieldErrors>({})
   const [saving, setSaving] = useState(false)
 
-  const [view, setView] = useState<View>(savedView)
+  const [params, setParams] = useSearchParams()
+  const [view, setView] = useState<View>(() => startView(user, params.get('view')))
   const searchBox = useRef<HTMLInputElement>(null)
+  // The Ward view goes with the people admitted now, as the board does; a search or another filter shows the list.
+  const wardShown = view === 'ward' && status === 'admitted' && query.trim() === ''
 
   const load = useCallback(() => {
+    // The Ward view asks for its own short list; the cases, the beds and the money are not read while it shows.
+    if (wardShown) return
     api.get<Admission[]>('/ipd/admissions', { params: { status, q: query.trim() || undefined } }).then((res) => setCases(res.data))
     api.get<Bed[]>('/ipd/beds').then((res) => setBeds(res.data))
     api.get<AdmitAdvice[]>('/ipd/advised').then((res) => setAdvised(res.data)).catch(() => setAdvised([]))
-  }, [status, query])
+  }, [status, query, wardShown])
 
   // At once when the screen opens; after a short pause when a search or filter changes.
   useLoadOnChange(load)
@@ -111,8 +131,18 @@ export function Ipd() {
 
   const choose = (next: View) => {
     setView(next)
+    // A view asked for in the address gives way to the one chosen, so going back or refreshing keeps the choice.
+    if (params.has('view'))
+      setParams(
+        (old) => {
+          const kept = new URLSearchParams(old)
+          kept.delete('view')
+          return kept
+        },
+        { replace: true },
+      )
     try {
-      localStorage.setItem('ipd_view', next)
+      localStorage.setItem(viewKey(user), next)
     } catch {
       // The choice simply is not remembered.
     }
@@ -219,7 +249,8 @@ export function Ipd() {
         // Only while the form is still for the patient the advice was about.
         consultation_id: advice && advice.patient.id === patient.id ? advice.id : null,
       })
-      navigate(`/ipd/${res.data.id}`)
+      // A new case opens at its bill, for nurses as for the desk: the deposit is usually taken next.
+      navigate(`/ipd/${res.data.id}?tab=bill`)
     } catch (err) {
       setErrors(fieldErrors(err))
     } finally {
@@ -280,11 +311,16 @@ export function Ipd() {
               <button className={view === 'list' ? 'active' : ''} onClick={() => choose('list')}>
                 List
               </button>
+              {chartsIpd(user) && (
+                <button className={view === 'ward' ? 'active' : ''} onClick={() => choose('ward')} title="The medicines due now on every bed">
+                  Ward
+                </button>
+              )}
             </div>
           )}
         </div>
 
-        {status === 'admitted' && query.trim() === '' && advised.length > 0 && (
+        {status === 'admitted' && query.trim() === '' && !wardShown && advised.length > 0 && (
           <div className="ipd-advised">
             <h3>
               Advised admission <small className="muted">by a doctor at an OPD visit, not admitted yet</small>
@@ -324,7 +360,7 @@ export function Ipd() {
           </div>
         )}
 
-        {status === 'admitted' && query.trim() === '' && (
+        {status === 'admitted' && query.trim() === '' && !wardShown && (
           <div className="tiles small ipd-stats">
             <div className="tile">
               <span>Admitted now</span>
@@ -347,7 +383,9 @@ export function Ipd() {
           </div>
         )}
 
-        {board ? (
+        {wardShown ? (
+          <IpdWard />
+        ) : board ? (
           <div className="bed-board">
             {wards.map((ward) => {
               const wardBeds = inUse.filter((b) => b.ward === ward)

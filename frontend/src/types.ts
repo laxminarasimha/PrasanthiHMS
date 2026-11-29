@@ -32,6 +32,11 @@ export type User = {
   /** May scan a patient's old papers, check what was read from them and file them. */
   can_file_past_records: boolean
   can_ipd: boolean
+  /**
+   * May write the bedside chart (observations, fluids, each medicine given) and take a doctor's telephone order.
+   * Missing only in details saved on the device before the server sent it: see chartsIpd in access.ts.
+   */
+  can_chart_ipd?: boolean
   can_view_reports: boolean
   can_approve_ipd: boolean
   can_delete_bills: boolean
