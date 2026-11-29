@@ -2,7 +2,7 @@ import { FrontDeskTabs } from '../components/FrontDeskTabs'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLoadOnChange } from '../loading'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { api } from '../api'
+import { api, shownOnScreen } from '../api'
 import { AppointmentForm } from '../components/AppointmentForm'
 import { BillPanel } from '../components/BillPanel'
 import { ChargePanel } from '../components/ChargePanel'
@@ -19,6 +19,8 @@ import { dayIn, useKeptInAddress } from '../rangeInAddress'
 import { ask } from '../questions'
 import { PanelClose, SidePanel } from '../components/SidePanel'
 import { useListCards } from '../listCards'
+import { useFreshness } from '../freshness'
+import { FreshnessNote } from '../components/FreshnessNote'
 
 type DayList = { data: Appointment[]; counts: Partial<Record<AppointmentStatus, number>> }
 type Department = 'all' | 'appointment' | 'lab' | 'other'
@@ -98,17 +100,22 @@ export function FrontDesk() {
   const [asOf, setAsOf] = useState(0)
   const filterBox = useRef<HTMLInputElement>(null)
 
+  // How current the day's list is, for the day, filters and search chosen: a failed load says so over the list.
+  const fresh = useFreshness(`${date}|${status}|${doctorId}|${query}`)
+  const { track } = fresh
   const load = useCallback(() => {
-    api
-      .get<DayList>('/appointments', { params: { date, status: status || undefined, doctor_id: doctorId || undefined, q: query || undefined } })
-      .then((res) => {
-        setList(res.data)
-        setAsOf(Date.now())
-      })
-    api.get<WalkInBill[]>('/front-desk/bills', { params: { date, q: query || undefined } }).then((res) => setWalkIns(res.data))
+    void track(
+      Promise.all([
+        api.get<DayList>('/appointments', { params: { date, status: status || undefined, doctor_id: doctorId || undefined, q: query || undefined }, ...shownOnScreen }).then((res) => {
+          setList(res.data)
+          setAsOf(Date.now())
+        }),
+        api.get<WalkInBill[]>('/front-desk/bills', { params: { date, q: query || undefined }, ...shownOnScreen }).then((res) => setWalkIns(res.data)),
+      ]),
+    )
     api.get<FollowUp[]>('/front-desk/follow-ups', { params: { date } }).then((res) => setFollowUps(res.data))
     api.get<NotReturned[]>('/front-desk/not-returned').then((res) => setNotReturned(res.data)).catch(() => undefined)
-  }, [date, status, doctorId, query])
+  }, [date, status, doctorId, query, track])
 
   // At once when the screen opens; after a short pause when the day, a filter or the search changes.
   useLoadOnChange(load, 200)
@@ -179,14 +186,18 @@ export function FrontDesk() {
   // Billing for a visit: services and lab tests chosen in one place. With `advised`, the doctor's tests are put in ready.
   const charge = (a: Appointment, advised?: string) => open({ kind: 'charge', patient: a.patient, appointmentId: a.id, doctor: a.doctor.name, advised })
 
-  const total = list ? Object.values(list.counts).reduce((sum, n) => sum + (n ?? 0), 0) : 0
+  // A day's list that was loaded for another day, filter or search, and whose own one failed to load, is not this
+  // day's: none of its rows, counts or money due are shown under this day.
+  const dayList = fresh.hideRows ? null : list
+  const dayWalkIns = fresh.hideRows ? [] : walkIns
+  const total = dayList ? Object.values(dayList.counts).reduce((sum, n) => sum + (n ?? 0), 0) : 0
   // One patient, one row. A bill made without a visit (a lab order raised in the lab, or "+ New bill") joins the
   // patient's visit of the day when there is one, so the consultation and the tests sit side by side.
-  const dayVisits = list?.data ?? []
+  const dayVisits = dayList?.data ?? []
   const joined = new Map<number, WalkInBill[]>()
   const loose = new Map<number, WalkInBill[]>()
   const inDepartment = (b: { kind: string }) => department === 'all' || b.kind === department
-  for (const bill of walkIns) {
+  for (const bill of dayWalkIns) {
     const visit = dayVisits.find((a) => a.patient.id === bill.patient.id && a.status !== 'cancelled')
     if (visit) joined.set(visit.id, [...(joined.get(visit.id) ?? []), bill])
     // Someone with no visit today still gets one row for all their bills. Those have no visit status or doctor,
@@ -292,7 +303,7 @@ export function FrontDesk() {
             </button>
             {STATUSES.map((s) => (
               <button key={s} className={status === s ? 'active' : ''} onClick={() => setStatus(s)}>
-                {STATUS_LABELS[s]} <span>{list?.counts[s] ?? 0}</span>
+                {STATUS_LABELS[s]} <span>{dayList?.counts[s] ?? 0}</span>
               </button>
             ))}
           </div>
@@ -306,6 +317,7 @@ export function FrontDesk() {
 
         {notice && <p className="notice">{notice}</p>}
 
+        <FreshnessNote fresh={fresh} what="the day's list" onRetry={load} />
         <div ref={listBox} className={`table-wrap ${cards ? 'as-cards' : 'sticky-head'}`}>
           {/* Long names, doctors and services wrap inside their column, and "More" stays at the right edge, so the
               list fits the screen without scrolling sideways even with a panel open beside it. Narrower still, each
@@ -322,8 +334,9 @@ export function FrontDesk() {
                 <th className="menu-cell" />
               </tr>
             </thead>
-            <tbody>
-              {shownVisits.map((a) => (
+            {/* A list loaded for another day or filter is dimmed while this one loads, and not shown if it fails. */}
+            <tbody className={fresh.showingOther ? 'stale' : ''} aria-busy={fresh.showingOther}>
+              {(fresh.hideRows ? [] : shownVisits).map((a) => (
                   <tr key={`a${a.id}`} className={`static ${a.status === 'cancelled' ? 'faded' : ''} ${a.status === 'reviewed' ? 'done' : ''}`}>
                     <td className="who">
                       <strong>
@@ -448,7 +461,7 @@ export function FrontDesk() {
                     </td>
                   </tr>
                 ))}
-              {shownWalkIns.map((bills) => {
+              {(fresh.hideRows ? [] : shownWalkIns).map((bills) => {
                 // Everything billed today to someone who has no visit: one row, a chip for each bill.
                 const { patient } = bills[0]
                 return (
@@ -480,7 +493,7 @@ export function FrontDesk() {
                   </tr>
                 )
               })}
-              {list && shownVisits.length + shownWalkIns.length === 0 && (
+              {list && !fresh.hideRows && shownVisits.length + shownWalkIns.length === 0 && (
                 <tr className="empty">
                   <td colSpan={7}>
                     {query || status || doctorId || department !== 'all' ? (

@@ -11,6 +11,7 @@ import { FrontDesk } from './FrontDesk'
 const get = vi.fn()
 vi.mock('../api', () => ({
   api: { get: (...args: unknown[]) => get(...args), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
+  shownOnScreen: { shownOnScreen: true },
   fieldErrors: () => ({}),
 }))
 vi.mock('../auth', () => ({ useAuth: () => ({ user: { role: 'frontdesk', can_front_desk: true, can_ipd: true } }) }))

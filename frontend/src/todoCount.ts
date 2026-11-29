@@ -19,7 +19,7 @@ export function useTodoCount(user: User | null | undefined): number {
     let live = true
     const load = () =>
       api
-        .get<{ pressing: number }>('/todo/count')
+        .get<{ pressing: number }>('/todo/count', { quiet: true })
         .then((res) => live && setCount(res.data.pressing))
         .catch(() => undefined)
     void load()

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLoadOnChange } from '../loading'
-import { api, fieldErrors } from '../api'
+import { api, fieldErrors, shownOnScreen } from '../api'
 import { leaveThen } from '../unsaved'
 import { useAuth } from '../auth'
 import { BillPanel } from '../components/BillPanel'
@@ -16,6 +16,8 @@ import { useSearchParams } from 'react-router-dom'
 import { dayIn, useKeptInAddress } from '../rangeInAddress'
 import { PatientLink } from '../components/PatientLink'
 import { useListCards } from '../listCards'
+import { useFreshness } from '../freshness'
+import { FreshnessNote } from '../components/FreshnessNote'
 
 /** `day` is the window with all of one patient's orders of a day; its key names the patient and the day. */
 type Panel = { kind: 'new' } | { kind: 'results'; orderId: number } | { kind: 'bill'; billId: number } | { kind: 'day'; key: string } | null
@@ -67,15 +69,20 @@ export function Lab() {
   const searchBox = useRef<HTMLInputElement>(null)
 
   const searching = !patientId && query.trim().length >= 2
+  // How current the list is, for the patient, search or day chosen: a failed load says so over the list.
+  const fresh = useFreshness(patientId ? `patient ${patientId}` : searching ? `search ${query.trim()}` : `day ${date}`)
+  const { track } = fresh
 
   const load = useCallback(() => {
     // Nothing is asked for a patient who could not be found: the lab's list is not shown in their place.
     if (patientMissing) return
-    api.get<LabOrder[]>('/lab/orders', { params: patientId ? { patient_id: patientId, list: 1 } : searching ? { q: query.trim() } : { date } }).then((res) => {
-      setOrders(res.data)
-      setAsOf(Date.now())
-    })
-  }, [date, query, searching, patientId, patientMissing])
+    void track(
+      api.get<LabOrder[]>('/lab/orders', { params: patientId ? { patient_id: patientId, list: 1 } : searching ? { q: query.trim() } : { date }, ...shownOnScreen }).then((res) => {
+        setOrders(res.data)
+        setAsOf(Date.now())
+      }),
+    )
+  }, [date, query, searching, patientId, patientMissing, track])
 
   // At once when the screen opens; after a short pause when the day or the search changes.
   useLoadOnChange(load)
@@ -226,6 +233,7 @@ export function Lab() {
 
         {notice && <p className="notice">{notice}</p>}
 
+        <FreshnessNote fresh={fresh} what="the lab's list" onRetry={load} />
         <div ref={listBox} className={`table-wrap ${cards ? 'as-cards' : 'sticky-head'}`}>
           <table>
             <thead>
@@ -238,8 +246,9 @@ export function Lab() {
                 <th />
               </tr>
             </thead>
-            <tbody>
-              {shown.map(({ key, orders: list, each, step: next }) => {
+            {/* A list loaded for another day or search is dimmed while this one loads, and not shown if it fails. */}
+            <tbody className={fresh.showingOther ? 'stale' : ''} aria-busy={fresh.showingOther}>
+              {(fresh.hideRows ? [] : shown).map(({ key, orders: list, each, step: next }) => {
                 const o = list[0]
                 const many = list.length > 1
                 // One order opens its results as before; several open the patient's window with all of them.
@@ -320,7 +329,7 @@ export function Lab() {
                   </tr>
                 )
               })}
-              {orders && shown.length === 0 && (
+              {orders && !fresh.hideRows && !(fresh.failed && fresh.updatedAt === null) && shown.length === 0 && (
                 <tr className="empty">
                   <td colSpan={6}>{patientId ? 'No lab orders for this patient.' : searching ? 'No lab orders match this search.' : step && rows.length > 0 ? `Nothing is waiting under "${STEP_LABEL[step]}".` : 'No lab orders for this day.'}</td>
                 </tr>

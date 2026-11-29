@@ -9,7 +9,7 @@ let user: User
 let mine: MyToday | null = null
 const syncPush = vi.fn()
 vi.mock('../auth', () => ({ useAuth: () => ({ user, signOut: vi.fn() }) }))
-vi.mock('../api', () => ({ onLoadTrouble: () => () => undefined, api: { get: vi.fn(), post: vi.fn() }, fieldErrors: () => ({}) }))
+vi.mock('../api', () => ({ onLoadTrouble: () => () => undefined, clearLoadTrouble: () => undefined, api: { get: vi.fn(), post: vi.fn() }, fieldErrors: () => ({}) }))
 vi.mock('../printPaper', () => ({ keepPrintPrefsFresh: vi.fn() }))
 vi.mock('../todoCount', () => ({ useTodoCount: () => 0 }))
 vi.mock('../push', () => ({ syncPush: (...args: unknown[]) => syncPush(...args) }))
