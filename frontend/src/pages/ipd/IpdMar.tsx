@@ -126,13 +126,16 @@ export function IpdMar({ chart, url, offset, write, canOrder, canTelephone, user
 
   const nowMs = deviceNow > 0 ? deviceNow + offset : serverMs(mar?.now)
 
-  const loadDay = (date: string) => {
-    setOlder((o) => ({ ...o, [date]: 'loading' }))
-    api
-      .get<Mar>(`${url}/mar`, { params: { from: date, to: date } })
-      .then((res) => setOlder((o) => ({ ...o, [date]: res.data })))
-      .catch(() => setOlder((o) => ({ ...o, [date]: 'failed' })))
-  }
+  const loadDay = useCallback(
+    (date: string) => {
+      setOlder((o) => ({ ...o, [date]: 'loading' }))
+      api
+        .get<Mar>(`${url}/mar`, { params: { from: date, to: date } })
+        .then((res) => setOlder((o) => ({ ...o, [date]: res.data })))
+        .catch(() => setOlder((o) => ({ ...o, [date]: 'failed' })))
+    },
+    [url],
+  )
 
   /** The answer that holds a day: the chart's own for yesterday and today, or one read for an older day. */
   const marOf = (date: string): Mar | null => {
@@ -140,6 +143,15 @@ export function IpdMar({ chart, url, offset, write, canOrder, canTelephone, user
     const kept = older[date]
     return kept && typeof kept === 'object' ? kept : null
   }
+
+  // A look can leave out the day on screen: after midnight the new answer no longer holds the day before. The day
+  // chosen is then read on its own, as Another day is, and says it is loading meanwhile: never a blank grid, and
+  // never moved to another day behind the nurse's back.
+  useEffect(() => {
+    if (!mar || day === null || mar.days.some((d) => d.date === day) || older[day] !== undefined) return
+    const timer = window.setTimeout(() => loadDay(day), 0)
+    return () => window.clearTimeout(timer)
+  }, [mar, day, older, loadDay])
 
   /** The window closed: what it wrote is already shown; otherwise the chart is read again, as it was held back meanwhile. */
   const closed = (wrote: boolean, writtenDay?: string) => {
@@ -574,14 +586,16 @@ function MedicineRow({ order, row, day, mar, nowMs, today, canTap, canStop, conf
         <div className="mar-lane">
           {row.prn.length === 0 && <span className="muted small">Nothing given as needed on this day.</span>}
           {row.prn.map(entry)}
-          {canTap && (
+          {/* Once stopped, only a dose given before the stop can still be written, on the days up to it. */}
+          {canTap && (!order.stopped_at || order.stopped_at.slice(0, 10) >= day) && (
             <button type="button" className="btn small-btn" onClick={() => onTap({ kind: 'prn', orderId: order.id, day })}>
-              Give a dose…
+              {order.stopped_at ? 'Record a dose…' : 'Give a dose…'}
             </button>
           )}
         </div>
       )}
-      {order.timing === 'unset' && canTap && (
+      {/* A dose at no set time is written without a cell, which a stopped order never takes. */}
+      {order.timing === 'unset' && canTap && !order.stopped_at && (
         <div className="mar-lane">
           <button type="button" className="btn small-btn" onClick={() => onTap({ kind: 'free', orderId: order.id, day })}>
             Record a dose…
@@ -632,6 +646,8 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
   const [saving, setSaving] = useState(false)
   // "Yes, a second dose was given" waits a second after it appears, so a tap meant for the button before cannot press it.
   const [ready, setReady] = useState(false)
+  // The plain list has no chart to say a reason is needed: once the server asks why, the box for it stays.
+  const [whyAsked, setWhyAsked] = useState(false)
 
   useEffect(() => {
     if (step.name !== 'repeat') return
@@ -640,14 +656,13 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
   }, [step])
 
   // At each new step the cursor goes to its first box, or to its first button that Enter may press (Close, after a
-  // refusal). On opening, the window itself has it, so Enter does only what the cell's state allows.
+  // refusal). On opening, the window itself has it, so Enter does only what the cell's state allows (see below). The
+  // opening step is told by the step itself, not by a count of runs, so a development build puts the cursor where the
+  // live app does.
   const windowBox = useRef<HTMLDivElement>(null)
-  const opened = useRef(false)
+  const firstStep = useRef(step)
   useEffect(() => {
-    if (!opened.current) {
-      opened.current = true
-      return
-    }
+    if (step === firstStep.current) return
     windowBox.current?.querySelector<HTMLElement>('input:not([disabled]), .mar-actions .btn.primary:not([disabled])')?.focus()
   }, [step])
 
@@ -659,8 +674,12 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
   const title = order?.title ?? chartOrder?.title ?? 'Medicine'
   const today = serverDay(nowMs)
   const eachTime = Boolean(order ? order.dose_each_time : chartOrder?.dose_each_time)
-  const needsWhy = Boolean(order?.reason_needed)
+  // In the plain list a medicine marked as needed asks why from the start, any other once the server asks: its rule
+  // for which words are "as needed" is never copied here.
+  const needsWhy = Boolean(order?.reason_needed) || (target.kind === 'plain' && (whyAsked || (chartOrder?.prn === true && chartOrder.stat !== true)))
   const slotless = target.kind === 'free' || target.kind === 'plain'
+  // An as-needed medicine since stopped takes only a dose given before the stop, with the time it was given.
+  const stoppedAt = target.kind === 'prn' ? (order?.stopped_at ?? null) : null
 
   const setStep = (next: Step) => {
     setErrors({})
@@ -671,6 +690,7 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
   // What this tap offers: a cell by its state; the as-needed doses and the doses at no set time by the day.
   let offered: { prompt: string | null; actions: MarAction[]; enter: MarAction | null } = { prompt: null, actions: [], enter: null }
   if (cell && order) offered = actionsFor(cell, order, nowMs)
+  else if (target.kind === 'prn' && stoppedAt) offered = { prompt: `Stopped ${whenAt(stoppedAt, today)}: record a dose only if it was given before then.`, actions: ['give_at'], enter: null }
   else if (target.kind === 'prn') offered = { prompt: null, actions: day === today ? ['give_now', 'give_at'] : ['give_at'], enter: null }
   else if (target.kind === 'free') offered = { prompt: null, actions: day === today ? ['give_now', 'give_at', 'not_given'] : ['give_at', 'not_given'], enter: null }
   else if (target.kind === 'plain') offered = { prompt: null, actions: ['give_at', 'not_given'], enter: null }
@@ -680,8 +700,8 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
   const late = Boolean(cell && (state === 'missed' || nowMs > serverMs(cell.window_to)))
   const entries: MarDose[] = cell ? cell.doses : target.kind === 'prn' ? (row?.prn ?? []) : target.kind === 'free' ? (row?.other ?? []) : []
 
-  // The limits of the time box: the cell's window, or the day, never after the server's now.
-  const box = cell ? timeBox(cell, nowMs) : day ? dayBox(day, nowMs) : { min: undefined, max: nowLocal() }
+  // The limits of the time box: the cell's window, or the day, never after the server's now (nor after a stop).
+  const box = cell ? timeBox(cell, nowMs) : day ? dayBox(day, nowMs, undefined, stoppedAt) : { min: undefined, max: nowLocal() }
 
   const bodyFor = (status: DoseBody['status'], remarks: string | null, givenAt: string | null, confirm: boolean): DoseBody => {
     const body: DoseBody = { status, remarks }
@@ -703,6 +723,11 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
     const sent = await send(() => api.post(`${url}/orders/${target.orderId}/doses`, body))
     setSaving(false)
     if (sent.ok) return onClose(true, day ?? undefined)
+    // The plain list could not know the medicine needs a reason: the server's words now show under the box for it.
+    if (target.kind === 'plain' && body.status === 'given' && sent.errors.remarks) {
+      setWhyAsked(true)
+      return setErrors(sent.errors)
+    }
     const again = sent.errors.confirm_repeat ?? (slotless && sent.errors.given_at?.includes('less than 30 minutes') ? sent.errors.given_at : undefined)
     if (again && !body.confirm_repeat) return setStep({ name: 'repeat', message: again, body })
     setErrors(sent.errors)
@@ -768,8 +793,8 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
     void post(bodyFor('given', needsWhy ? why.trim() : null, stamp(time), true))
   }
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
+  /** What Enter does: the one action the cell's state gives it, the step's save, or Close after a refusal. */
+  const enter = () => {
     if (saving) return
     if (step.name === 'choose' && offered.enter) return choose(offered.enter)
     if (step.name === 'given') return saveGiven()
@@ -777,11 +802,31 @@ function DoseWindow({ target, mar, chartOrder, nowMs, write, url, send, onClose 
     // After a refusal Enter closes the window: the second dose needs its own tap.
     if (step.name === 'repeat' && step.message) return onClose(false)
   }
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    enter()
+  }
+
+  // A browser sends a form on Enter only from a box to type in, and the window opens with the cursor on itself, with
+  // no box. So Enter pressed on the window itself is taken here. A key held down repeats, and the repeats are never
+  // taken: the press that opened the window must not also record in it. Enter on a box or a button inside is left to
+  // the form as before.
+  useEffect(() => {
+    const dialog = windowBox.current?.closest<HTMLElement>('[role="dialog"]')
+    if (!dialog) return
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.repeat || e.target !== e.currentTarget) return
+      e.preventDefault()
+      enter()
+    }
+    dialog.addEventListener('keydown', key)
+    return () => dialog.removeEventListener('keydown', key)
+  })
 
   const label: Record<MarAction, string> = {
     give_now: 'Given now',
     give_early: 'Given now (early)',
-    give_at: state === 'overdue' || late || target.kind === 'plain' ? 'It was given at…' : 'Given at another time…',
+    give_at: state === 'overdue' || late || target.kind === 'plain' || stoppedAt ? 'It was given at…' : 'Given at another time…',
     not_given: 'Not given…',
     record_another: state === 'done' ? 'Record another dose…' : 'Record a dose…',
     record_anyway: 'Record a dose anyway…',

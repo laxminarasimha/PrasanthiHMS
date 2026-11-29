@@ -23,7 +23,11 @@ type Task = {
   finisher?: Person | null
 }
 type Row = { text: string; detail: string | null; to: string | null }
-type Item = { key: string; label: string; help: string; to: string; urgent: boolean; count: number; rows: Row[] }
+/**
+ * One line of waiting work. `count` is what the line counts (medicines, tests, orders), which is not always one per
+ * row; `more` is how many rows the server left out, the only number "and N more" may say.
+ */
+type Item = { key: string; label: string; help: string; to: string; urgent: boolean; count: number; rows: Row[]; more?: number }
 type Section = { key: string; label: string; items: Item[] }
 type Screen = { today: string; can_give: boolean; waiting: Section[]; tasks: Task[]; done: Task[] }
 
@@ -256,7 +260,7 @@ export function Todo() {
                             ))}
                           </ul>
                           <p className="todo-more">
-                            {item.count > item.rows.length && item.rows.length > 0 && <span className="muted">and {item.count - item.rows.length} more. </span>}
+                            {(item.more ?? 0) > 0 && <span className="muted">and {item.more} more. </span>}
                             <Link to={item.to}>Open the screen to do this</Link>
                           </p>
                         </div>

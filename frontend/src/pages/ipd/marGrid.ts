@@ -149,10 +149,14 @@ export function timeBox(cell: MarCell, nowMs: number): { min: string; max: strin
   return { min: inputValue(cell.reach_from), max: inputValue(serverStamp(Number.isNaN(end) ? nowMs : end)) }
 }
 
-/** A box for an as-needed dose or one at no set time on a given day: within that day, and never after now. */
-export function dayBox(day: string, nowMs: number, from?: string): { min: string; max: string } {
+/**
+ * A box for an as-needed dose or one at no set time on a given day: within that day, never after now, and for an order
+ * since stopped (`until`), never after its stop.
+ */
+export function dayBox(day: string, nowMs: number, from?: string, until?: string | null): { min: string; max: string } {
   const start = from && from.slice(0, 10) === day ? from : `${day} 00:00`
-  const end = Math.min(nowMs, serverMs(`${day} 23:59`))
+  const stop = until ? serverMs(until) : NaN
+  const end = Math.min(nowMs, serverMs(`${day} 23:59`), Number.isNaN(stop) ? Infinity : stop)
   return { min: inputValue(start), max: inputValue(serverStamp(end)) }
 }
 

@@ -1,3 +1,7 @@
+/// <reference types="node" />
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { StrictMode } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -125,13 +129,26 @@ const bedside = (mar: Mar | null | undefined, open = true): BedsideChart => ({
 const answer = (chart: BedsideChart) => get.mockImplementation((url: string) => Promise.resolve({ data: url.endsWith('/chart/mar') ? chart.mar : chart }))
 const refusal = (errors: Record<string, string>, status = 422) => ({ response: { status, data: { message: 'Not saved', errors: Object.fromEntries(Object.entries(errors).map(([k, v]) => [k, [v]])) } } })
 
-const showChart = (chart: BedsideChart, props: { canOrder?: boolean; userId?: number } = {}) => {
+/** The server's answer to …/chart/mar: both dates kept inside the stay, and the sample's days between them. */
+const clampedTo = (full: Mar, params: { from: string; to: string }): Mar => {
+  const inStay = (d: string) => (d < full.stay.from ? full.stay.from : d > full.stay.to ? full.stay.to : d)
+  const from = inStay(params.from)
+  const to = inStay(params.to)
+  return { ...full, from, to, days: full.days.filter((d) => d.date >= from && d.date <= to) }
+}
+/** As `answer`, with the medicine chart read for the days asked, as the server reads them. */
+const answerByDays = (chart: BedsideChart, full: Mar) =>
+  get.mockImplementation((url: string, config?: { params: { from: string; to: string } }) => Promise.resolve({ data: url.endsWith('/chart/mar') && config ? clampedTo(full, config.params) : chart }))
+
+const showChart = (chart: BedsideChart, props: { canOrder?: boolean; userId?: number; strict?: boolean } = {}) => {
   answer(chart)
-  return render(
+  const page = (
     <MemoryRouter initialEntries={['/ipd/5?tab=charts&part=medicines']}>
       <IpdCharts admissionId={5} userId={props.userId ?? 9} canChart canOrder={props.canOrder ?? false} canTelephone={!props.canOrder} usualPart="medicines" caseDoctor={{ id: 2, name: 'Dr Sample Rao' }} />
-    </MemoryRouter>,
+    </MemoryRouter>
   )
+  // A development build runs every effect twice on opening; the live app once. Both must behave the same.
+  return render(props.strict ? <StrictMode>{page}</StrictMode> : page)
 }
 const cellButton = (name: RegExp) => screen.findByRole('button', { name })
 const dialog = () => screen.getByRole('dialog')
@@ -152,12 +169,55 @@ describe('recording a dose in a cell of the medicine chart', () => {
     expect(await cellButton(/^10 AM: Given, SN 10:05 AM/)).toBeTruthy()
   })
 
-  it('gives Enter to Given now only on a due cell', async () => {
+  // A browser sends a form on Enter only from a box to type in; these press the key where the cursor really is.
+  const pressEnter = (repeat = false) => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Enter', repeat })
+  const aMoment = () => new Promise((done) => setTimeout(done, 50))
+
+  it('gives Enter to Given now on a due cell: the window opens with the cursor on itself, and Enter there records it', async () => {
     post.mockResolvedValue({ data: bedside(bdMar('2026-11-29 09:31', { state: 'done', chase_until: null, doses: [dose()] })) })
     showChart(bedside(bdMar('2026-11-29 09:30')))
     fireEvent.click(await cellButton(/^10 AM: Due/))
-    fireEvent.submit(dialog())
+    expect(document.activeElement).toBe(dialog())
+    pressEnter()
     await waitFor(() => expect(post).toHaveBeenCalledWith(DOSES, { status: 'given', remarks: null, slot: '10:00', slot_on: '2026-11-29' }))
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes no Enter that a key held down repeats: the press that opened the window records nothing', async () => {
+    showChart(bedside(bdMar('2026-11-29 09:30')))
+    fireEvent.click(await cellButton(/^10 AM: Due/))
+    pressEnter(true)
+    pressEnter(true)
+    await aMoment()
+    expect(post).not.toHaveBeenCalled()
+    expect(dialog()).toBeTruthy()
+  })
+
+  it('leaves Enter on a button inside the window to that button: it never also gives the dose', async () => {
+    showChart(bedside(bdMar('2026-11-29 09:30')))
+    fireEvent.click(await cellButton(/^10 AM: Due/))
+    const notGiven = inDialog('Not given…')
+    notGiven.focus()
+    pressEnter()
+    await aMoment()
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('takes no Enter on an overdue cell, where it must first be checked whether it was given', async () => {
+    showChart(bedside(bdMar('2026-11-29 11:30', { state: 'overdue' })))
+    fireEvent.click(await cellButton(/^10 AM: Overdue/))
+    expect(document.activeElement).toBe(dialog())
+    pressEnter()
+    await aMoment()
+    expect(post).not.toHaveBeenCalled()
+    expect(within(dialog()).getByText('Nothing recorded since 9 AM. Check whether it was given before giving it.')).toBeTruthy()
+  })
+
+  it('opens with the cursor on the window in a development build too, never on Given now', async () => {
+    showChart(bedside(bdMar('2026-11-29 09:30')), { strict: true })
+    fireEvent.click(await cellButton(/^10 AM: Due/))
+    expect(document.activeElement).toBe(dialog())
+    expect(document.activeElement).not.toBe(inDialog('Given now'))
   })
 
   it('after a refusal shows what is recorded, closes on Enter, and records a second dose only on its own tap a second later', async () => {
@@ -383,6 +443,80 @@ describe('the rest of the medicine chart', () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith(DOSES, { status: 'given', remarks: null, given_at: '2026-11-29 09:00' }))
   })
 
+  it('asks why in the plain list once the server says the medicine needs it, and keeps the reason for a second dose', async () => {
+    // An order written "SOS" before the flag existed: only the server knows it is given as needed.
+    const sos = marOrder({ title: 'Tab Sample SOS', frequency: 'SOS', timing: 'prn', ticks: [] })
+    showChart({ ...bedside(null), orders: [{ ...chartOrder(sos), prn: null }] })
+    fireEvent.click(await screen.findByRole('button', { name: 'Record a dose…' }))
+    fireEvent.click(inDialog('It was given at…'))
+    expect(within(dialog()).queryByLabelText(/Why it was given/)).toBeNull()
+    fireEvent.change(within(dialog()).getByLabelText(/Time it was given/), { target: { value: '2026-11-29T09:00' } })
+    post.mockRejectedValueOnce(refusal({ remarks: 'Say why it was given.' }))
+    fireEvent.click(inDialog('Record as given'))
+
+    // The box appears with the server's words under it, not at the foot of the window.
+    const why = (await within(dialog()).findByLabelText(/Why it was given/)) as HTMLInputElement
+    expect(why.closest('label')?.textContent).toMatch(/Say why it was given\./)
+    expect(within(dialog()).queryByRole('alert')).toBeNull()
+    fireEvent.change(why, { target: { value: 'Fever 101°F' } })
+    const close = 'This medicine was recorded as given at 8:45 AM, less than 30 minutes from this time. Record it again only if a second dose really was given.'
+    post.mockRejectedValueOnce(refusal({ given_at: close }))
+    fireEvent.click(inDialog('Record as given'))
+    expect(await within(dialog()).findByText(close)).toBeTruthy()
+    expect(post.mock.calls[1][1]).toEqual({ status: 'given', remarks: 'Fever 101°F', given_at: '2026-11-29 09:00' })
+
+    post.mockResolvedValueOnce({ data: bedside(null) })
+    const second = inDialog('Yes, a second dose was given') as HTMLButtonElement
+    await waitFor(() => expect(second.disabled).toBe(false), { timeout: 2500 })
+    fireEvent.click(second)
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3))
+    expect(post.mock.calls[2][1]).toEqual({ status: 'given', remarks: 'Fever 101°F', given_at: '2026-11-29 09:00', confirm_repeat: true })
+  })
+
+  it('asks why from the start in the plain list for a medicine marked as given when needed', async () => {
+    const sos = marOrder({ title: 'Tab Sample SOS', frequency: 'SOS', timing: 'prn', ticks: [] })
+    const chart = { ...bedside(null), orders: [{ ...chartOrder(sos), prn: true, stat: false }] }
+    showChart(chart)
+    fireEvent.click(await screen.findByRole('button', { name: 'Record a dose…' }))
+    fireEvent.click(inDialog('It was given at…'))
+    fireEvent.change(within(dialog()).getByLabelText(/Time it was given/), { target: { value: '2026-11-29T09:00' } })
+    fireEvent.click(inDialog('Record as given'))
+    expect(within(dialog()).getByText('Say why it was given.')).toBeTruthy()
+    expect(post).not.toHaveBeenCalled()
+    post.mockResolvedValue({ data: chart })
+    fireEvent.change(within(dialog()).getByLabelText(/Why it was given/), { target: { value: 'Pain' } })
+    fireEvent.click(inDialog('Record as given'))
+    await waitFor(() => expect(post).toHaveBeenCalledWith(DOSES, { status: 'given', remarks: 'Pain', given_at: '2026-11-29 09:00' }))
+  })
+
+  it('offers no Record a dose… on a medicine with no set times once it is stopped: no stopped order takes a dose without a cell', async () => {
+    const stopped = { title: 'Inj Paracetamol 1 g', frequency: '6 hourly', timing: 'unset' as const, ticks: [], stopped_at: '2026-11-29 12:00', stopper: { id: 2, name: 'Dr Sample Rao' } }
+    const mar = bdMar('2026-11-29 12:10', {}, stopped)
+    mar.days = mar.days.map((d) => ({ ...d, rows: [row(1, {})] }))
+    showChart(bedside(mar))
+    expect(await screen.findByText('Times not set: nothing will show as due')).toBeTruthy()
+    expect(screen.getByText(/stopped 12:00 PM by Dr Sample Rao/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Record a dose…' })).toBeNull()
+  })
+
+  it('offers a stopped as-needed medicine only the time a dose was given, up to the stop', async () => {
+    const stopped = { title: 'Tab Sample SOS', frequency: 'SOS', timing: 'prn' as const, ticks: [], reason_needed: true, stopped_at: '2026-11-29 12:00', stopper: { id: 2, name: 'Dr Sample Rao' } }
+    const mar = bdMar('2026-11-29 12:10', {}, stopped)
+    mar.days = mar.days.map((d) => ({ ...d, rows: [row(1, {})] }))
+    showChart(bedside(mar))
+    fireEvent.click(await screen.findByRole('button', { name: 'Record a dose…' }))
+    expect(within(dialog()).getByText('Stopped 12:00 PM: record a dose only if it was given before then.')).toBeTruthy()
+    expect(within(dialog()).queryByRole('button', { name: 'Given now' })).toBeNull()
+    fireEvent.click(inDialog('It was given at…'))
+    const box = within(dialog()).getByLabelText(/Time it was given/) as HTMLInputElement
+    expect(box.max).toBe('2026-11-29T12:00')
+    fireEvent.change(box, { target: { value: '2026-11-29T11:00' } })
+    fireEvent.change(within(dialog()).getByLabelText(/Why it was given/), { target: { value: 'Fever 101°F' } })
+    post.mockResolvedValue({ data: bedside(mar) })
+    fireEvent.click(inDialog('Record as given'))
+    await waitFor(() => expect(post).toHaveBeenCalledWith(DOSES, { status: 'given', remarks: 'Fever 101°F', slot: 'PRN', given_at: '2026-11-29 11:00' }))
+  })
+
   it('does the same for a server a release behind, which sends no medicine chart at all', async () => {
     showChart(bedside(undefined))
     expect(await screen.findByText('The medicine chart could not be worked out. Refresh; if it stays, tell the office.')).toBeTruthy()
@@ -519,6 +653,87 @@ describe('staying current', () => {
     expect(screen.getByRole('button', { name: /^10 AM: Due/ })).toBeTruthy()
   })
 
+  /** A case discharged on 1 Dec at 10:30, read on 4 Dec: its answer holds the discharge day and the day before. */
+  const closedMar = (): Mar => ({
+    ...bdMar('2026-12-04 11:00'),
+    from: '2026-11-30',
+    to: '2026-12-01',
+    stay: { from: '2026-11-27', to: '2026-12-01' },
+    open: false,
+    days: [
+      {
+        date: '2026-11-30',
+        rows: [
+          row(1, {
+            '10:00': cell('2026-11-30 10:00', null, { state: 'done', doses: [dose({ id: 60, given_at: '2026-11-30 10:03', slot_on: '2026-11-30' })] }),
+            '22:00': cell('2026-11-30 22:00', null, { state: 'done', doses: [dose({ id: 61, given_at: '2026-11-30 22:05', slot: '22:00', slot_on: '2026-11-30' })] }),
+          }),
+        ],
+      },
+      { date: '2026-12-01', rows: [row(1, { '10:00': cell('2026-12-01 10:00', null, { state: 'done', doses: [dose({ id: 62, given_at: '2026-12-01 10:02', slot_on: '2026-12-01' })] }) })] },
+    ],
+  })
+  const CLOSED_DAYS = { params: { from: '2026-11-30', to: '2026-12-01' } }
+
+  it('keeps a closed case’s two days when a window closes: it reads those days again, never yesterday and today', async () => {
+    const mar = closedMar()
+    const chart = bedside(mar, false)
+    showChart(chart)
+    answerByDays(chart, mar)
+    fireEvent.click(await screen.findByRole('button', { name: '30 Nov' }))
+    fireEvent.click(await cellButton(/^10 AM: Given, SN 10:03 AM/))
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart/mar', CLOSED_DAYS))
+    await afterGathering()
+    expect(screen.getByRole('button', { name: '30 Nov' }).className).toBe('active')
+    expect(screen.getByRole('button', { name: '1 Dec' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^10 AM: Given, SN 10:03 AM/ })).toBeTruthy()
+  })
+
+  it('does the same when a STAT is written on the ward while a closed case is open', async () => {
+    const mar = closedMar()
+    const chart = bedside(mar, false)
+    showChart(chart)
+    answerByDays(chart, mar)
+    fireEvent.click(await screen.findByRole('button', { name: '30 Nov' }))
+    window.dispatchEvent(new CustomEvent(ARRIVED, { detail: 'stat' }))
+    await afterGathering()
+    expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart/mar', CLOSED_DAYS)
+    expect(screen.getByRole('button', { name: '30 Nov' }).className).toBe('active')
+    expect(screen.getByRole('button', { name: /^10 PM: Given, SN 10:05 PM/ })).toBeTruthy()
+  })
+
+  it('keeps the day chosen when midnight passes: the new answer leaves it out, so it is read on its own, never left blank', async () => {
+    // 11:58 PM on 29 Nov, the night nurse looking at yesterday, 28 Nov.
+    const before = bdMar('2026-11-29 23:58')
+    showChart(bedside(before))
+    fireEvent.click(await screen.findByRole('button', { name: 'Yesterday' }))
+    await cellButton(/^10 AM: Given, SN 10:02 AM/)
+
+    // Three minutes on, on the server's clock: its yesterday and today are now 29 and 30 Nov.
+    const after = bdMar('2026-11-30 00:01')
+    after.from = '2026-11-29'
+    after.to = '2026-11-30'
+    after.stay = { from: '2026-11-27', to: '2026-11-30' }
+    after.days = [
+      { date: '2026-11-29', rows: [row(1, { '10:00': cell('2026-11-29 10:00', null, { state: 'done', doses: [dose()] }), '22:00': cell('2026-11-29 22:00', '2026-11-30 09:00', { state: 'overdue' }) })] },
+      { date: '2026-11-30', rows: [row(1, { '10:00': cell('2026-11-30 10:00', '2026-11-30 21:00'), '22:00': cell('2026-11-30 22:00', '2026-12-01 09:00') })] },
+    ]
+    const whole = { ...after, from: '2026-11-28', days: [before.days[0], ...after.days] }
+    answerByDays(bedside(after), whole)
+    const deviceNow = Date.now
+    vi.spyOn(Date, 'now').mockImplementation(() => deviceNow() + 3 * 60000)
+    window.dispatchEvent(new CustomEvent(ARRIVED, { detail: 'stat' }))
+    await afterGathering()
+
+    expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart/mar', { params: { from: '2026-11-29', to: '2026-11-30' } })
+    await waitFor(() => expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart/mar', { params: { from: '2026-11-28', to: '2026-11-28' } }))
+    expect(await cellButton(/^10 AM: Given, SN 10:02 AM/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^10 PM: Given, SN 10:04 PM/ })).toBeTruthy()
+    // Neither tab is that day now; the box of another day names it.
+    expect((screen.getByLabelText('Another day') as HTMLInputElement).value).toBe('2026-11-28')
+  })
+
   it('stops at a refusal: the chart is no longer this login’s', async () => {
     const chart = bedside(bdMar('2026-11-29 10:42'))
     showChart(chart)
@@ -527,5 +742,151 @@ describe('staying current', () => {
     window.dispatchEvent(new CustomEvent(ARRIVED, { detail: 'stat' }))
     await afterGathering()
     expect(await screen.findByText('The bedside chart is for doctors and nurses.')).toBeTruthy()
+  })
+})
+
+// ---- The app's stylesheet, read as text: jsdom lays nothing out, so the rules a phone takes are worked out here ----
+
+type Rule = { media: string; selectors: string[]; body: string; order: number }
+const STYLES = readFileSync(resolve(process.cwd(), 'src/index.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+
+/** Every rule of a stylesheet in its order, with the media query it sits in ('' at the top). */
+function rulesOf(text: string, media = '', out: Rule[] = []): Rule[] {
+  let at = 0
+  while (at < text.length) {
+    const open = text.indexOf('{', at)
+    if (open === -1) break
+    let depth = 1
+    let close = open + 1
+    for (; close < text.length && depth > 0; close++) {
+      if (text[close] === '{') depth++
+      else if (text[close] === '}') depth--
+    }
+    const head = text.slice(at, open).trim()
+    const inner = text.slice(open + 1, close - 1)
+    if (head.indexOf('@media') === 0) rulesOf(inner, head.slice(6).trim(), out)
+    else if (head[0] !== '@') out.push({ media, selectors: head.split(',').map((s) => s.trim()), body: inner, order: out.length })
+    at = close
+  }
+  return out
+}
+const RULES = rulesOf(STYLES)
+
+/** Whether a media query holds on a phone 375 px wide. */
+const onPhone = (media: string) => media === '' || (!/print|prefers-/.test(media) && [...media.matchAll(/\((min|max)-width:\s*(\d+)px\)/g)].every((m) => (m[1] === 'max' ? Number(m[2]) >= 375 : Number(m[2]) <= 375)))
+
+/** A selector's weight in the cascade: ids, then classes, attributes and states, then elements. */
+function weight(selector: string): number {
+  const plain = selector.replace(/:not\(([^)]*)\)/g, '$1')
+  const ids = (plain.match(/#[\w-]+/g) ?? []).length
+  const classes = (plain.match(/\.[\w-]+|\[[^\]]*\]|:[\w-]+/g) ?? []).length
+  const elements = (plain.replace(/\[[^\]]*\]/g, '').match(/(^|[\s>+~])[a-z][\w-]*/gi) ?? []).length
+  return ids * 10000 + classes * 100 + elements
+}
+
+/** The least height a phone gives an element: the min-height of the rule that wins for it, by weight and then by order. */
+function phoneMinHeight(el: Element): number {
+  let best: { weight: number; order: number; px: number } | null = null
+  for (const rule of RULES) {
+    if (!onPhone(rule.media)) continue
+    const set = [...rule.body.matchAll(/min-height:\s*(\d+(?:\.\d+)?)(?:px)?\s*(?:;|$)/g)]
+    if (set.length === 0) continue
+    for (const selector of rule.selectors) {
+      let hit = false
+      try {
+        hit = el.matches(selector)
+      } catch {
+        hit = false
+      }
+      const w = weight(selector)
+      if (hit && (!best || w > best.weight || (w === best.weight && rule.order > best.order))) best = { weight: w, order: rule.order, px: Number(set[set.length - 1][1]) }
+    }
+  }
+  return best ? best.px : 0
+}
+
+describe('on a phone and on paper', () => {
+  /** An open case seen by its doctor: a BD telephone order to confirm, an as-needed and an untimed medicine, own entries to remove. */
+  const phoneSample = (): Mar => {
+    const to = { telephone: { doctor: { id: 2, name: 'Dr Sample Rao' }, confirmed_at: null, confirmer: null }, orderer: { id: 9, name: 'Sample Nurse' } }
+    const mar = bdMar('2026-11-29 21:30', {}, to, { words: [{ key: 'bd', label: 'BD', frequency: 'BD', ticks: ['10:00', '22:00'] }] })
+    const sos = marOrder({ id: 2, title: 'Tab Sample SOS', frequency: 'SOS', timing: 'prn', ticks: [], reason_needed: true })
+    const unset = marOrder({ id: 3, title: 'Inj Paracetamol 1 g', frequency: '6 hourly', timing: 'unset', ticks: [] })
+    mar.orders = [...mar.orders, sos, unset]
+    const mine = { removable: true, giver: { id: 2, name: 'Dr Sample Rao' }, given_by: 2 }
+    mar.days[1].rows = [
+      row(
+        1,
+        { '10:00': cell('2026-11-29 10:00', null, { state: 'done', doses: [dose(mine)] }), '22:00': cell('2026-11-29 22:00', '2026-11-30 09:00', { state: 'due' }) },
+        { other: [dose({ id: 70, given_at: '2026-11-29 15:30', slot: null, slot_on: null, ...mine })] },
+      ),
+      row(2, {}, { prn: [dose({ id: 71, given_at: '2026-11-29 13:00', slot: 'PRN', remarks: 'Pain', ...mine })] }),
+      row(3, {}),
+    ]
+    return mar
+  }
+
+  it('gives every new button and link of the chart, its windows and the order form 44 px or more', async () => {
+    const mar = phoneSample()
+    showChart(bedside(mar), { canOrder: true, userId: 2 })
+    await screen.findByRole('region', { name: 'Telephone orders not yet confirmed' })
+    const short: string[] = []
+    const check = (el: Element, name: string) => {
+      if (phoneMinHeight(el) < 44) short.push(`${name} (${phoneMinHeight(el)} px)`)
+    }
+    for (const name of ['Print chart', 'Print medicine chart']) check(screen.getByRole('link', { name }), name)
+    check(screen.getByLabelText('Another day'), 'Another day')
+    const page = screen.getAllByRole('button', { name: /^(Give a dose…|Record a dose…|Confirm|Remove|Stop)$/ })
+    expect(page.map((b) => b.textContent).sort()).toEqual(['Confirm', 'Confirm', 'Give a dose…', 'Record a dose…', 'Remove', 'Remove', 'Stop', 'Stop', 'Stop'])
+    for (const b of page) check(b, `${b.textContent} on the chart`)
+
+    // A recorded cell's window, with its own entry to remove; a due cell's reasons for a dose not given.
+    fireEvent.click(await cellButton(/^10 AM: Given/))
+    check(inDialog('Remove'), 'Remove in the window')
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' }))
+    fireEvent.click(await cellButton(/^10 PM: Due/))
+    fireEvent.click(inDialog('Not given…'))
+    for (const chip of Array.from(dialog().querySelectorAll('.chip'))) check(chip, `${chip.textContent} chip in the window`)
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' }))
+
+    // The order form's chips: the kind, the words, the times and the other timings.
+    fireEvent.click(screen.getByRole('button', { name: '+ New order' }))
+    const chips = Array.from(dialog().querySelectorAll('.chip'))
+    expect(chips.length).toBeGreaterThan(8)
+    for (const chip of chips) check(chip, `${chip.textContent} chip in the order form`)
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancel' }))
+
+    // A day that could not be loaded offers to try again.
+    get.mockImplementation((url: string, config?: { params: { from: string } }) => (url.endsWith('/chart/mar') && config?.params.from === '2026-11-27' ? Promise.reject({ response: undefined }) : Promise.resolve({ data: bedside(mar) })))
+    fireEvent.change(screen.getByLabelText('Another day'), { target: { value: '2026-11-27' } })
+    check(await screen.findByRole('button', { name: 'Try again' }), 'Try again')
+
+    expect(short).toEqual([])
+  })
+
+  it('keeps the chart’s own rules off the printed record, which the same app draws with some of the same names', () => {
+    const read = (file: string) => readFileSync(resolve(process.cwd(), file), 'utf8')
+    const printed = new Set(`${read('src/pages/ipd/MarSheet.tsx')}${read('src/pages/ipd/IpdBookletPrint.tsx')}`.match(/\bmar-[a-z0-9-]+/g) ?? [])
+    // The grid's own boxes, which the print never draws: a rule kept inside one of them cannot reach the paper.
+    const SCREEN = ['mar-row', 'mar-cell', 'mar-cells', 'mar-head', 'mar-window', 'mar-band', 'mar-to-strip', 'mar-days']
+    expect(SCREEN.filter((name) => printed.has(name))).toEqual([])
+    const classesOf = (compound: string) => (compound.match(/\.[\w-]+/g) ?? []).map((c) => c.slice(1))
+    const open = RULES.filter((rule) => rule.media.indexOf('print') === -1)
+      .flatMap((rule) => rule.selectors)
+      .filter((selector) => {
+        const compounds = selector.split(/\s*[>+~]\s*|\s+/)
+        const first = compounds.findIndex((c) => classesOf(c).some((name) => printed.has(name)))
+        return first !== -1 && !compounds.slice(0, first + 1).some((c) => classesOf(c).some((name) => SCREEN.indexOf(name) !== -1))
+      })
+    expect(open).toEqual([])
+  })
+
+  it('keeps the chart’s rules to what Chrome 73 can lay out', () => {
+    const section = STYLES.slice(STYLES.indexOf('.chart-prints {'))
+    expect(section).not.toMatch(/\binset\s*:|\b(min|max|clamp)\(|:(has|is|where)\(|aspect-ratio/)
+    // gap on a flex row needs Chrome 84: spaced by margins, or grid-gap on a grid.
+    expect(rulesOf(section).filter((rule) => /(^|[;\s])gap\s*:/.test(rule.body)).map((rule) => rule.selectors.join(', '))).toEqual([])
+    // A phone's rules say "screen", so they never reach a printed page.
+    expect(rulesOf(section).filter((rule) => /max-width/.test(rule.media) && rule.media.indexOf('screen and') !== 0)).toEqual([])
   })
 })
