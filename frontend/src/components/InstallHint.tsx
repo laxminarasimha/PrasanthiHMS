@@ -40,10 +40,10 @@ export function InstallHint() {
   }
 
   return (
-    <div className="install-hint no-print">
+    <div className={`install-hint no-print${how ? ' how' : ''}`}>
       <div>
-        <strong>Install this app on your phone</strong>
-        <span>It then opens full screen from its own icon, without the address bar.</span>
+        <strong>Install this app</strong>
+        <span>On your phone it then opens full screen from its own icon, without the address bar.</span>
         {how && (
           <span className="install-steps">
             {onIphone() ? (
