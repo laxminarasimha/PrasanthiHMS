@@ -75,25 +75,31 @@ class AdmissionOrder extends Model
 
     /**
      * Whether this person may confirm this telephone order now: only the doctor who gave it, while they may approve IPD
-     * work, and only once. The confirm button and the doctor's To do line both ask this, so the line reaches exactly
-     * who may confirm.
+     * work and have the bedside chart (Confirm is on the medicine chart), and only once. The confirm button and the
+     * doctor's To do line both ask this, so the line reaches exactly who may confirm.
      */
     public function mayConfirm(User $user): bool
     {
-        return $this->isTelephone() && $this->confirmed_at === null && $user->id === (int) $this->telephone_doctor_id && $user->allows('canApproveIpd');
+        return $this->isTelephone() && $this->confirmed_at === null && $user->id === (int) $this->telephone_doctor_id && self::confirms($user);
     }
 
     /**
      * The telephone orders this person is still to confirm: the same rule as mayConfirm(), as a query. Nothing for
-     * someone who may not approve IPD work, whoever the orders name.
+     * someone who may not approve IPD work, or does not have the bedside chart, whoever the orders name.
      *
      * @param  Builder<AdmissionOrder>  $query
      */
     public function scopeToConfirmBy(Builder $query, User $user): void
     {
         $query->whereNotNull('telephone_doctor_id')->where('telephone_doctor_id', $user->id)->whereNull('confirmed_at');
-        if (! $user->allows('canApproveIpd')) {
+        if (! self::confirms($user)) {
             $query->whereRaw('1 = 0');
         }
+    }
+
+    /** Whether this person confirms the telephone orders that name them: approving IPD work, on the chart. */
+    private static function confirms(User $user): bool
+    {
+        return $user->allows('canApproveIpd') && $user->chartsIpd();
     }
 }

@@ -522,7 +522,9 @@ class StaffController extends Controller
         $given = collect($after)->filter(fn (bool $allowed, string $a) => $allowed && ! ($before[$a] ?? false))->keys();
         $label = fn (string $a) => User::catalogue()[$a][0];
 
-        $notHeld = $given->reject(fn (string $a) => $giver->allows($a))->map($label);
+        // What the giver holds as their own Staff page shows it: the bedside chart as it really works for them.
+        $holds = $giver->abilities;
+        $notHeld = $given->reject(fn (string $a) => $holds[$a] ?? false)->map($label);
         if ($notHeld->isNotEmpty()) {
             throw ValidationException::withMessages(['permissions' => 'You cannot give what you are not allowed to do yourself: '.$notHeld->implode(', ').'. Untick these, or ask an admin.']);
         }

@@ -190,6 +190,46 @@ class IpdMarTest extends TestCase
         $this->give($bd, ['status' => 'given', 'slot' => '10:00', 'slot_on' => '2026-11-29', 'given_at' => '2026-11-29 10:05'])->assertCreated();
     }
 
+    public function test_a_dose_given_in_a_times_due_hour_just_before_the_stop_is_written_up_in_that_time(): void
+    {
+        $bd = $this->write(['frequency' => 'BD'] + $this->timed(['10:00', '22:00']));
+        $sooner = $this->write(['title' => 'Inj Sample Sooner', 'frequency' => 'BD'] + $this->timed(['10:00', '22:00']));
+        // One stopped at 8:30 PM, before the 10 PM was due: its 10 PM is not on the chart.
+        $this->travelTo('2026-11-28 20:30');
+        Sanctum::actingAs($this->doctor);
+        $this->postJson("{$this->url}/orders/{$sooner}/stop")->assertOk();
+        // At 9:15 the 10 PM is due and given; at 9:30 the doctor stops the medicine; at 9:40 the nurse writes it up.
+        $this->travelTo('2026-11-28 21:15');
+        Sanctum::actingAs($this->nurse);
+        $this->assertSame('due', $this->cellOf($this->getJson($this->url)->json('mar'), '2026-11-28', $bd, '22:00')['state']);
+        $this->travelTo('2026-11-28 21:30');
+        Sanctum::actingAs($this->doctor);
+        $this->postJson("{$this->url}/orders/{$bd}/stop")->assertOk();
+        $this->travelTo('2026-11-28 21:40');
+        $at = ['status' => 'given', 'slot' => '22:00', 'slot_on' => '2026-11-28'];
+        $this->give($bd, $at)->assertStatus(422)->assertJsonPath('errors.given_at.0', 'This medicine was stopped at 9:30 PM. Enter the time the dose was given, before it was stopped.');
+        $this->give($bd, $at + ['given_at' => '2026-11-28 21:35'])->assertStatus(422)->assertJsonPath('errors.given_at.0', 'This medicine was stopped at 9:30 PM; a dose after that cannot be recorded here.');
+        $chart = $this->give($bd, $at + ['given_at' => '2026-11-28 21:15'])->assertCreated()->json('mar');
+        $cell = $this->cellOf($chart, '2026-11-28', $bd, '22:00');
+        $this->assertSame(['done', '2026-11-28 21:15', '2026-11-28 21:30'], [$cell['state'], $cell['doses'][0]['given_at'], $cell['window_to']]);
+        $this->give($sooner, $at + ['given_at' => '2026-11-28 20:20'])->assertStatus(422)->assertJsonPath('errors.slot.0', 'This medicine is not charted at 10 PM on 28 Nov.');
+
+        // The morning round: the 10 AM given at 9:30, the medicine stopped at 9:45 and written again under the same
+        // name. Written up at 10, the dose shows beside the new order's 10 AM, which asks before a second dose.
+        $this->travelTo('2026-11-29 08:00');
+        $first = $this->write(['title' => 'Tab Sample Switch', 'frequency' => 'OD'] + $this->timed(['10:00']));
+        $this->travelTo('2026-11-29 09:45');
+        Sanctum::actingAs($this->doctor);
+        $this->postJson("{$this->url}/orders/{$first}/stop")->assertOk();
+        $this->travelTo('2026-11-29 09:50');
+        $again = $this->write(['title' => 'Tab Sample Switch', 'frequency' => 'OD'] + $this->timed(['10:00']));
+        $this->travelTo('2026-11-29 10:00');
+        $chart = $this->give($first, ['status' => 'given', 'slot' => '10:00', 'slot_on' => '2026-11-29', 'given_at' => '2026-11-29 09:30'])->assertCreated()->json('mar');
+        $this->assertSame('2026-11-29 09:30', $this->cellOf($chart, '2026-11-29', $again, '10:00')['other_order_dose']['at']);
+        $this->give($again, ['status' => 'given', 'slot' => '10:00', 'slot_on' => '2026-11-29'])->assertStatus(422)
+            ->assertJsonPath('errors.confirm_repeat.0', 'Tab Sample Switch was given at 9:30 AM under Tab Sample Switch, 30 minutes from this time. Record another only if the doctor wants doses this close; otherwise mark this one Not given.');
+    }
+
     // ---- A second dose too close (C11) ----
 
     public function test_a_second_dose_too_close_to_another_is_asked_about_first(): void
@@ -302,6 +342,8 @@ class IpdMarTest extends TestCase
         $admin = User::factory()->create(['role' => 'admin']);
         $visiting = User::factory()->create(['role' => 'doctor', 'sign_in_with' => 'none']);
         $closed = User::factory()->create(['role' => 'doctor', 'is_active' => false]);
+        // A doctor whose bedside chart was unticked on the Staff page: Confirm is on the chart, which he cannot open.
+        $unticked = User::factory()->create(['role' => 'doctor', 'name' => 'Dr Sample Unticked', 'permissions' => ['canChartIpd' => false]]);
         Sanctum::actingAs($this->nurse);
         $order = ['kind' => 'medicine', 'title' => 'Inj Sample Pantoprazole 40mg', 'dose' => '40 mg', 'route' => 'IV', 'frequency' => 'OD'] + $this->timed(['10:00']);
 
@@ -309,7 +351,9 @@ class IpdMarTest extends TestCase
         $this->postJson("{$this->url}/orders", $order + ['telephone_doctor_id' => $visiting->id])->assertStatus(422)->assertJsonValidationErrors('telephone_doctor_id');
         $this->postJson("{$this->url}/orders", $order + ['telephone_doctor_id' => $closed->id])->assertStatus(422)->assertJsonValidationErrors('telephone_doctor_id');
         $this->postJson("{$this->url}/orders", $order + ['telephone_doctor_id' => User::factory()->create(['role' => 'nurse', 'name' => 'Sample Other Nurse'])->id])->assertStatus(422)
-            ->assertJsonPath('errors.telephone_doctor_id.0', 'Sample Other Nurse cannot confirm telephone orders. Choose a doctor who signs in and approves IPD.');
+            ->assertJsonPath('errors.telephone_doctor_id.0', 'Sample Other Nurse cannot confirm telephone orders. Choose a doctor who signs in, approves IPD and has the IPD bedside chart.');
+        $this->postJson("{$this->url}/orders", $order + ['telephone_doctor_id' => $unticked->id])->assertStatus(422)
+            ->assertJsonPath('errors.telephone_doctor_id.0', 'Dr Sample Unticked cannot confirm telephone orders. Choose a doctor who signs in, approves IPD and has the IPD bedside chart.');
         $this->postJson("{$this->url}/orders", $order + ['telephone_doctor_id' => $this->nurse->id])->assertStatus(422)
             ->assertJsonPath('errors.telephone_doctor_id.0', 'Name another doctor: this is your own login.');
         $lines = AuditLog::count();
@@ -337,7 +381,12 @@ class IpdMarTest extends TestCase
         $this->assertSame([$id], AdmissionOrder::query()->toConfirmBy($this->doctor)->pluck('id')->all());
         $this->assertSame([], AdmissionOrder::query()->toConfirmBy($other)->pluck('id')->all());
         $this->assertSame([], AdmissionOrder::query()->toConfirmBy($this->doctor->forceFill(['permissions' => ['canApproveIpd' => false]]))->pluck('id')->all());
-        $this->doctor->forceFill(['permissions' => null]);
+        // Nor once the bedside chart, where Confirm is, was taken from the doctor: the line and the server agree.
+        $this->doctor->forceFill(['permissions' => ['canChartIpd' => false]])->save();
+        $this->assertSame([], AdmissionOrder::query()->toConfirmBy($this->doctor)->pluck('id')->all());
+        Sanctum::actingAs($this->doctor);
+        $this->postJson("{$this->url}/orders/{$id}/confirm")->assertForbidden();
+        $this->doctor->forceFill(['permissions' => null])->save();
 
         // Stopped first by a doctor, it is still confirmed: the countersign is owed.
         Sanctum::actingAs($other);

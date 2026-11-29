@@ -305,10 +305,13 @@ class IpdChartController extends Controller
 
     // ---- Who may be named on a telephone order ----
 
-    /** A doctor who may be named on a telephone order: one who signs in, works in the IPD and may approve its work, so the confirmation reaches them. */
+    /**
+     * A doctor who may be named on a telephone order: one who signs in, works in the IPD, may approve its work and has
+     * the bedside chart, where the order is confirmed, so the confirmation reaches them and they can make it.
+     */
     public static function mayBeNamed(User $doctor): bool
     {
-        return $doctor->role === Role::Doctor && (bool) $doctor->is_active && $doctor->signsIn() && $doctor->allows('canApproveIpd') && $doctor->allows('canWorkIpd');
+        return $doctor->role === Role::Doctor && (bool) $doctor->is_active && $doctor->signsIn() && $doctor->allows('canApproveIpd') && $doctor->allows('canWorkIpd') && $doctor->chartsIpd();
     }
 
     // ---- Helpers ----
@@ -512,7 +515,7 @@ class IpdChartController extends Controller
             throw ValidationException::withMessages(['telephone_doctor_id' => 'Name another doctor: this is your own login.']);
         }
         if (! self::mayBeNamed($doctor)) {
-            throw ValidationException::withMessages(['telephone_doctor_id' => "{$doctor->name} cannot confirm telephone orders. Choose a doctor who signs in and approves IPD."]);
+            throw ValidationException::withMessages(['telephone_doctor_id' => "{$doctor->name} cannot confirm telephone orders. Choose a doctor who signs in, approves IPD and has the IPD bedside chart."]);
         }
 
         return $doctor;
@@ -547,7 +550,7 @@ class IpdChartController extends Controller
     /**
      * Where a dose is filed and the time it carries: the cell it was sent for, whose window the time must fall in, or,
      * sent without a time on the chart, any time of the stay as before. A stopped medicine takes only a dose given
-     * before the stop, written in its cell with the time it was given.
+     * before the stop, written with the time it was given in its cell: a time whose due hour had begun by the stop.
      *
      * @param  array<string, mixed>  $data
      * @param  array<string, mixed>  $settings
@@ -602,10 +605,10 @@ class IpdChartController extends Controller
         }
 
         $label = self::cellLabel($cell);
-        $cellAt = Carbon::parse($cell['at']);
         $reach = Carbon::parse($cell['reach_from']);
         $until = Carbon::parse($cell['window_to']);
-        if ($stopped && $cellAt->gte($stopped)) {
+        // A time whose due hour had begun when the medicine was stopped still takes the dose given for it before then.
+        if ($stopped && Carbon::parse($cell['due_from'])->gte($stopped)) {
             throw ValidationException::withMessages(['slot' => 'This medicine was stopped at '.$stopped->format('g:i A').', before '.$label.'.']);
         }
         if ($sent === null) {

@@ -19,8 +19,9 @@ use Throwable;
  * checks and the printed record all ask here, so they can never disagree, and nothing else reads a frequency word.
  *
  * - A medicine falls due at the times the doctor ticked on the order. An order written before the chart had ticks
- *   follows its word (OD, BD, 1-0-1, 8 hourly…) and the times set in Setup. As-needed and STAT orders are never due
- *   at a time; anything else written has no set times, and nothing of it is ever shown as due.
+ *   follows its word (OD, BD, 1-0-1, 8 hourly…) and the times set in Setup, each day by the times in force that day.
+ *   As-needed and STAT orders are never due at a time; anything else written has no set times, and nothing of it is
+ *   ever shown as due.
  * - A time is due from an hour before it and overdue an hour after it (a STAT, 30 minutes after it is written). An
  *   unrecorded time is asked about until the same order's next time falls due (a STAT for 24 hours); after that it
  *   is a blank on the chart, so a nurse is never asked to give two doses at once.
@@ -93,8 +94,8 @@ final class DoseSlots
 
     /**
      * The chart's times as set in Setup, read once per request and passed to everything else here. A value that
-     * cannot be read is taken from DEFAULTS. "from" and "before": the day a change takes hold for older orders, and
-     * the times in force until then (null when nothing is waiting).
+     * cannot be read is taken from DEFAULTS. "periods": every set of the seven times there has been, each with the
+     * day it took hold from for older orders (periods()).
      *
      * @return array<string, mixed>
      */
@@ -111,21 +112,75 @@ final class DoseSlots
     }
 
     /**
-     * The settings from a stored value: only the seven times and the waiting change are taken from it; the columns
-     * and the windows are always the defaults.
+     * The settings from a stored value: only the seven times and their changes are taken from it; the columns and the
+     * windows are always the defaults. The seven times at the top are the newest, those saved last.
      *
      * @param  array<string, mixed>  $stored
      * @return array<string, mixed>
      */
     public static function settingsFrom(array $stored): array
     {
-        $settings = array_merge(self::DEFAULTS, self::sevenFrom($stored, self::seven(self::DEFAULTS)));
-        $from = is_string($stored['from'] ?? null) && self::isDay($stored['from']) ? $stored['from'] : null;
-        $before = $from !== null && is_array($stored['before'] ?? null) ? self::sevenFrom($stored['before'], self::seven(self::DEFAULTS)) : null;
-        $settings['from'] = $before !== null ? $from : null;
-        $settings['before'] = $before;
+        $periods = self::periodsFrom($stored);
+        $settings = array_merge(self::DEFAULTS, self::sevenFrom($periods[count($periods) - 1], self::seven(self::DEFAULTS)));
+        $settings['periods'] = $periods;
 
         return $settings;
+    }
+
+    /**
+     * Every set of the seven times there has been, oldest first, each with the chart day it took hold from for older
+     * orders: the first has none, being in force before any change. A change is kept for good, so each day keeps the
+     * times it had, on the chart and on paper, however many changes come after it; only the newest may still be
+     * waiting for its day. Saved as they are listed here (with the newest times on top as well).
+     *
+     * @param  array<string, mixed>  $settings
+     * @return list<array<string, mixed>>
+     */
+    public static function periods(array $settings): array
+    {
+        $periods = $settings['periods'] ?? null;
+
+        // As settingsFrom() made them. Settings put together in any other way have the one set of times they carry.
+        return is_array($periods) && $periods !== [] && array_is_list($periods) ? $periods : [['from' => null] + self::seven($settings)];
+    }
+
+    /**
+     * The changes of the times, read from what was saved: the list of them as periods() gives it. A value saved before
+     * every change was kept (the newest times, the day they take hold, and the times in force before then) is read as
+     * two; one with neither, as the one set of times it carries. A change that cannot be read, or whose day is not
+     * after the one before it, is left out.
+     *
+     * @param  array<string, mixed>  $stored
+     * @return list<array<string, mixed>>
+     */
+    private static function periodsFrom(array $stored): array
+    {
+        $usual = self::seven(self::DEFAULTS);
+        $periods = [];
+        foreach (is_array($stored['periods'] ?? null) ? array_values($stored['periods']) : [] as $period) {
+            if (! is_array($period)) {
+                continue;
+            }
+            $from = $period['from'] ?? null;
+            $after = $periods === [] ? null : $periods[count($periods) - 1]['from'];
+            if ($periods === []) {
+                // The first is in force from the start, whatever day it names.
+                $periods[] = ['from' => null] + self::sevenFrom($period, $usual);
+            } elseif (is_string($from) && self::isDay($from) && ($after === null || $from > $after)) {
+                $periods[] = ['from' => $from] + self::sevenFrom($period, $usual);
+            }
+        }
+        if ($periods !== []) {
+            return $periods;
+        }
+
+        $newest = self::sevenFrom($stored, $usual);
+        $from = $stored['from'] ?? null;
+        if (is_string($from) && self::isDay($from) && is_array($stored['before'] ?? null)) {
+            return [['from' => null] + self::sevenFrom($stored['before'], $usual), ['from' => $from] + $newest];
+        }
+
+        return [['from' => null] + $newest];
     }
 
     /**
@@ -140,20 +195,31 @@ final class DoseSlots
     }
 
     /**
-     * The seven times in force on a chart day: those saved last, or those from before a change for a day before the
-     * change takes hold.
+     * The seven times in force on a chart day: those of the latest change that had taken hold by that day.
      *
      * @param  array<string, mixed>  $settings
      * @return array<string, mixed>
      */
     public static function inForce(array $settings, string $day): array
     {
-        $from = $settings['from'] ?? null;
-        if (is_string($from) && is_array($settings['before'] ?? null) && $day < $from) {
-            return self::sevenFrom($settings['before'], self::seven($settings));
+        return self::sevenFrom(self::periodOn(self::periods($settings), $day), self::seven($settings));
+    }
+
+    /**
+     * Of a list oldest first, each with the day it holds from (the first, from the start), the one holding on a day.
+     *
+     * @param  list<array<string, mixed>>  $periods
+     * @return array<string, mixed>
+     */
+    private static function periodOn(array $periods, string $day): array
+    {
+        for ($i = count($periods) - 1; $i > 0; $i--) {
+            if ($periods[$i]['from'] <= $day) {
+                return $periods[$i];
+            }
         }
 
-        return self::seven($settings);
+        return $periods[0];
     }
 
     /**
@@ -727,16 +793,11 @@ final class DoseSlots
     {
         $admitted = self::moment(self::raw($a, 'admitted_at'));
         $newest = self::timingWith($o, self::seven($settings));
-        // A change saved in Setup takes hold for older orders from its day; before it, the times in force then.
-        $from = is_string($settings['from'] ?? null) && is_array($settings['before'] ?? null) ? $settings['from'] : null;
-        $before = $from !== null ? self::timingWith($o, self::sevenFrom($settings['before'], self::seven($settings))) : $newest;
         $chart = [
             'order' => $o,
             'kind' => $newest['timing'],
-            'ticks_new' => $newest['ticks'],
-            'ticks_before' => $before['ticks'],
+            'ticks_by_day' => self::ticksByDay($o, $newest, $settings),
             'ticks_from' => $newest['from'],
-            'from' => $from,
             'started' => self::moment(self::raw($o, 'started_at')) ?? self::moment(self::raw($o, 'created_at')) ?? $admitted ?? $now,
             'stopped' => self::moment(self::raw($o, 'stopped_at')),
             'admitted' => $admitted,
@@ -848,6 +909,35 @@ final class DoseSlots
     }
 
     /**
+     * An order's times from each chart day they change on, oldest first, the first in force from the start. An order
+     * written with its own times (or with none) keeps them every day. One that follows its word takes each change of
+     * the times in Setup from the day that change took hold, so every day keeps the times it had.
+     *
+     * @param  array{timing: string, ticks: list<string>, from: ?string}  $newest
+     * @param  array<string, mixed>  $settings
+     * @return list<array{from: ?string, ticks: list<string>}>
+     */
+    private static function ticksByDay(AdmissionOrder $o, array $newest, array $settings): array
+    {
+        if ($newest['timing'] !== 'times' || $newest['from'] !== 'word') {
+            return [['from' => null, 'ticks' => $newest['ticks']]];
+        }
+        $word = self::tidy(self::text($o, 'frequency'));
+        $byDay = [];
+        foreach (self::periods($settings) as $period) {
+            $ticks = self::wordTicks($word, $period) ?? [];
+            if ($byDay === []) {
+                $byDay[] = ['from' => null, 'ticks' => $ticks];
+            } elseif ($ticks !== $byDay[count($byDay) - 1]['ticks']) {
+                // A change that moved none of this order's times leaves them as they were.
+                $byDay[] = ['from' => $period['from'], 'ticks' => $ticks];
+            }
+        }
+
+        return $byDay;
+    }
+
+    /**
      * The order's times on a chart day (none unless it is timed), by the times in force that day.
      *
      * @param  array<string, mixed>  $chart
@@ -859,12 +949,14 @@ final class DoseSlots
             return [];
         }
 
-        return $chart['from'] !== null && $day < $chart['from'] ? $chart['ticks_before'] : $chart['ticks_new'];
+        return self::periodOn($chart['ticks_by_day'], $day)['ticks'];
     }
 
     /**
-     * Whether one of the order's times is on the chart: the order was written before that time's late mark, was not
-     * stopped before it, and the patient was in, neither discharged before it nor admitted after its late mark.
+     * Whether one of the order's times is on the chart: the order was written before that time's late mark and was
+     * not stopped before its due hour began, and the patient was in, neither discharged before it nor admitted after
+     * its late mark. A time whose due hour had begun when the order was stopped stays, so a dose given for it before
+     * the stop can still be written up.
      *
      * @param  array<string, mixed>  $chart
      */
@@ -873,7 +965,7 @@ final class DoseSlots
         $late = $at->addMinutes($chart['late_after']);
 
         return $chart['started'] < $late
-            && ($chart['stopped'] === null || $at < $chart['stopped'])
+            && ($chart['stopped'] === null || $at->subMinutes($chart['due_before']) < $chart['stopped'])
             && ($chart['discharged'] === null || $at < $chart['discharged'])
             && ($chart['admitted'] === null || $late > $chart['admitted']);
     }
@@ -970,8 +1062,10 @@ final class DoseSlots
         } else {
             $chase = $natural;
             foreach ($chart['entries'] as $e) {
-                // An entry already made for a later time of the same order ends the asking at once.
-                if ($e['lane'] === 'cell' && self::atOn($e['day'], $e['cell']) > $at && $e['at'] < $chase) {
+                // An entry already made for a later time of the same order ends the asking at once; so does one under
+                // other times made after this time (an old dose written without a time, filed in none of them).
+                $after = $e['lane'] === 'cell' ? self::atOn($e['day'], $e['cell']) > $at : $e['lane'] === 'other' && $e['at'] > $at;
+                if ($after && $e['at'] < $chase) {
                     $chase = $e['at'];
                 }
             }

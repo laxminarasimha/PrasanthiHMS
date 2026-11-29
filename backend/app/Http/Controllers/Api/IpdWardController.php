@@ -73,7 +73,7 @@ class IpdWardController extends Controller
     /**
      * Changes when the words fall due. Only a doctor: the times decide when every older order is asked for. Orders
      * written with their own times keep them, and doses already recorded stay where they are; older orders take the
-     * new times from the next chart day, so today's chart does not move under the nurses.
+     * new times from the next chart day, so today's chart does not move under the nurses, and no earlier day ever does.
      */
     public function saveTimes(Request $request): JsonResponse
     {
@@ -122,26 +122,39 @@ class IpdWardController extends Controller
             return response()->json($this->timesAnswer($settings));
         }
 
-        // A change waiting for tomorrow is replaced and still waits; once one has taken hold, the times now in force
-        // are kept for the days before the new change.
-        $waiting = $settings['from'] !== null && $settings['from'] > $today;
-        $from = $waiting ? $settings['from'] : Carbon::parse($today)->addDay()->toDateString();
-        $before = $waiting ? $settings['before'] : $newest;
-        // Put back to the times in force before a change has taken hold: nothing is waiting any more.
-        $putBack = $waiting && $before === $times;
-        Setting::updateOrCreate(['key' => 'ipd_mar'], ['value' => $putBack ? $times : $times + ['from' => $from, 'before' => $before]]);
+        // Every change is kept, each from its own day, so the days before it keep the times they had however many
+        // changes follow. A change waiting for tomorrow is replaced and still waits for the same day, or is taken away
+        // when the times are put back as they are now; any other takes hold from the next chart day.
+        $periods = DoseSlots::periods($settings);
+        $last = count($periods) - 1;
+        $waiting = $periods[$last]['from'] !== null && $periods[$last]['from'] > $today;
+        $putBack = $waiting && DoseSlots::seven($periods[$last - 1]) === $times;
+        if ($waiting) {
+            $from = $periods[$last]['from'];
+            $periods = $putBack ? array_slice($periods, 0, $last) : [...array_slice($periods, 0, $last), ['from' => $from] + $times];
+        } else {
+            $from = Carbon::parse($today)->addDay()->toDateString();
+            $periods[] = ['from' => $from] + $times;
+        }
+        // The newest times on top as well, as they were saved before every change was kept.
+        Setting::updateOrCreate(['key' => 'ipd_mar'], ['value' => $times + ['periods' => $periods]]);
         AuditLog::record('setup.medicine_times', null, null, ($putBack ? 'Put the medicine chart times back as they are now, before the change took hold' : 'Changed the medicine chart times from '.Carbon::parse($from)->format('j M Y')).': '.implode('; ', $changes));
 
         return response()->json($this->timesAnswer(DoseSlots::settings()));
     }
 
     /**
+     * What Setup shows: the newest times, and, while a change waits for its day, that day and the times in force
+     * until then.
+     *
      * @param  array<string, mixed>  $settings
      * @return array<string, mixed>
      */
     private function timesAnswer(array $settings): array
     {
-        $waiting = $settings['from'] !== null && $settings['from'] > today()->toDateString();
+        $periods = DoseSlots::periods($settings);
+        $last = count($periods) - 1;
+        $waiting = $periods[$last]['from'] !== null && $periods[$last]['from'] > today()->toDateString();
         // Running medicines of admitted patients whose times come from their word, which these times move.
         $older = AdmissionOrder::query()->where('kind', 'medicine')->whereNull('stopped_at')->whereNull('slots')
             ->whereHas('admission', fn ($q) => $q->where('status', 'admitted'))
@@ -154,8 +167,8 @@ class IpdWardController extends Controller
             'late_after_minutes' => $settings['late_after_minutes'],
             'stat_late_after_minutes' => $settings['stat_late_after_minutes'],
             'follows' => DoseSlots::FOLLOWS,
-            'from' => $waiting ? $settings['from'] : null,
-            'before' => $waiting ? $settings['before'] : null,
+            'from' => $waiting ? $periods[$last]['from'] : null,
+            'before' => $waiting ? DoseSlots::seven($periods[$last - 1]) : null,
             'older_running' => $older,
         ];
     }
