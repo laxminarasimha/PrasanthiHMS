@@ -165,6 +165,25 @@ export function keepPrintPrefsFresh(): Promise<Required<Prefs> | null> {
   return refreshing
 }
 
+/**
+ * Tells the server, by posting to `url`, the first time this page goes to the printer (by its Print button, by
+ * printing itself or by Ctrl+P), and only that once. Null while there is nothing to tell. Its answer is not waited for,
+ * and a failure is not shown: the print goes ahead whatever it says.
+ */
+export function usePostOnPrint(url: string | null) {
+  const told = useRef(false)
+  useEffect(() => {
+    if (!url) return
+    const tell = () => {
+      if (told.current) return
+      told.current = true
+      api.post(url).catch(() => undefined)
+    }
+    window.addEventListener('beforeprint', tell)
+    return () => window.removeEventListener('beforeprint', tell)
+  }, [url])
+}
+
 /** Opens the print dialog once, when everything the page needs has arrived. */
 export function useAutoPrint(ready: boolean, delay = 300) {
   const done = useRef(false)

@@ -66,6 +66,8 @@ const IpdPrint = page(() => import('./pages/ipd/IpdPrint'), 'IpdPrint')
 const IpdReceiptPrint = page(() => import('./pages/ipd/IpdReceiptPrint'), 'IpdReceiptPrint')
 const IpdReports = page(() => import('./pages/ipd/IpdReports'), 'IpdReports')
 const IpdSummaryPrint = page(() => import('./pages/ipd/IpdSummaryPrint'), 'IpdSummaryPrint')
+const IpdAdmissionPagesPrint = page(() => import('./pages/ipd/AdmissionPagesPrint'), 'IpdAdmissionPagesPrint')
+const IpdBookletPrint = page(() => import('./pages/ipd/IpdBookletPrint'), 'IpdBookletPrint')
 const IpdSetup = page(() => import('./pages/ipd/IpdSetup'), 'IpdSetup')
 const Lab = page(() => import('./pages/Lab'), 'Lab')
 const LabReportPrint = page(() => import('./pages/LabReportPrint'), 'LabReportPrint')
@@ -189,6 +191,8 @@ export default function App() {
           <Route path="/ipd/:id/receipt/:paymentId" element={<PrintOnly><IpdReceiptPrint /></PrintOnly>} />
           <Route path="/ipd/:id/summary/print" element={<PrintOnly><IpdSummaryPrint /></PrintOnly>} />
           <Route path="/ipd/:id/chart/print" element={<PrintOnly><IpdChartPrint /></PrintOnly>} />
+          <Route path="/ipd/:id/admission-pages/print" element={<PrintOnly><IpdAdmissionPagesPrint /></PrintOnly>} />
+          <Route path="/ipd/:id/booklet" element={<PrintOnly><IpdBookletPrint /></PrintOnly>} />
           <Route path="/pharmacy/bills/:id/print" element={<PrintOnly><PharmacySalePrint /></PrintOnly>} />
           <Route element={<Protected />}>
             <Route path="/account" element={<Account />} />

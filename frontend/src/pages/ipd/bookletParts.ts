@@ -13,12 +13,22 @@ export const summaryTitle = (s: Pick<DischargeSummary, 'approved_at'>) => `Disch
 export const ADMISSION_SHEETS = ['cover', 'record', 'general'] as const
 export type AdmissionSheetKey = (typeof ADMISSION_SHEETS)[number]
 
+/**
+ * The admission sheets this case prints. The general consent is left out only for a login that may not see the
+ * admission papers, since its words come with them.
+ */
+export const admissionSheets = (a: Pick<Admission, 'papers'>): AdmissionSheetKey[] =>
+  ADMISSION_SHEETS.filter((sheet) => sheet !== 'general' || Boolean(a.papers?.general || a.papers?.blank.general))
+
 /** The heading printed at the top of an admission sheet. The general consent's is the hospital's own wording. */
 export function sheetTitle(sheet: AdmissionSheetKey, a: Pick<Admission, 'papers'>): string {
   if (sheet === 'cover') return 'Admission booklet'
   if (sheet === 'record') return 'Patient information record'
   return a.papers?.general?.details.title || a.papers?.blank.general?.title || 'General consent'
 }
+
+/** The language an admission sheet's heading is printed in: the general consent's is that of the consent as issued. */
+export const sheetLanguage = (sheet: AdmissionSheetKey, a: Pick<Admission, 'papers'>): 'en' | 'te' => (sheet === 'general' ? (a.papers?.general?.language ?? 'en') : 'en')
 
 /** The parts of the case sheet that exist so far, in the booklet's order: the hospital's own papers come last. */
 export type PartKey = 'admission' | 'notes' | 'lab' | 'chart' | 'summary' | 'papers'
