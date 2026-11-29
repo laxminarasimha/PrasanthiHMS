@@ -270,7 +270,8 @@ class DoseSlotsTest extends TestCase
         // A dose for it may still be written, given before the stop: the window ends at the stop.
         $this->assertSame('2026-11-28 06:20', $this->cell($mar, '2026-11-28', $stopped, '06:00')['window_to']);
         // Stopped as a time's due hour began: that time is not on the chart. A minute into it, or at the very time, it
-        // is, and reads missed: a dose given for it before the stop can still be written up, until the stop.
+        // is, so a dose given for it before the stop can still be written up, until the stop. Holding nothing, it reads
+        // stopped, never missed: no dose was owed at it.
         $this->travelTo('2026-11-28 12:00');
         $atDue = $this->order(['frequency' => 'BD', 'stopped_at' => '2026-11-28 09:00']);
         $inDue = $this->order(['frequency' => 'BD', 'stopped_at' => '2026-11-28 09:01']);
@@ -278,8 +279,8 @@ class DoseSlotsTest extends TestCase
         $mar = $this->mar([$atDue, $inDue, $atTime], '2026-11-28', '2026-11-28');
         $this->assertNull($this->cell($mar, '2026-11-28', $atDue, '10:00'));
         $inDueCell = $this->cell($mar, '2026-11-28', $inDue, '10:00');
-        $this->assertSame(['missed', null, '2026-11-28 07:00', '2026-11-28 09:01'], [$inDueCell['state'], $inDueCell['chase_until'], $inDueCell['reach_from'], $inDueCell['window_to']]);
-        $this->assertSame(['missed', '2026-11-28 10:00'], [$this->cell($mar, '2026-11-28', $atTime, '10:00')['state'], $this->cell($mar, '2026-11-28', $atTime, '10:00')['window_to']]);
+        $this->assertSame(['stopped', null, '2026-11-28 07:00', '2026-11-28 09:01'], [$inDueCell['state'], $inDueCell['chase_until'], $inDueCell['reach_from'], $inDueCell['window_to']]);
+        $this->assertSame(['stopped', '2026-11-28 10:00'], [$this->cell($mar, '2026-11-28', $atTime, '10:00')['state'], $this->cell($mar, '2026-11-28', $atTime, '10:00')['window_to']]);
         $this->assertNull($this->cell($mar, '2026-11-28', $atTime, '22:00'));
 
         $this->travelTo('2026-11-28 10:30');
@@ -288,6 +289,37 @@ class DoseSlotsTest extends TestCase
         $this->assertSame(['missed', null], [$this->cell($closed, '2026-11-28', $bd, '10:00')['state'], $this->cell($closed, '2026-11-28', $bd, '10:00')['chase_until']]);
         $this->assertNull($this->cell($closed, '2026-11-28', $bd, '22:00')); // after the discharge
         $this->assertFalse($closed['open']);
+    }
+
+    public function test_a_time_the_medicine_was_stopped_before_reads_stopped_and_one_owed_reads_missed(): void
+    {
+        // The morning round: BD at 10 AM and 10 PM written at 8:00, stopped at 9:40 for another antibiotic, nothing given
+        // under it. Another is stopped at 10:20, after its 10 AM, which was owed and is still a blank.
+        $this->travelTo('2026-11-28 10:30');
+        $switched = $this->order(['frequency' => 'BD', 'slots' => ['10:00', '22:00'], 'started_at' => '2026-11-28 08:00', 'stopped_at' => '2026-11-28 09:40']);
+        $owed = $this->order(['frequency' => 'BD', 'slots' => ['10:00', '22:00'], 'started_at' => '2026-11-28 08:00', 'stopped_at' => '2026-11-28 10:20']);
+        $mar = $this->mar([$switched, $owed], '2026-11-28', '2026-11-28');
+        $ten = $this->cell($mar, '2026-11-28', $switched, '10:00');
+        // Kept for a dose given before the stop, up to the stop; never asked about.
+        $this->assertSame(['stopped', null, '2026-11-28 07:00', '2026-11-28 09:40', [], null], [$ten['state'], $ten['chase_until'], $ten['reach_from'], $ten['window_to'], $ten['doses'], $ten['covered_by']]);
+        $this->assertSame(['missed', null, '2026-11-28 10:20'], [$this->cell($mar, '2026-11-28', $owed, '10:00')['state'], $this->cell($mar, '2026-11-28', $owed, '10:00')['chase_until'], $this->cell($mar, '2026-11-28', $owed, '10:00')['window_to']]);
+        $this->assertNull($this->cell($mar, '2026-11-28', $switched, '22:00'));
+
+        // The same on any later reading, and once the patient has gone home.
+        $this->travelTo('2026-11-30 12:00');
+        $closed = $this->mar([$switched], '2026-11-28', '2026-11-28', $this->stay('2026-11-27 09:00', 'discharged', '2026-11-29 11:00'));
+        $this->assertSame(['stopped', null], [$this->cell($closed, '2026-11-28', $switched, '10:00')['state'], $this->cell($closed, '2026-11-28', $switched, '10:00')['chase_until']]);
+
+        // A dose given close to it never makes it covered: a QID whose 6 AM was given at 8:30, stopped at 9:30.
+        $qid = $this->order(['frequency' => 'QID', 'started_at' => '2026-11-28 05:00', 'stopped_at' => '2026-11-28 09:30'], [$this->dose('2026-11-28 08:30', ['slot' => '06:00', 'slot_on' => '2026-11-28'])]);
+        $mar = $this->mar([$qid], '2026-11-28', '2026-11-28');
+        $this->assertSame(['done', 'stopped'], [$this->cell($mar, '2026-11-28', $qid, '06:00')['state'], $this->cell($mar, '2026-11-28', $qid, '10:00')['state']]);
+
+        // Once a dose given before the stop is written up in it, or one held then, it reads as any other time.
+        $given = $this->order(['frequency' => 'BD', 'slots' => ['10:00', '22:00'], 'started_at' => '2026-11-28 08:00', 'stopped_at' => '2026-11-28 09:40'], [$this->dose('2026-11-28 09:30', ['slot' => '10:00', 'slot_on' => '2026-11-28'])]);
+        $held = $this->order(['frequency' => 'BD', 'slots' => ['10:00', '22:00'], 'started_at' => '2026-11-28 08:00', 'stopped_at' => '2026-11-28 09:40'], [$this->dose('2026-11-28 09:20', ['status' => 'held', 'remarks' => 'Nil by mouth', 'slot' => '10:00', 'slot_on' => '2026-11-28'])]);
+        $mar = $this->mar([$given, $held], '2026-11-28', '2026-11-28');
+        $this->assertSame(['done', 'not_given'], [$this->cell($mar, '2026-11-28', $given, '10:00')['state'], $this->cell($mar, '2026-11-28', $held, '10:00')['state']]);
     }
 
     public function test_one_time_asks_at_each_minute_of_a_qid_round(): void
