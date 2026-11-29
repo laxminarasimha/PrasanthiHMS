@@ -92,21 +92,22 @@ class StaffNoticesTest extends TestCase
 
         $this->assertSame(['task', 'leave', 'expense', 'stock_count', 'summary', 'test'], $kinds('admin'));
         $this->assertSame(['appointment', 'lab', 'rep', 'admitted', 'task', 'leave', 'expense', 'summary', 'test'], $kinds('doctor'));
-        $this->assertSame(['task', 'leave', 'test'], $kinds('nurse'));
+        // Nurses chart and do not approve IPD work: they are told of STAT medicines written on the ward.
+        $this->assertSame(['stat', 'task', 'leave', 'test'], $kinds('nurse'));
         $this->assertSame(['task', 'leave', 'expense', 'test'], $kinds('frontdesk'));
         $this->assertSame(['task', 'leave', 'expense', 'test'], $kinds('accountant'));
         $this->assertSame(['task', 'leave', 'expense', 'test'], $kinds('manager'));
         // Stock counts reach those given the audit by name who can open the pharmacy, never through a role alone.
         $this->assertSame(['task', 'leave', 'expense', 'stock_count', 'test'], $kinds('manager', ['permissions' => ['canAuditPharmacy' => true]]));
         $this->assertSame(['task', 'leave', 'stock_count', 'test'], $kinds('pharmacist', ['permissions' => ['canAuditPharmacy' => true]]));
-        $this->assertSame(['task', 'leave', 'test'], $kinds('nurse', ['permissions' => ['canAuditPharmacy' => true]]));
+        $this->assertSame(['stat', 'task', 'leave', 'test'], $kinds('nurse', ['permissions' => ['canAuditPharmacy' => true]]));
         // Summaries reach whoever may approve them and work in the IPD.
         $this->assertSame(['task', 'leave', 'expense', 'summary', 'test'], $kinds('manager', ['permissions' => ['canApproveIpd' => true]]));
         $this->assertSame(['appointment', 'lab', 'rep', 'admitted', 'task', 'leave', 'expense', 'test'], $kinds('doctor', ['permissions' => ['canWorkIpd' => false]]));
         // Someone who may not ask for leave is not told about it either, nor someone who may not open their own record,
         // where the notice would take them.
-        $this->assertSame(['task', 'test'], $kinds('nurse', ['permissions' => ['wf:self:create' => false]]));
-        $this->assertSame(['task', 'test'], $kinds('nurse', ['permissions' => ['wf:self:view' => false]]));
+        $this->assertSame(['stat', 'task', 'test'], $kinds('nurse', ['permissions' => ['wf:self:create' => false]]));
+        $this->assertSame(['stat', 'task', 'test'], $kinds('nurse', ['permissions' => ['wf:self:view' => false]]));
 
         // Never offered anything: an own-record login, a doctor only on the lists, a wall screen, a closed login.
         $this->assertSame([], $kinds('staff'));
@@ -123,7 +124,7 @@ class StaffNoticesTest extends TestCase
     public function test_the_signed_in_person_is_told_which_notices_they_can_get_and_an_own_record_login_gets_none(): void
     {
         Sanctum::actingAs($this->user('nurse'));
-        $this->getJson('/api/me')->assertOk()->assertJsonPath('notices', ['task', 'leave', 'test']);
+        $this->getJson('/api/me')->assertOk()->assertJsonPath('notices', ['stat', 'task', 'leave', 'test']);
 
         $ward = $this->user('staff', ['email' => null, 'phone' => '9000000001', 'password' => Hash::make('482915'), 'sign_in_with' => 'pin']);
         Sanctum::actingAs($ward);

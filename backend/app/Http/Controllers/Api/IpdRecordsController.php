@@ -87,7 +87,7 @@ class IpdRecordsController extends Controller
     /** What the stay's own records offer for the summary: results, medicines given and operations, ready to add and edit. */
     public function summaryFromStay(Request $request, Admission $admission): JsonResponse
     {
-        return response()->json(StaySummary::for($admission, $request->user()->allows('canConsult')));
+        return response()->json(StaySummary::for($admission, $request->user()->chartsIpd()));
     }
 
     public function saveSummary(Request $request, Admission $admission): JsonResponse
