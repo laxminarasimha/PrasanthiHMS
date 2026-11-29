@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Enums\Role;
 use App\Models\Admission;
+use App\Models\AdmissionOrder;
 use App\Models\Appointment;
 use App\Models\Bed;
 use App\Models\Bill;
@@ -30,9 +31,11 @@ use App\Workforce\Models\Payslip;
 use App\Workforce\Support\Access;
 use App\Workforce\Support\Period;
 use App\Workforce\Support\Settings;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 
 /**
  * The work the system itself knows is waiting for one person, by what that person is allowed to do: patients
@@ -61,6 +64,9 @@ class ToDoList
 
     /** Hours after admission before unsigned admission pages are listed: time to print them and have them signed. */
     private const PAPERS_HOURS = 2;
+
+    /** Said for a patient whose medicines the chart could not work out, so nobody takes "nothing listed" as "nothing due". */
+    private const MEDICINES_NOT_WORKED_OUT = 'The medicines could not be worked out: open the chart and check by hand.';
 
     /**
      * @return list<array{key: string, label: string, items: list<array<string, mixed>>}>
@@ -381,12 +387,15 @@ class ToDoList
         $gone = Admission::where('discharged_at', '>=', today()->subDays(self::DAYS))->with($with)->latest('discharged_at')->get();
 
         $items = [
+            // First for those who give the ward's medicines: what the medicine chart says is due now.
+            ...($user->onWard() ? self::guarded(fn () => self::medicinesDue($admitted)) : []),
             self::item('advised', 'Advised admission, not admitted yet', 'A doctor advised admission at an OPD visit in the last '.AdmitAdvice::DAYS.' days. Admit the patient, or mark that they are not coming.', '/ipd',
                 AdmitAdvice::waiting()->map(fn ($c) => ['text' => self::who($c->patient), 'detail' => trim(($c->doctor?->name ?? 'Doctor').' · '.$c->admit_advised_at->format('j M').($c->admit_reason ? ' · '.$c->admit_reason : '')), 'to' => '/ipd']), true),
+            // The two money lines open the case at its bill: those on the ward open a case at its chart.
             self::item('ready_home', 'Bill approved, patient still admitted', 'Ready to go home once the money is settled and the case is closed.', '/ipd',
-                $admitted->filter(fn (Admission $a) => $a->bill_approved_at !== null)->map(fn (Admission $a) => $stay($a, self::rupees(max(0, $a->due)).' due'))),
+                $admitted->filter(fn (Admission $a) => $a->bill_approved_at !== null)->map(fn (Admission $a) => $stay($a, self::rupees(max(0, $a->due)).' due', 'bill'))),
             self::item('gone_unpaid', 'Discharged with a balance unpaid', 'From the last '.self::DAYS.' days. Collect the balance, or give a discount on the IPD bill.', '/ipd',
-                $gone->filter(fn (Admission $a) => $a->due > 0)->map(fn (Admission $a) => $stay($a, self::rupees($a->due).' due · went home '.$a->discharged_at->format('j M'))), true),
+                $gone->filter(fn (Admission $a) => $a->due > 0)->map(fn (Admission $a) => $stay($a, self::rupees($a->due).' due · went home '.$a->discharged_at->format('j M'), 'bill')), true),
             self::item('long_stay', 'Admitted for more than 7 days', 'Long stays to review, and their bills to keep up with.', '/ipd',
                 $admitted->filter(fn (Admission $a) => $a->admitted_at->lt(today()->subDays(7)))->map(fn (Admission $a) => $stay($a, 'Since '.$a->admitted_at->format('j M').' · '.($a->doctor?->name ?? 'No doctor')))),
         ];
@@ -408,9 +417,233 @@ class ToDoList
             // Each opens the case at its summary, saying whether it has been handed over for approval or is still a draft.
             $items[] = self::item('summaries', 'Discharge summaries to approve', 'Written, and waiting for the doctor’s approval.', '/ipd',
                 $summaries->map(fn (Admission $a) => $stay($a, 'Admitted '.$a->admitted_at->format('j M').' · '.($a->summary?->ready_at ? 'sent for approval '.$a->summary->ready_at->format('j M') : 'draft'), 'summary')));
+            // From the medicine chart, for those who write and stop orders.
+            $items = [...$items, ...self::guarded(fn () => self::coursesEnding($user, $admitted)), ...self::guarded(fn () => self::telephoneOrders($user))];
         }
 
         return $items;
+    }
+
+    /**
+     * A line read from the medicine chart, kept apart from the rest: if it cannot be worked out, what went wrong is
+     * reported and the line is left out, and everything else on the list is still shown. Odd data on one chart must
+     * never blank the To do of everyone in IPD.
+     *
+     * @param  callable(): array<string, mixed>  $line
+     * @return list<array<string, mixed>>
+     */
+    private static function guarded(callable $line): array
+    {
+        return DoseSlots::safely(fn () => [$line()], []);
+    }
+
+    /**
+     * For those who give the ward's medicines: one row for each patient with a medicine due now or overdue, or a STAT
+     * still to be given, those with anything pressing first, then in the order of the beds. What is due is the
+     * medicine chart's own answer (DoseSlots, as on the Ward view), so the two never disagree: never a medicine given
+     * as needed or one with no set times, a time another dose of it covers, a stopped order, a patient gone home or a
+     * time already recorded. Only the medicines are named, never a dose: least of all one decided at each time. A
+     * patient whose medicines cannot be worked out is listed to be checked by hand.
+     *
+     * @param  EloquentCollection<int, Admission>  $admitted
+     * @return array<string, mixed>
+     */
+    private static function medicinesDue(EloquentCollection $admitted): array
+    {
+        $now = now();
+        $today = $now->toDateString();
+        $ward = $admitted->isEmpty() ? [] : DoseSlots::ward($admitted->loadMissing('bed:id,ward,bed_no,room'), $now, DoseSlots::settings());
+
+        $rows = [];
+        $count = 0;
+        foreach ($admitted->values() as $place => $a) {
+            if (! isset($ward[$a->id])) {
+                continue;
+            }
+            [$detail, $listed, $pressing] = DoseSlots::safely(fn () => self::medicinesOf($ward[$a->id], $today), [self::MEDICINES_NOT_WORKED_OUT, 1, true]);
+            if ($listed === 0) {
+                continue;
+            }
+            $count += $listed;
+            $bed = $a->bed;
+            $rows[] = [
+                // Anything pressing first; then as the bed board lists them: ward, then bed number; no bed yet, last.
+                'order' => [$pressing ? 0 : 1, $bed ? 0 : 1, $bed ? mb_strtolower((string) $bed->ward) : '', $bed ? strlen((string) $bed->bed_no) : 0, $bed ? (string) $bed->bed_no : '', $place],
+                'pressing' => $pressing,
+                'row' => [
+                    'text' => ($bed ? Bed::label($bed->ward, $bed->room, $bed->bed_no) : 'No bed yet').' · '.self::who($a->patient),
+                    'detail' => $detail,
+                    'to' => self::medicineChart($a),
+                ],
+            ];
+        }
+        usort($rows, fn (array $x, array $y) => $x['order'] <=> $y['order']);
+
+        return self::item('medicines_due', 'Medicines due now or overdue',
+            'Due from an hour before the time on the chart, overdue an hour after it (a STAT, 30 minutes after it is written). Overdue means nothing was recorded: check whether it was given before giving it, then record it with the time it was given, or mark it not given with the reason.',
+            '/ipd?view=ward', array_column($rows, 'row'), in_array(true, array_column($rows, 'pressing'), true), $count);
+    }
+
+    /**
+     * One patient's medicines on the line, in this order: STATs still within their 30 minutes, STATs not recorded
+     * after them, STATs held, times overdue, times due now; four of them, then how many more; then the medicines with
+     * no set times, which are never due themselves. Also how many are listed (a STAT held counts), and whether any of
+     * it presses: a time overdue, or a STAT not recorded.
+     *
+     * @param  array<string, mixed>  $bed  one stay from DoseSlots::ward()
+     * @return array{0: string, 1: int, 2: bool}
+     */
+    private static function medicinesOf(array $bed, string $today): array
+    {
+        if ($bed['failed']) {
+            return [self::MEDICINES_NOT_WORKED_OUT, 1, true];
+        }
+        $said = ['stat_due' => [], 'stat_late' => [], 'stat_held' => [], 'overdue' => [], 'due' => []];
+        foreach ($bed['stat'] as $i) {
+            if ($i['state'] === 'not_given') {
+                $said['stat_held'][] = 'STAT not given'.(filled($i['remarks']) ? ' ('.Str::limit((string) $i['remarks'], 60).')' : '').': '.$i['title'].self::besides($i, $today);
+            } elseif ($i['state'] === 'overdue') {
+                $said['stat_late'][] = 'STAT not recorded since '.self::momentAt($i['at'], $today).': '.$i['title'].', check whether it was given'.self::besides($i, $today);
+            } else {
+                $said['stat_due'][] = 'STAT: '.$i['title'].self::besides($i, $today);
+            }
+        }
+        foreach ($bed['overdue'] as $i) {
+            $said['overdue'][] = 'Overdue since '.self::chartTimeAt($i['late_from'], $today).', nothing recorded: '.$i['title'].self::besides($i, $today);
+        }
+        foreach ($bed['due'] as $i) {
+            $said['due'][] = 'Due '.self::chartTimeAt($i['at'], $today).': '.$i['title'].self::besides($i, $today);
+        }
+        $items = array_merge(...array_values($said));
+        if ($items === []) {
+            return ['', 0, false];
+        }
+        $untimed = array_column($bed['untimed'], 'title');
+
+        return [
+            implode(' · ', array_slice($items, 0, 4)).(count($items) > 4 ? ' and '.(count($items) - 4).' more' : '').($untimed !== [] ? ' · Times not set: '.self::names($untimed) : ''),
+            count($items),
+            $said['stat_due'] !== [] || $said['stat_late'] !== [] || $said['overdue'] !== [],
+        ];
+    }
+
+    /**
+     * What is said after a medicine on the line: the same medicine given under another of its orders near this time,
+     * and a course whose last day has gone by while the order still runs.
+     *
+     * @param  array<string, mixed>  $item  one medicine from DoseSlots::ward()
+     */
+    private static function besides(array $item, string $today): string
+    {
+        $other = $item['other_order_dose'] ?? null;
+        $ended = $item['course_ended_on'] ?? null;
+
+        return (is_array($other) ? ' (given '.self::momentAt($other['at'], $today).' under another order, check first)' : '')
+            .($ended ? ' (course ended '.Carbon::parse($ended)->format('j M').', ask the doctor)' : '');
+    }
+
+    /**
+     * For a doctor: medicines written for a number of days whose last day is today or has gone by, while the order
+     * still runs. Nothing stops by itself, so each stays here until a doctor stops it; to go on with it, it is stopped
+     * and written again. A doctor is shown the patients admitted under them; anyone else who approves, all of them.
+     * Pressing once a course has ended.
+     *
+     * @param  Collection<int, Admission>  $admitted
+     * @return array<string, mixed>
+     */
+    private static function coursesEnding(User $user, Collection $admitted): array
+    {
+        $cases = ($user->role === Role::Doctor ? $admitted->where('doctor_id', $user->id) : $admitted)->keyBy('id');
+        $orders = $cases->isEmpty() ? collect() : AdmissionOrder::query()->whereIn('admission_id', $cases->keys()->all())->where('kind', 'medicine')->whereNull('stopped_at')
+            ->whereNotNull('planned_stop_on')->whereDate('planned_stop_on', '<=', today())->orderBy('planned_stop_on')->orderBy('id')->get(['id', 'admission_id', 'title', 'planned_stop_on']);
+        $today = today()->toDateString();
+        $lastDay = fn (AdmissionOrder $o) => $o->planned_stop_on->toDateString();
+
+        return self::item('courses_ending', 'Courses ending',
+            'Medicines written for a number of days whose last day is today or has gone by. Nothing stops by itself: stop each on the medicine chart, or, to go on with it, stop it and write it again.', '/ipd',
+            $cases->filter(fn (Admission $a) => $orders->contains('admission_id', $a->id))->map(fn (Admission $a) => [
+                'text' => "{$a->ipd_no} · ".self::who($a->patient),
+                'detail' => $orders->where('admission_id', $a->id)->groupBy($lastDay)
+                    ->map(fn (Collection $same, string $day) => self::names($same->pluck('title')).' · '.($day === $today ? 'last day today' : 'course ended '.Carbon::parse($day)->format('j M').', still running'))->implode('; '),
+                'to' => self::medicineChart($a),
+            ]), $orders->contains(fn (AdmissionOrder $o) => $lastDay($o) < $today), $orders->count());
+    }
+
+    /**
+     * For a doctor: the orders they gave by telephone that are still to be confirmed. The same rule as the Confirm
+     * button (AdmissionOrder::toConfirmBy): only the doctor each names, while they may approve IPD work. Listed for a
+     * patient still in, however old the order, and for one sent home in the last DAYS days, since the countersign is
+     * still owed. One row for each patient, naming the medicines and who took them down when.
+     *
+     * @return array<string, mixed>
+     */
+    private static function telephoneOrders(User $user): array
+    {
+        $stays = Admission::query()->where(fn ($q) => $q->where('status', 'admitted')->orWhere('discharged_at', '>=', today()->subDays(self::DAYS)))->select('id');
+        $orders = AdmissionOrder::query()->toConfirmBy($user)->whereIn('admission_id', $stays)
+            ->with(['orderer:id,name', 'admission:id,ipd_no,patient_id', 'admission.patient:id,uhid,title,name'])->orderBy('started_at')->orderBy('id')->get();
+        $today = today()->toDateString();
+
+        return self::item('telephone_orders', 'Telephone orders to confirm', 'Orders you gave by telephone, written on the medicine chart by the ward and marked T.O. Check each and confirm it there.', '/ipd',
+            $orders->groupBy('admission_id')->map(fn (Collection $same) => [
+                'text' => "{$same->first()->admission->ipd_no} · ".self::who($same->first()->admission->patient),
+                // Who took each down, and when: "Inj X, Tab Y · taken by Sample Nurse, 9:40 PM".
+                'detail' => $same->groupBy(fn (AdmissionOrder $o) => $o->ordered_by.'|'.$o->started_at?->format('Y-m-d H:i'))
+                    ->map(fn (Collection $taken) => self::names($taken->pluck('title')).' · taken by '.($taken->first()->orderer?->name ?? 'someone')
+                        .($taken->first()->started_at ? ', '.self::momentAt($taken->first()->started_at->format('Y-m-d H:i'), $today) : ''))->implode('; '),
+                'to' => self::medicineChart($same->first()->admission),
+            ]), false, $orders->count());
+    }
+
+    /** Where a case opens at its medicine chart. */
+    private static function medicineChart(Admission $a): string
+    {
+        return "/ipd/{$a->id}?tab=charts&part=medicines";
+    }
+
+    /**
+     * Up to four names, then how many more: "Inj X, Tab Y, Syp Z, Tab W and 2 more".
+     *
+     * @param  iterable<string>  $names
+     */
+    private static function names(iterable $names): string
+    {
+        $names = collect($names)->values();
+
+        return $names->take(4)->implode(', ').($names->count() > 4 ? ' and '.($names->count() - 4).' more' : '');
+    }
+
+    /** A time on the medicine chart as it is said: "10 AM", "2:30 PM", "12 noon"; "yesterday 11 PM" when it is not today. */
+    private static function chartTimeAt(string $at, string $today): string
+    {
+        $at = Carbon::parse($at);
+        [$hours, $minutes] = [(int) $at->format('G'), (int) $at->format('i')];
+        $clock = match (true) {
+            $minutes === 0 && $hours === 0 => '12 midnight',
+            $minutes === 0 && $hours === 12 => '12 noon',
+            default => $at->format($minutes === 0 ? 'g A' : 'g:i A'),
+        };
+
+        return self::dayBefore($at, $today).$clock;
+    }
+
+    /** A moment as it is said: "9:45 AM"; "yesterday 11:40 PM", or "27 Nov 9:45 AM", when it is not today. */
+    private static function momentAt(string $at, string $today): string
+    {
+        $at = Carbon::parse($at);
+
+        return self::dayBefore($at, $today).$at->format('g:i A');
+    }
+
+    /** "yesterday " or "27 Nov " before a time that is not today; nothing before one that is. */
+    private static function dayBefore(Carbon $at, string $today): string
+    {
+        $day = $at->toDateString();
+        if ($day === $today) {
+            return '';
+        }
+
+        return $day === Carbon::parse($today)->subDay()->toDateString() ? 'yesterday ' : $at->format('j M').' ';
     }
 
     /** The day's accounts, the staff office, and the person's own attendance. */
