@@ -1551,7 +1551,16 @@ td strong { font-weight: 650; }
 
 /* ---- The doctor's visit pad: a header that stays put, and a bar to jump between its parts ---- */
 .pad-head { position: sticky; top: var(--bar-h); z-index: 6; margin: -20px -20px 14px; padding: 14px 20px 0; background: var(--surface); border-bottom: 1px solid var(--border); border-radius: 14px 14px 0 0; box-shadow: 0 6px 12px -8px var(--shadow); }
-.pad-head .toolbar { margin-bottom: 10px; gap: 10px; }
+.pad-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'back who acts' 'back info end'; grid-gap: 4px 12px; align-items: center; margin-bottom: 8px; }
+.pad-back { grid-area: back; align-self: start; }
+.pad-who { grid-area: who; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+.pad-who h1 { margin: 0; }
+.pad-acts, .pad-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.pad-acts { grid-area: acts; }
+.pad-end { grid-area: end; align-self: start; }
+.pad-info { grid-area: info; margin: 0; font-size: 0.9rem; line-height: 1.5; }
+.pad-info span { white-space: nowrap; }
+.nowrap { white-space: nowrap; }
 .pad-head h1 small { font-size: 0.95rem; font-weight: 500; }
 .save-state { font-size: 0.85rem; color: var(--ok); white-space: nowrap; }
 .save-state.unsaved { color: var(--warn); font-weight: 600; }
@@ -1562,14 +1571,36 @@ td strong { font-weight: 650; }
 .pad-jump button.filled { color: var(--text); font-weight: 600; }
 .pad-jump button.filled::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--ok); vertical-align: 2px; }
 .pad-jump button.here { color: var(--brand-dark); border-bottom-color: var(--brand); background: var(--brand-soft); }
-.pad-section { scroll-margin-top: calc(var(--bar-h) + 150px); }
+/* All the parts on show: the bar takes a second line when they do not fit, instead of hiding the last ones off the edge. */
+@media screen and (min-width: 701px) { .pad-jump { flex-wrap: wrap; overflow-x: visible; } }
+/* A jump lands a part just under the pad's header, whose height the pad measures (--pad-head-h). */
+.pad-section { scroll-margin-top: calc(var(--bar-h) + var(--pad-head-h, 150px) + 8px); }
 .pad-section:empty { display: none; }
 @media screen and (max-width: 700px) {
   :root { --bar-h: 52px; }
   /* On a phone the header would take half the screen, so it scrolls away and only the jump bar stays. */
   .pad-head { display: contents; }
+  .pad-top { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'back who' 'info info' 'acts end'; margin-bottom: 12px; }
+  .pad-back { align-self: center; }
+  .pad-acts { justify-content: flex-start; align-self: start; }
+  .pad-info span { white-space: normal; }
   .pad-jump { position: sticky; top: var(--bar-h); z-index: 6; background: var(--surface); margin: 0 -12px 10px; padding: 0 8px; border-bottom: 1px solid var(--border); box-shadow: 0 6px 10px -8px var(--shadow); }
   .pad-section { scroll-margin-top: calc(var(--bar-h) + 56px); }
+}
+
+/* ---- Hospital setup: its parts in groups down the left, the open part beside them; a choice box on a phone ---- */
+.setup-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); grid-gap: 0 24px; align-items: start; }
+.setup-nav { grid-row: 1 / span 2; position: sticky; top: calc(var(--bar-h) + 16px); padding-right: 12px; border-right: 1px solid var(--border); }
+.setup-group { display: flex; flex-direction: column; margin-bottom: 14px; }
+.setup-group-name { margin: 0 0 4px 13px; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.setup-nav button { font: inherit; font-size: 0.92rem; text-align: left; padding: 7px 10px; border: 0; border-left: 3px solid transparent; border-radius: 0 8px 8px 0; background: none; color: var(--text); cursor: pointer; }
+.setup-nav button:hover { background: var(--hover); }
+.setup-nav button.active { border-left-color: var(--brand); background: var(--brand-soft); color: var(--brand-dark); font-weight: 700; }
+.setup-pick { display: none; }
+@media screen and (max-width: 760px) {
+  .setup-layout { grid-template-columns: minmax(0, 1fr); }
+  .setup-nav { display: none; }
+  .setup-pick { display: flex; margin-bottom: 14px; }
 }
 
 /* ---- Front desk: filters in labelled groups, money due at a glance, one-click arrival ---- */

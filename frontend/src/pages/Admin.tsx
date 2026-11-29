@@ -15,22 +15,17 @@ import { ConsentWordingSetup } from './ConsentWordingSetup'
 import { canLeave } from '../unsaved'
 import type { BillingPreferences, Clinic, PatientMerge, ReferralDoctor } from '../types'
 import { ask } from '../questions'
+import { useKeptInAddress } from '../rangeInAddress'
 
 type Tab = 'clinic' | 'billing' | 'forms' | 'wording' | 'department' | 'payer' | 'vendor' | 'by' | 'to' | 'merge' | 'reading' | 'backups'
-const TABS: [Tab, string][] = [
-  ['clinic', 'Clinic details'],
-  ['billing', 'Billing preferences'],
-  ['forms', 'Forms'],
-  ['wording', 'Consent wording'],
-  ['department', 'Departments'],
-  ['payer', 'Insurers and payers'],
-  ['vendor', 'Vendors'],
-  ['by', 'Doctors who refer to us'],
-  ['to', 'Doctors we refer to'],
-  ['merge', 'Merge patients'],
-  ['reading', 'Reading scanned papers'],
-  ['backups', 'Backups'],
+/** The parts of setup in the groups they are listed under, down the left of the page (a choice box on a phone). */
+const GROUPS: [string, [Tab, string][]][] = [
+  ['The hospital', [['clinic', 'Clinic details'], ['billing', 'Billing preferences'], ['department', 'Departments']]],
+  ['Papers and forms', [['forms', 'Forms'], ['wording', 'Consent wording'], ['reading', 'Reading scanned papers']]],
+  ['People and payers', [['by', 'Doctors who refer to us'], ['to', 'Doctors we refer to'], ['payer', 'Insurers and payers'], ['vendor', 'Vendors']]],
+  ['Records', [['merge', 'Merge patients'], ['backups', 'Backups']]],
 ]
+const TABS: [Tab, string][] = GROUPS.reduce<[Tab, string][]>((all, [, parts]) => all.concat(parts), [])
 
 /** The hospital's name, address, logo and the lines printed on every document. */
 function ClinicDetails() {
@@ -909,9 +904,15 @@ export function Admin() {
   // A link such as /admin?tab=backups opens straight on that tab.
   const [params] = useSearchParams()
   const [tab, setTab] = useState<Tab>(() => (TABS.some(([key]) => key === params.get('tab')) ? (params.get('tab') as Tab) : 'clinic'))
-  const tabs = TABS.filter(([key]) => key !== 'backups' || user?.role === 'admin')
+  // Backups are for the admin alone.
+  const shown = (key: Tab) => key !== 'backups' || user?.role === 'admin'
+  const groups = GROUPS.map(([name, parts]) => [name, parts.filter(([key]) => shown(key))] as const).filter(([, parts]) => parts.length > 0)
   // Each tab asks for its own list when it is opened; until that comes, its "nothing yet" line reads "Loading…".
   const loading = usePartLoading(tab)
+  // The part open is kept in the address, so a refresh or Back comes back to it.
+  useKeptInAddress({ tab: tab === 'clinic' ? '' : tab })
+  // A part with wording not yet saved (the consent wording) asks before it is closed for another.
+  const choose = (key: Tab) => tab !== key && canLeave() && setTab(key)
 
   return (
     <>
@@ -920,14 +921,33 @@ export function Admin() {
       <div className="toolbar">
         <h1>Hospital setup</h1>
       </div>
-      <div className="tabs flush gap-bottom">
-        {tabs.map(([key, label]) => (
-          // A tab with wording not yet saved (the consent wording) asks before it is closed for another.
-          <button key={key} className={tab === key ? 'active' : ''} onClick={() => tab !== key && canLeave() && setTab(key)}>
-            {label}
-          </button>
-        ))}
-      </div>
+      <div className="setup-layout">
+        <nav className="setup-nav" aria-label="Parts of setup">
+          {groups.map(([name, parts]) => (
+            <div key={name} className="setup-group">
+              <span className="setup-group-name">{name}</span>
+              {parts.map(([key, label]) => (
+                <button key={key} type="button" className={tab === key ? 'active' : ''} aria-current={tab === key ? 'page' : undefined} onClick={() => choose(key)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          ))}
+        </nav>
+        <label className="setup-pick field">
+          <span className="field-label">Part of setup</span>
+          <select value={tab} onChange={(e) => choose(e.target.value as Tab)}>
+            {groups.map(([name, parts]) => (
+              <optgroup key={name} label={name}>
+                {parts.map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </label>
       <div className={loading ? 'first-load' : undefined} aria-busy={loading}>
         {tab === 'clinic' && <ClinicDetails />}
         {tab === 'billing' && <BillingPrefs />}
@@ -938,6 +958,7 @@ export function Admin() {
         {tab === 'merge' && <MergePatients />}
         {tab === 'reading' && <ReadingSetup />}
         {tab === 'backups' && <Backups />}
+      </div>
       </div>
     </section>
     </>
