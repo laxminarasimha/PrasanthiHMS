@@ -54,7 +54,7 @@ export function leaveThen(action: () => void) {
 
 /**
  * The same question answered at once, in the browser's own box, for a screen that still needs a yes or no on the spot
- * (the IPD case's tabs, until they move to leaveThen). True if there is nothing to lose, or the person agrees to lose it.
+ * (the IPD notes' Cancel, until it moves to leaveThen). True if there is nothing to lose, or the person agrees to lose it.
  */
 export function canLeave(): boolean {
   if (!warning) return true

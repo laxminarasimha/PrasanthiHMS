@@ -1,7 +1,9 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AskHost } from '../../components/AskHost'
 import type { Admission } from '../../types'
+import { setUnsaved } from '../../unsaved'
 import { IpdCase } from './IpdCase'
 
 const get = vi.fn()
@@ -18,6 +20,8 @@ vi.mock('./AdmissionPapersCard', () => ({ AdmissionPapersCard: () => null }))
 afterEach(() => {
   cleanup()
   get.mockReset()
+  setUnsaved(null)
+  vi.restoreAllMocks()
 })
 
 const nurse = { id: 9, name: 'Sample Nurse', role: 'nurse', can_ipd: true, can_chart_ipd: true, can_consult: true, can_front_desk: true }
@@ -86,6 +90,7 @@ const openCase = (address: string, cases: Record<string, Promise<{ data: Admissi
           }
         />
       </Routes>
+      <AskHost />
     </MemoryRouter>,
   )
 }
@@ -135,5 +140,35 @@ describe('which tab a case opens at', () => {
     expect(screen.queryByRole('button', { name: 'Charts' })).toBeNull()
     expect(screen.queryByText('Chart of case 7')).toBeNull()
     expect(screen.getByRole('button', { name: 'Bill' }).className).toBe('active')
+  })
+})
+
+describe('moving between the case’s tabs', () => {
+  it('asks in the app’s own box when something typed would be lost, and moves only on "leave"', async () => {
+    user = nurse
+    openCase('/ipd/7', { '/ipd/admissions/7': Promise.resolve({ data: stay(7, 'Seven Sample') }) })
+    expect(await screen.findByText('Chart of case 7')).toBeTruthy()
+    // A note being written on another part of the case, say.
+    setUnsaved('This note is not saved yet. Leave without saving it?')
+    const browser = vi.spyOn(window, 'confirm')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Bill' }))
+    expect(await screen.findByText('Leave without saving it?')).toBeTruthy()
+    expect(screen.getByText('This note is not saved yet.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Stay here' }))
+    await waitFor(() => expect(screen.queryByText('Leave without saving it?')).toBeNull())
+    expect(screen.getByRole('button', { name: 'Charts' }).className).toBe('active')
+    expect(screen.getByTestId('where').textContent).toBe('/ipd/7')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Bill' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Leave without saving' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Bill' }).className).toBe('active'))
+    expect(screen.getByTestId('where').textContent).toBe('/ipd/7?tab=bill')
+    expect(browser).not.toHaveBeenCalled()
+
+    // Nothing left to lose: the next tab opens at once.
+    fireEvent.click(screen.getByRole('button', { name: 'Charts' }))
+    expect(screen.getByRole('button', { name: 'Charts' }).className).toBe('active')
+    expect(screen.queryByText('Leave without saving it?')).toBeNull()
   })
 })

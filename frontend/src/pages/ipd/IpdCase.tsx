@@ -4,7 +4,7 @@ import { IpdCharts } from './IpdCharts'
 import { HealthSummary } from '../../components/HealthSummary'
 import { Link, useParams } from 'react-router-dom'
 import { api, fieldErrors } from '../../api'
-import { canLeave } from '../../unsaved'
+import { leaveThen } from '../../unsaved'
 import { useAuth } from '../../auth'
 import { useChoiceInAddress } from '../../rangeInAddress'
 import { mayDateBack } from '../../earlierDay'
@@ -266,30 +266,30 @@ export function IpdCase() {
         </dl>
 
         <div className="tabs flush gap-bottom">
-          <button className={tab === 'bill' ? 'active' : ''} onClick={() => canLeave() && setTab('bill')}>
+          <button className={tab === 'bill' ? 'active' : ''} onClick={() => leaveThen(() => setTab('bill'))}>
             Bill
           </button>
-          <button className={tab === 'notes' ? 'active' : ''} onClick={() => canLeave() && setTab('notes')}>
+          <button className={tab === 'notes' ? 'active' : ''} onClick={() => leaveThen(() => setTab('notes'))}>
             Notes
           </button>
           {charts && (
-            <button className={tab === 'charts' ? 'active' : ''} onClick={() => canLeave() && setTab('charts')}>
+            <button className={tab === 'charts' ? 'active' : ''} onClick={() => leaveThen(() => setTab('charts'))}>
               Charts
             </button>
           )}
-          <button className={tab === 'consultants' ? 'active' : ''} onClick={() => canLeave() && setTab('consultants')} title="The consultants who came to see this patient">
+          <button className={tab === 'consultants' ? 'active' : ''} onClick={() => leaveThen(() => setTab('consultants'))} title="The consultants who came to see this patient">
             Consultants
           </button>
-          <button className={tab === 'summary' ? 'active' : ''} onClick={() => canLeave() && setTab('summary')}>
+          <button className={tab === 'summary' ? 'active' : ''} onClick={() => leaveThen(() => setTab('summary'))}>
             Discharge summary
           </button>
-          <button className={tab === 'results' ? 'active' : ''} onClick={() => canLeave() && setTab('results')}>
+          <button className={tab === 'results' ? 'active' : ''} onClick={() => leaveThen(() => setTab('results'))}>
             Investigations
           </button>
-          <button className={tab === 'files' ? 'active' : ''} onClick={() => canLeave() && setTab('files')}>
+          <button className={tab === 'files' ? 'active' : ''} onClick={() => leaveThen(() => setTab('files'))}>
             Papers
           </button>
-          <button className={tab === 'forms' ? 'active' : ''} onClick={() => canLeave() && setTab('forms')}>
+          <button className={tab === 'forms' ? 'active' : ''} onClick={() => leaveThen(() => setTab('forms'))}>
             Forms
           </button>
         </div>
@@ -875,7 +875,7 @@ export function IpdCase() {
               </div>
               <p className="muted small">
                 Write the discharge summary on the{' '}
-                <button type="button" className="link" onClick={() => canLeave() && setTab('summary')}>
+                <button type="button" className="link" onClick={() => leaveThen(() => setTab('summary'))}>
                   Discharge summary
                 </button>{' '}
                 tab, before or after closing the case.
@@ -928,7 +928,7 @@ export function IpdCase() {
                   <TextField label="Why it is being corrected" required value={leftAt.reason} onChange={(v) => setLeftAt((f) => f && { ...f, reason: v })} placeholder="Typed wrongly at discharge" />
                 </Popup>
               )}
-              <button type="button" className="btn ghost" onClick={() => canLeave() && setTab('summary')}>
+              <button type="button" className="btn ghost" onClick={() => leaveThen(() => setTab('summary'))}>
                 Open the discharge summary
               </button>
               {user?.can_approve_ipd && (
