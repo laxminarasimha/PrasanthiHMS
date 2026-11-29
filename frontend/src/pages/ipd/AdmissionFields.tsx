@@ -83,7 +83,10 @@ type AttendantProps = {
   prefix?: string
 }
 
-/** The attendant or next of kin for the stay: name, phone, how they are related, and their address when it is not the patient's. */
+/**
+ * The attendant or next of kin for the stay: name, phone, how they are related, and their address when it is not the
+ * patient's. Where nobody has been asked about the address yet, the box starts unticked and says so.
+ */
 export function AttendantFields({ value, onChange, patientAddress, errors, prefix = '' }: AttendantProps) {
   const set = (change: Partial<AttendantValue>) => onChange({ ...value, ...change })
   return (
@@ -104,15 +107,28 @@ export function AttendantFields({ value, onChange, patientAddress, errors, prefi
         </div>
       )}
       <label className="check two-line span-2">
-        <input type="checkbox" checked={value.sameAddress} onChange={(e) => set({ sameAddress: e.target.checked })} />
+        <input type="checkbox" checked={value.sameAddress === true} onChange={(e) => set({ sameAddress: e.target.checked })} />
         <span>
           Lives at the patient’s address
+          {value.sameAddress === null && (
+            <>
+              {' '}
+              <span className="pill warn">Not asked yet</span>
+            </>
+          )}
           <small className="muted block">{patientAddress.trim() || 'No address on the patient’s record yet'}</small>
         </span>
       </label>
-      {!value.sameAddress && (
+      {value.sameAddress !== true && (
         <div className="span-2">
-          <TextField label="Attendant’s address" maxLength={255} value={value.address} onChange={(v) => set({ address: v })} error={errors[`${prefix}attendant_address`]} />
+          {/* An address typed in answers the question: they live elsewhere. */}
+          <TextField
+            label="Attendant’s address"
+            maxLength={255}
+            value={value.address}
+            onChange={(v) => set({ address: v, sameAddress: value.sameAddress === null && v.trim() ? false : value.sameAddress })}
+            error={errors[`${prefix}attendant_address`]}
+          />
         </div>
       )}
     </>

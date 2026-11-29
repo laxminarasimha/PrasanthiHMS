@@ -221,6 +221,7 @@ export function PatientDocuments({ patient, canIssue, appointmentId, admissionId
             <tbody>
               {docs.map((d) => {
                 // An admission paper prints with the admission pages it belongs to, and is cancelled on the IPD case.
+                // Those pages carry the stay's papers in force, so a cancelled one opens on its own, marked cancelled.
                 const paper = isPaper(d.kind)
                 return (
                   <tr key={d.id} className={`static ${d.cancelled_at ? 'not-here' : ''}`}>
@@ -239,7 +240,7 @@ export function PatientDocuments({ patient, canIssue, appointmentId, admissionId
                       <small className="muted block">{paper ? d.issuer?.name : d.doctor?.name}</small>
                     </td>
                     <td className="num actions">
-                      <a className="link" href={paper && d.admission_id ? `/ipd/${d.admission_id}/admission-pages/print` : `/documents/${d.id}/print`} target="_blank" rel="noreferrer">
+                      <a className="link" href={paper && d.admission_id && !d.cancelled_at ? `/ipd/${d.admission_id}/admission-pages/print` : `/documents/${d.id}/print`} target="_blank" rel="noreferrer">
                         Print
                       </a>
                       {paper
