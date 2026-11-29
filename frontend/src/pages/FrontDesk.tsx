@@ -1,7 +1,7 @@
 import { FrontDeskTabs } from '../components/FrontDeskTabs'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLoadOnChange } from '../loading'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import { AppointmentForm } from '../components/AppointmentForm'
 import { BillPanel } from '../components/BillPanel'
@@ -15,14 +15,16 @@ import type { Appointment, AppointmentStatus, Doctor, FollowUp, LabCatalogueTest
 import { PatientLink } from '../components/PatientLink'
 import { DoctorLink } from '../components/DoctorLink'
 import { FromApp } from '../components/FromApp'
+import { dayIn, useKeptInAddress } from '../rangeInAddress'
 
 type DayList = { data: Appointment[]; counts: Partial<Record<AppointmentStatus, number>> }
 type Department = 'all' | 'appointment' | 'lab' | 'other'
 type Panel =
   | { kind: 'new'; preset?: { patient: Appointment['patient']; doctorId: string; date: string } }
   | { kind: 'followups' }
-  | { kind: 'charge'; patient: { id: number; name: string; uhid: string }; appointmentId?: number; doctor?: string; advised?: string }
-  | { kind: 'bill'; billId: number }
+  /** A bill's charges and a bill by itself open as windows; opened from the day's bills, closing goes back to them (back). */
+  | { kind: 'charge'; patient: { id: number; name: string; uhid: string }; appointmentId?: number; doctor?: string; advised?: string; back?: Panel }
+  | { kind: 'bill'; billId: number; back?: Panel }
   /** Everything billed to one patient on the day shown, in a window over the list. */
   | { kind: 'day'; patient: { id: number; name: string; uhid: string }; appointmentId?: number; doctor?: string }
   | { kind: 'walkin' }
@@ -44,11 +46,13 @@ function BillChip({ label, total, due, movedToIpd, onOpen }: { label?: string; t
 }
 
 export function FrontDesk() {
-  const [date, setDate] = useState(today())
-  const [status, setStatus] = useState<AppointmentStatus | ''>('')
-  const [department, setDepartment] = useState<Department>('all')
-  const [doctorId, setDoctorId] = useState('')
-  const [query, setQuery] = useState('')
+  // The day, filters and search open as the address has them, so Back from a patient and a refresh keep the view.
+  const [params] = useSearchParams()
+  const [date, setDate] = useState(() => dayIn(params) ?? today())
+  const [status, setStatus] = useState<AppointmentStatus | ''>(() => (STATUSES as string[]).indexOf(params.get('status') ?? '') >= 0 ? (params.get('status') as AppointmentStatus) : '')
+  const [department, setDepartment] = useState<Department>(() => DEPARTMENTS.find(([key]) => key === params.get('kind'))?.[0] ?? 'all')
+  const [doctorId, setDoctorId] = useState(() => params.get('doctor') ?? '')
+  const [query, setQuery] = useState(() => params.get('q') ?? '')
   const [list, setList] = useState<DayList | null>(null)
   const [walkIns, setWalkIns] = useState<WalkInBill[]>([])
   const [followUps, setFollowUps] = useState<FollowUp[]>([])
@@ -65,14 +69,15 @@ export function FrontDesk() {
   const [panel, setPanel] = useState<Panel>(() => (asked?.book ? { kind: 'new', preset: { patient: asked.book, doctorId: '', date: today() } } : asked?.bill ? { kind: 'charge', patient: asked.bill } : null))
   useEffect(() => {
     // Asked once: a refresh or coming back does not open the panel again.
-    if (asked) navigate(location.pathname, { replace: true, state: null })
-  }, [asked, navigate, location.pathname])
+    if (asked) navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null })
+  }, [asked, navigate, location.pathname, location.search])
   const [menu, setMenu] = useState<number | null>(null)
   const [menuAt, setMenuAt] = useState({ top: 0, left: 0 })
   const [notice, setNotice] = useState('')
   const [walkInPatient, setWalkInPatient] = useState<Patient | null>(null)
   // Show only the people who still owe money.
-  const [duesOnly, setDuesOnly] = useState(false)
+  const [duesOnly, setDuesOnly] = useState(() => params.get('dues') === '1')
+  useKeptInAddress({ day: date === today() ? '' : date, doctor: doctorId, kind: department === 'all' ? '' : department, status, dues: duesOnly ? '1' : '', q: query })
   // The time the list was last fetched: waiting times are counted up to it.
   const [asOf, setAsOf] = useState(0)
   const filterBox = useRef<HTMLInputElement>(null)
@@ -194,9 +199,9 @@ export function FrontDesk() {
     return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`
   }
 
-  // A bill, its charges, the follow-ups or a patient's papers sit beside the list and take part of its width. Every
-  // other step opens in a window over the list, which keeps its full width behind it.
-  const beside = panel !== null && ['bill', 'charge', 'followups', 'attachments'].indexOf(panel.kind) >= 0
+  // The follow-ups or a patient's papers sit beside the list and take part of its width. Every other step, a bill and
+  // its charges included, opens in a window over the list, which keeps its full width behind it.
+  const beside = panel !== null && ['followups', 'attachments'].indexOf(panel.kind) >= 0
   const tools = (
     <>
       <button className="btn ghost small-btn" onClick={load} title="Refresh">
@@ -506,9 +511,10 @@ export function FrontDesk() {
           key={panel.billId}
           billId={panel.billId}
           services={services}
-          onClose={() => setPanel(null)}
+          as="popup"
+          onClose={() => setPanel(panel.back ?? null)}
           onChange={load}
-          onAnotherBill={(bill) => open({ kind: 'charge', patient: bill.patient, appointmentId: bill.appointment?.id, doctor: bill.appointment?.doctor?.name })}
+          onAnotherBill={(bill) => open({ kind: 'charge', patient: bill.patient, appointmentId: bill.appointment?.id, doctor: bill.appointment?.doctor?.name, back: panel.back })}
         />
       )}
       {panel?.kind === 'day' && (
@@ -518,8 +524,8 @@ export function FrontDesk() {
           date={date}
           onClose={() => setPanel(null)}
           onChange={load}
-          onOpenBill={(billId) => open({ kind: 'bill', billId })}
-          onAdd={() => open({ kind: 'charge', patient: panel.patient, appointmentId: panel.appointmentId, doctor: panel.doctor })}
+          onOpenBill={(billId) => open({ kind: 'bill', billId, back: panel })}
+          onAdd={() => open({ kind: 'charge', patient: panel.patient, appointmentId: panel.appointmentId, doctor: panel.doctor, back: panel })}
         />
       )}
       {panel?.kind === 'charge' && (
@@ -533,9 +539,10 @@ export function FrontDesk() {
           services={services}
           tests={labTests.filter((t) => t.is_active !== false)}
           packages={labPackages.filter((p) => p.is_active !== false)}
-          onClose={() => setPanel(null)}
+          as="popup"
+          onClose={() => setPanel(panel.back ?? null)}
           onChange={load}
-          onOpenBill={(billId) => open({ kind: 'bill', billId })}
+          onOpenBill={(billId) => open({ kind: 'bill', billId, back: panel.back })}
         />
       )}
       {panel?.kind === 'followups' && (

@@ -12,6 +12,8 @@ import { clock, longDate, rupees, settlement, STAGE_CLASS, STAGE_LABEL, today } 
 import { earliestStep, STEP_CLASS, STEP_LABEL, stepOf, STEPS, type Step } from './labSteps'
 import type { LabCatalogueTest, LabOrder, LabPackage, LabSettings, Service } from '../types'
 import { testLabel } from '../labName'
+import { useSearchParams } from 'react-router-dom'
+import { dayIn, useKeptInAddress } from '../rangeInAddress'
 
 /** `day` is the window with all of one patient's orders of a day; its key names the patient and the day. */
 type Panel = { kind: 'new' } | { kind: 'results'; orderId: number } | { kind: 'bill'; billId: number } | { kind: 'day'; key: string } | null
@@ -22,24 +24,25 @@ const span = (minutes: number) => (minutes < 60 ? `${minutes} min` : minutes < 1
 export function Lab() {
   const { user } = useAuth()
   const canRun = Boolean(user?.can_run_lab)
-  const [date, setDate] = useState(today())
-  const [query, setQuery] = useState('')
+  // The day, search and step open as the address has them, so Back from a patient and a refresh keep the view.
+  const [params] = useSearchParams()
+  const [date, setDate] = useState(() => dayIn(params) ?? today())
+  const [query, setQuery] = useState(() => params.get('q') ?? '')
   const [orders, setOrders] = useState<LabOrder[] | null>(null)
   const [tests, setTests] = useState<LabCatalogueTest[]>([])
   const [services, setServices] = useState<Service[]>([])
   const [packages, setPackages] = useState<LabPackage[]>([])
   const [settings, setSettings] = useState<LabSettings | null>(null)
   const approval = Boolean(settings?.approval_required)
-  const [step, setStep] = useState<Step | ''>('')
+  const [step, setStep] = useState<Step | ''>(() => ((STEPS as string[]).indexOf(params.get('step') ?? '') >= 0 ? (params.get('step') as Step) : ''))
   // Opened from an order number elsewhere (/lab?open=ID): that order's results, once.
   const [panel, setPanel] = useState<Panel>(() => {
     const asked = Number(new URLSearchParams(window.location.search).get('open'))
     return asked > 0 ? { kind: 'results', orderId: asked } : null
   })
   const [notice, setNotice] = useState('')
-  useEffect(() => {
-    if (window.location.search.includes('open=')) window.history.replaceState(null, '', window.location.pathname)
-  }, [])
+  // "open" is asked once and then taken out of the address, so a refresh does not open the order again.
+  useKeptInAddress({ open: '', day: date === today() ? '' : date, q: query, step })
   const [busy, setBusy] = useState(0)
   // The time the list was last fetched: waiting times are counted up to it.
   const [asOf, setAsOf] = useState(0)

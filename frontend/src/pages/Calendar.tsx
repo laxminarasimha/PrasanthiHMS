@@ -12,6 +12,7 @@ import { STATUS_LABELS, clock, today } from '../format'
 import type { Appointment, CalendarSettings, Doctor, DoctorBlock, Service } from '../types'
 import { DoctorLink } from '../components/DoctorLink'
 import { FromApp } from '../components/FromApp'
+import { dayIn, useKeptInAddress } from '../rangeInAddress'
 
 type View = 'day' | 'week'
 type Column = { key: string; title: string; sub?: string; date: string; doctorId: string; today: boolean }
@@ -178,11 +179,13 @@ export function Calendar() {
   const navigate = useNavigate()
   // For the desk a tap on a booking changes or moves it. A doctor's tap opens the patient's visit pad instead.
   const toPad = user?.role === 'doctor' && Boolean(user.can_consult)
-  const [view, setView] = useState<View>('day')
-  const [date, setDate] = useState(today())
-  // Opened from a doctor's card: that doctor's calendar.
+  // Opened from a doctor's card: that doctor's calendar. The day, the week or day view and the doctor are kept in the
+  // address, so Back from a patient and a refresh keep the view.
   const [params] = useSearchParams()
+  const [view, setView] = useState<View>(() => (params.get('view') === 'week' ? 'week' : 'day'))
+  const [date, setDate] = useState(() => dayIn(params) ?? today())
   const [doctorId, setDoctorId] = useState(() => params.get('doctor') ?? '')
+  useKeptInAddress({ view: view === 'week' ? 'week' : '', day: date === today() ? '' : date, doctor: doctorId })
   const [doctors, setDoctors] = useState<Doctor[]>([])
   const [services, setServices] = useState<Service[]>([])
   const [settings, setSettings] = useState<CalendarSettings | null>(null)
@@ -466,7 +469,7 @@ export function Calendar() {
           }}
         />
       )}
-      {panel?.kind === 'bill' && <BillPanel key={panel.billId} billId={panel.billId} services={services} onClose={() => setPanel(null)} onChange={load} onAnotherBill={() => setPanel(null)} />}
+      {panel?.kind === 'bill' && <BillPanel key={panel.billId} billId={panel.billId} services={services} as="popup" onClose={() => setPanel(null)} onChange={load} onAnotherBill={() => setPanel(null)} />}
       {panel?.kind === 'leave' && (
         <LeavePanel
           key={`${panel.date} ${panel.doctorId}`}
