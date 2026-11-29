@@ -14,7 +14,19 @@ import { ChoiceChips } from '../../components/ChoiceChips'
 import { ReferredBy } from '../../components/ReferredBy'
 import { useNotice } from '../../notices'
 import { AttendantFields, PaymentChoice } from './AdmissionFields'
-import { LANGUAGES, NO_ATTENDANT, NO_PAY, attendantFields, declarationBody, type AttendantValue, type PaperLanguage, type PayAnswer } from './admissionPapers'
+import {
+  ADDRESS_NEEDED,
+  LANGUAGES,
+  NO_ATTENDANT,
+  NO_PAY,
+  addressMissing,
+  attendantFields,
+  declarationBody,
+  sameAddressAnswer,
+  type AttendantValue,
+  type PaperLanguage,
+  type PayAnswer,
+} from './admissionPapers'
 
 const FILTERS = ['admitted', 'discharged', 'lama', 'dama', 'absconded', 'died', 'all']
 /** Medico-legal case: asked of every admission, and never taken as "No" when it was not answered. */
@@ -174,6 +186,8 @@ export function Ipd() {
     if (!mlc) missing.is_mlc = 'Say whether this is a medico-legal case (MLC).'
     if (pay.payment === 'insurance' && !pay.name.trim()) missing['declaration.insurer'] = 'Name the insurance company or TPA, as on the policy.'
     if (pay.payment === 'company' && !pay.name.trim()) missing['declaration.company'] = 'Name the company the patient is on credit with.'
+    // Unticked with nothing written would be saved as neither the patient's address nor one of their own.
+    if (addressMissing(attendant)) missing.attendant_address = ADDRESS_NEEDED
     if (Object.keys(missing).length > 0) {
       setErrors(missing)
       return
@@ -195,6 +209,8 @@ export function Ipd() {
         attendant_relation: stay.attendant_relation || null,
         // Nothing while "Lives at the patient's address" is ticked: the patient's own address is printed for them.
         attendant_address: stay.attendant_address || null,
+        // The tick itself, so the pages know it was asked: null only when no attendant is named.
+        attendant_same_address: sameAddressAnswer(attendant),
         // Left empty, the department is the doctor's own; it is never copied in.
         department: form.department.trim() || null,
         referred_by: form.referred_by.trim() || null,

@@ -11,8 +11,10 @@ import { ATTENDANT_RELATIONS, asChoices, toParticulars, type ParticularKey, type
 import type { AdminEntry, Admission, PaperKind } from '../../types'
 import { AttendantFields, PaymentChoice } from './AdmissionFields'
 import {
+  ADDRESS_NEEDED,
   LANGUAGES,
   NO_PAY,
+  addressMissing,
   attendantFields,
   attendantOf,
   changedOnly,
@@ -23,6 +25,7 @@ import {
   papersStatus,
   personWithRelation,
   representativeFromAttendant,
+  sameAddressAnswer,
   signerFrom,
   type AttendantValue,
   type PaperLanguage,
@@ -97,8 +100,9 @@ export function AdmissionPapersCard({ admission, canEdit, canSetup, userName, on
   const [language, setLanguage] = useState<PaperLanguage>('en')
   const [issuedOn, setIssuedOn] = useState(today())
   const [reason, setReason] = useState('')
-  // The ID numbers as typed; null while they are as saved.
+  // The ID numbers as typed; null while they are as saved. Their own messages, apart from the pop-ups'.
   const [ids, setIds] = useState<{ aadhaar_no: string; gst_no: string } | null>(null)
+  const [idErrors, setIdErrors] = useState<FieldErrors>({})
 
   const open = (next: Opened) => {
     setErrors({})
@@ -117,6 +121,8 @@ export function AdmissionPapersCard({ admission, canEdit, canSetup, userName, on
   const send = async (request: Promise<{ data: Admission }>, message: string, stayOpen = false) => {
     setBusy(true)
     setErrors({})
+    // An earlier "saved" never stays beside a press that is then refused.
+    setDone('')
     try {
       onSaved((await request).data)
       if (!stayOpen) setOpened(null)
@@ -130,17 +136,44 @@ export function AdmissionPapersCard({ admission, canEdit, canSetup, userName, on
     }
   }
 
+  /**
+   * Saves the ID numbers. Its messages stay with its own boxes, since the card's other messages belong to the pop-ups:
+   * a refusal shows under the box it is about, and anything else (no reply, not allowed) under the form.
+   */
+  const saveIds = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!ids) return
+    setBusy(true)
+    setIdErrors({})
+    setDone('')
+    try {
+      onSaved((await api.put<Admission>(url, { aadhaar_no: ids.aadhaar_no.trim() || null, gst_no: ids.gst_no.trim() || null })).data)
+      setIds(null)
+      setDone('Case details saved.')
+    } catch (err) {
+      setIdErrors(fieldErrors(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const typeIds = (next: { aadhaar_no: string; gst_no: string }) => {
+    setIds(next)
+    setIdErrors({})
+  }
+  const idRefused = idErrors._ ?? Object.entries(idErrors).find(([key]) => key !== 'aadhaar_no' && key !== 'gst_no')?.[1]
+
   const idForm = canEdit ? (
-    <form
-      className="grid gap-top"
-      onSubmit={async (e) => {
-        e.preventDefault()
-        if (!ids) return
-        if (await send(api.put<Admission>(url, { aadhaar_no: ids.aadhaar_no.trim() || null, gst_no: ids.gst_no.trim() || null }), 'Case details saved.')) setIds(null)
-      }}
-    >
-      <TextField label="Aadhaar number" inputMode="numeric" maxLength={12} value={ids?.aadhaar_no ?? admission.aadhaar_no ?? ''} onChange={(v) => setIds({ aadhaar_no: v, gst_no: ids?.gst_no ?? admission.gst_no ?? '' })} />
-      <TextField label="GST number" maxLength={20} value={ids?.gst_no ?? admission.gst_no ?? ''} onChange={(v) => setIds({ aadhaar_no: ids?.aadhaar_no ?? admission.aadhaar_no ?? '', gst_no: v })} />
+    <form className="grid gap-top" onSubmit={saveIds}>
+      <TextField
+        label="Aadhaar number"
+        inputMode="numeric"
+        maxLength={12}
+        value={ids?.aadhaar_no ?? admission.aadhaar_no ?? ''}
+        onChange={(v) => typeIds({ aadhaar_no: v, gst_no: ids?.gst_no ?? admission.gst_no ?? '' })}
+        error={idErrors.aadhaar_no}
+      />
+      <TextField label="GST number" maxLength={20} value={ids?.gst_no ?? admission.gst_no ?? ''} onChange={(v) => typeIds({ aadhaar_no: ids?.aadhaar_no ?? admission.aadhaar_no ?? '', gst_no: v })} error={idErrors.gst_no} />
+      {idRefused && <p className="form-error span-2">{idRefused}</p>}
       <div className="span-2">
         <button className="btn ghost" disabled={busy || !ids || (ids.aadhaar_no === (admission.aadhaar_no ?? '') && ids.gst_no === (admission.gst_no ?? ''))}>
           Save details
@@ -167,7 +200,19 @@ export function AdmissionPapersCard({ admission, canEdit, canSetup, userName, on
   const referral = (patient.referred_by ?? '').trim()
   const status = papersStatus(papers)
   const missingPapers = [!papers.declaration && 'the payment declaration', !papers.general && 'the general consent'].filter((x): x is string => Boolean(x))
-  const cancelled = (kind: PaperKind) => papers.cancelled.filter((c) => c.kind === kind)
+  /** The cancelled papers of a kind, each number opening the paper as it was issued, marked cancelled. */
+  const cancelled = (kind: PaperKind) =>
+    papers.cancelled
+      .filter((c) => c.kind === kind)
+      .map((c) => (
+        <small key={c.id} className="muted block">
+          <a className="link" href={`/documents/${c.id}/print`} target="_blank" rel="noreferrer">
+            {c.doc_no}
+          </a>{' '}
+          cancelled{c.canceller ? ` by ${c.canceller.name}` : ''}, {longDate(c.cancelled_at)}
+          {c.cancel_reason ? `: ${c.cancel_reason}` : ''}
+        </small>
+      ))
   const unchecked = (kind: PaperKind) =>
     papers.wording[kind] && !papers.wording[kind].checked ? (
       <small className="muted block">
@@ -208,13 +253,21 @@ export function AdmissionPapersCard({ admission, canEdit, canSetup, userName, on
   const stayBefore: Record<string, string> = { ...attendantFields(attendantOf(admission)), department: admission.department ?? '', referred_by: admission.referred_by ?? '' }
   const stayNow: Record<string, string> = { ...attendantFields(attendant), ...stay }
   const patientChanges = changedOnly(patientBefore, patientNow)
-  const stayChanges = changedOnly(stayBefore, stayNow)
-  const detailsChanged = Object.keys(patientChanges).length + Object.keys(stayChanges).length > 0
+  // "Lives at the patient's address" goes as the answer it is, and only once it changes.
+  const sameAddress = sameAddressAnswer(attendant)
+  const stayChanges: Record<string, string | boolean | null> = {
+    ...changedOnly(stayBefore, stayNow),
+    ...(sameAddress !== sameAddressAnswer(attendantOf(admission)) ? { attendant_same_address: sameAddress } : {}),
+  }
+  // An attendant's address left unanswered keeps Save pressable, so pressing it says what is needed.
+  const addressAsked = addressMissing(attendant)
+  const detailsChanged = Object.keys(patientChanges).length + Object.keys(stayChanges).length > 0 || addressAsked
 
   const saveDetails = (e: FormEvent) => {
     e.preventDefault()
+    if (addressAsked) return setErrors({ 'stay.attendant_address': ADDRESS_NEEDED })
     if (!detailsChanged) return
-    const body: Record<string, Record<string, string | null>> = {}
+    const body: Record<string, Record<string, string | boolean | null>> = {}
     if (Object.keys(patientChanges).length) body.patient = patientChanges
     if (Object.keys(stayChanges).length) body.stay = stayChanges
     void send(api.put<Admission>(`${url}/particulars`, body), 'Admission details saved.')
@@ -255,6 +308,34 @@ export function AdmissionPapersCard({ admission, canEdit, canSetup, userName, on
 
   const mlcNow = admission.is_mlc === true ? 'yes' : admission.is_mlc === false ? 'no' : ''
   const mlcWord = (v: boolean) => (v ? 'MLC' : 'not MLC')
+
+  /**
+   * Sends the MLC answer. When it is refused, the case may have been marked at another desk since this page was
+   * opened, so it is read again and shown as it is now: marked as wanted already, the window closes and says by whom;
+   * marked the other way, the window becomes a change of the mark, with its reason box.
+   */
+  const saveMlc = async (to: boolean) => {
+    const body = admission.is_mlc == null ? { is_mlc: to } : { is_mlc: to, reason: reason.trim() }
+    if (await send(api.post<Admission>(`${url}/mlc`, body), to ? 'Marked as a medico-legal case.' : 'Marked as not a medico-legal case.')) return
+    setBusy(true)
+    try {
+      const fresh = (await api.get<Admission>(url)).data
+      // Not marked differently from what this page shows: the refusal was about something else, and stays on screen.
+      if (fresh.is_mlc == null || fresh.is_mlc === admission.is_mlc) return
+      onSaved(fresh)
+      if (fresh.is_mlc === to) {
+        setOpened(null)
+        setDone(`Already marked ${mlcWord(fresh.is_mlc)}${fresh.mlc_changer ? ` by ${fresh.mlc_changer.name}` : ''}.`)
+      } else {
+        // The window now asks for the reason itself.
+        setErrors({})
+      }
+    } catch {
+      // Not read again: the refusal stays on screen.
+    } finally {
+      setBusy(false)
+    }
+  }
 
   /** One part of the card, under its own small heading. */
   const part = (name: string, children: ReactNode) => (
@@ -317,12 +398,7 @@ export function AdmissionPapersCard({ admission, canEdit, canSetup, userName, on
             </>
           )}
           {unchecked('declaration')}
-          {cancelled('declaration').map((c) => (
-            <small key={c.id} className="muted block">
-              {c.doc_no} cancelled{c.canceller ? ` by ${c.canceller.name}` : ''}, {longDate(c.cancelled_at)}
-              {c.cancel_reason ? `: ${c.cancel_reason}` : ''}
-            </small>
-          ))}
+          {cancelled('declaration')}
         </>,
       )}
 
@@ -360,12 +436,7 @@ export function AdmissionPapersCard({ admission, canEdit, canSetup, userName, on
             </>
           )}
           {unchecked('general')}
-          {cancelled('general').map((c) => (
-            <small key={c.id} className="muted block">
-              {c.doc_no} cancelled{c.canceller ? ` by ${c.canceller.name}` : ''}, {longDate(c.cancelled_at)}
-              {c.cancel_reason ? `: ${c.cancel_reason}` : ''}
-            </small>
-          ))}
+          {cancelled('general')}
         </>,
       )}
 
@@ -643,7 +714,7 @@ export function AdmissionPapersCard({ admission, canEdit, canSetup, userName, on
           onClose={close}
           onSubmit={(e) => {
             e.preventDefault()
-            void send(api.post<Admission>(`${url}/mlc`, admission.is_mlc == null ? { is_mlc: opened.to } : { is_mlc: opened.to, reason: reason.trim() }), opened.to ? 'Marked as a medico-legal case.' : 'Marked as not a medico-legal case.')
+            void saveMlc(opened.to)
           }}
           foot={
             <>

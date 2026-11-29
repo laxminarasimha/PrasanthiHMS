@@ -463,6 +463,8 @@ table.compact th, table.compact td { padding: 6px 6px; white-space: normal; }
 .receipt footer { margin-top: 40px; padding-top: 10px; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.85rem; text-align: center; }
 @media print {
   body { background: #fff; }
+  /* The page's own background is what shows on the paper below the last sheet's end, so it is white too: no grey band. */
+  :root { background: #fff; }
   .receipt { padding: 0; }
 }
 

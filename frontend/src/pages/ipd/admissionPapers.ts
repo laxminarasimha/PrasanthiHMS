@@ -73,17 +73,25 @@ export function relationValue(r: RelationParts): string | null {
   return r.chip
 }
 
-/** The attendant of a stay as the form holds it. "Lives at the patient's address" is ticked unless an address of their own was kept. */
-export type AttendantValue = { name: string; phone: string; relation: RelationParts; sameAddress: boolean; address: string }
+/**
+ * The attendant of a stay as the form holds it. "Lives at the patient's address" is an answer of its own: ticked
+ * (true), not ticked because they live elsewhere (false), or null while nobody has been asked, as on every stay
+ * admitted before the question was on the admit form. Null shows the box unticked, "Not asked yet", and is never
+ * taken as either answer.
+ */
+export type AttendantValue = { name: string; phone: string; relation: RelationParts; sameAddress: boolean | null; address: string }
+/** The admit form asks it on screen, under the attendant's name, so there it starts ticked. */
 export const NO_ATTENDANT: AttendantValue = { name: '', phone: '', relation: { chip: '', other: '' }, sameAddress: true, address: '' }
 
-export function attendantOf(a: Pick<Admission, 'attendant_name' | 'attendant_phone' | 'attendant_relation' | 'attendant_address'>): AttendantValue {
+export function attendantOf(a: Pick<Admission, 'attendant_name' | 'attendant_phone' | 'attendant_relation' | 'attendant_address' | 'attendant_same_address'>): AttendantValue {
+  const address = a.attendant_address ?? ''
   return {
     name: a.attendant_name ?? '',
     phone: a.attendant_phone ?? '',
     relation: relationParts(a.attendant_relation),
-    sameAddress: !(a.attendant_address ?? '').trim(),
-    address: a.attendant_address ?? '',
+    // An address of their own answers it: they do not live at the patient's.
+    sameAddress: address.trim() ? false : (a.attendant_same_address ?? null),
+    address,
   }
 }
 
@@ -94,9 +102,28 @@ export function attendantFields(v: AttendantValue): Record<'attendant_name' | 'a
     attendant_phone: v.phone.trim(),
     attendant_relation: relationValue(v.relation) ?? '',
     // Ticked, the attendant lives with the patient: nothing of their own is kept, and the patient's address is printed.
-    attendant_address: v.sameAddress ? '' : v.address.trim(),
+    attendant_address: v.sameAddress === true ? '' : v.address.trim(),
   }
 }
+
+/**
+ * "Lives at the patient's address" as the stay keeps it (attendant_same_address): true or false once answered, null
+ * while nobody has been asked. Asked only of a named attendant; with nobody named there is nobody to ask about.
+ */
+export function sameAddressAnswer(v: AttendantValue): boolean | null {
+  if (!v.name.trim()) return null
+  if (v.sameAddress === true) return true
+  return v.address.trim() ? false : v.sameAddress
+}
+
+/** Said before anything is sent when a named attendant's address is neither written nor said to be the patient's. */
+export const ADDRESS_NEEDED = 'Write the attendant’s address, or tick Lives at the patient’s address.'
+
+/**
+ * A named attendant whose address is not answered: the box is not ticked and no address is written. That can be
+ * saved neither as the patient's address nor as one of their own, so it is asked before anything is sent.
+ */
+export const addressMissing = (v: AttendantValue) => v.name.trim() !== '' && v.sameAddress !== true && !v.address.trim()
 
 /** Where the admission papers stand: not yet signed and filed, signed and filed, or changed since they were. */
 export function papersStatus(papers: Pick<AdmissionPapersState, 'signed_at' | 'changed_since_signing'>): 'unsigned' | 'signed' | 'changed' {

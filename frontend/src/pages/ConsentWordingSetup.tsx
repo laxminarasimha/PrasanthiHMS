@@ -26,7 +26,7 @@ const LINES: Record<PaperKind, Line[]> = {
     { key: 'intro', label: 'Clause 1 · opening', max: 1000 },
     { key: 'items', label: 'Clause 1 · what is consented to', max: 1000, list: { one: 'item', name: (i) => `Item ${'abcdefghij'.charAt(i)}` } },
     { key: 'clauses', label: 'Clauses 2 onwards', max: 1000, list: { one: 'clause', name: (i) => `Clause ${i + 2}` } },
-    { key: 'closing', label: 'Closing', max: 1000 },
+    { key: 'closing', label: 'Closing', max: 500 },
   ],
 }
 /** No more items or clauses than the server keeps. */

@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { createElement as h } from 'react'
+import { createElement as h, useState } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { today } from '../../format'
@@ -11,7 +11,10 @@ import { AdmissionPapersCard } from './AdmissionPapersCard'
 import { ConsentWordingSetup } from '../ConsentWordingSetup'
 import { Ipd } from './Ipd'
 import {
+  ADDRESS_NEEDED,
+  NO_ATTENDANT,
   NO_PAY,
+  addressMissing,
   attendantFields,
   attendantOf,
   billToOffer,
@@ -24,6 +27,7 @@ import {
   relationParts,
   relationValue,
   representativeFromAttendant,
+  sameAddressAnswer,
   signerFrom,
 } from './admissionPapers'
 
@@ -83,12 +87,35 @@ describe('the attendant and the person signing for the patient', () => {
     expect(relationParts(null)).toEqual({ chip: '', other: '' })
   })
 
-  it('takes an attendant with no address of their own as living at the patient’s address', () => {
-    const a = attendantOf({ attendant_name: 'Sample Son', attendant_phone: '9000000002', attendant_relation: 'Son', attendant_address: null })
-    expect(a.sameAddress).toBe(true)
-    expect(attendantFields({ ...a, address: 'Typed then ticked again' }).attendant_address).toBe('')
-    expect(attendantFields({ ...a, sameAddress: false, address: ' Sample Lane ' })).toEqual({ attendant_name: 'Sample Son', attendant_phone: '9000000002', attendant_relation: 'Son', attendant_address: 'Sample Lane' })
-    expect(attendantOf({ attendant_name: null, attendant_phone: null, attendant_relation: null, attendant_address: 'Sample Lane' }).sameAddress).toBe(false)
+  it('keeps "Lives at the patient’s address" as the answer given, and never takes a stay nobody was asked about as living there', () => {
+    const son = { attendant_name: 'Sample Son', attendant_phone: '9000000002', attendant_relation: 'Son', attendant_address: null }
+    // Admitted before the question was asked: nothing on the stay says where the attendant lives.
+    const notAsked = attendantOf(son)
+    expect(notAsked.sameAddress).toBeNull()
+    expect(attendantOf({ ...son, attendant_same_address: null }).sameAddress).toBeNull()
+    expect(sameAddressAnswer(notAsked)).toBeNull()
+    expect(addressMissing(notAsked)).toBe(true)
+
+    const ticked = attendantOf({ ...son, attendant_same_address: true })
+    expect(ticked.sameAddress).toBe(true)
+    expect(sameAddressAnswer(ticked)).toBe(true)
+    expect(addressMissing(ticked)).toBe(false)
+    expect(attendantFields({ ...ticked, address: 'Typed then ticked again' }).attendant_address).toBe('')
+
+    const elsewhere = { ...ticked, sameAddress: false, address: ' Sample Lane ' }
+    expect(attendantFields(elsewhere)).toEqual({ attendant_name: 'Sample Son', attendant_phone: '9000000002', attendant_relation: 'Son', attendant_address: 'Sample Lane' })
+    expect(sameAddressAnswer(elsewhere)).toBe(false)
+    expect(addressMissing(elsewhere)).toBe(false)
+    // Unticked with nothing written is neither answer: it is asked for before anything is sent.
+    expect(addressMissing({ ...elsewhere, address: ' ' })).toBe(true)
+    // An address of their own answers it, whatever was kept beside it.
+    expect(attendantOf({ ...son, attendant_address: 'Sample Lane', attendant_same_address: null }).sameAddress).toBe(false)
+    expect(sameAddressAnswer({ ...notAsked, address: 'Sample Lane' })).toBe(false)
+
+    // With nobody named there is nobody to ask about.
+    expect(sameAddressAnswer(NO_ATTENDANT)).toBeNull()
+    expect(addressMissing({ ...NO_ATTENDANT, sameAddress: false })).toBe(false)
+    expect(sameAddressAnswer({ ...NO_ATTENDANT, name: 'Sample Son' })).toBe(true)
   })
 
   it('offers the attendant as the person signing only when there is one, without guessing their age or sex', () => {
@@ -151,6 +178,24 @@ describe('the new screens', () => {
     const telugu = files.filter((f) => /[ఀ-౿]/.test(readFileSync(join(src, f), 'utf8')))
     expect(telugu).toEqual([])
   })
+
+  it('print the admission pages on white paper to the foot of the last sheet, with no grey band below them', () => {
+    const css = readFileSync(join(__dirname, '..', '..', 'index.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    // Each "@media print { … }" block, inner braces and all.
+    const blocks: string[] = []
+    for (const m of css.matchAll(/@media print\s*\{/g)) {
+      let depth = 1
+      let i = (m.index ?? 0) + m[0].length
+      const from = i
+      for (; i < css.length && depth > 0; i++) depth += css[i] === '{' ? 1 : css[i] === '}' ? -1 : 0
+      blocks.push(css.slice(from, i - 1))
+    }
+    const rules = blocks.flatMap((b) => [...b.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((r) => ({ selectors: r[1].split(',').map((s) => s.trim()), body: r[2] })))
+    expect(rules.length).toBeGreaterThan(10)
+    // What shows below the end of the last sheet is the page's own background (the root's), not the body's.
+    const white = rules.filter((r) => r.selectors.includes(':root') && /(^|;)\s*background(-color)?\s*:\s*(#fff|#ffffff|white)\s*(;|$)/i.test(r.body.trim()))
+    expect(white.length).toBe(1)
+  })
 })
 
 // ---- The admission papers card on the case page ----
@@ -183,6 +228,8 @@ const stay = (over: Partial<Admission> = {}): Admission => ({
   attendant_phone: '9000000002',
   attendant_relation: 'Son',
   attendant_address: null,
+  // Admitted with "Lives at the patient's address" ticked. A stay from before it was asked has null here.
+  attendant_same_address: true,
   department: null,
   referred_by: null,
   is_mlc: null,
@@ -227,6 +274,20 @@ const showCard = (admission: Admission, over: { canEdit?: boolean; canSetup?: bo
   get.mockImplementation((url: string) => Promise.resolve({ data: url === '/admin-lists/payer' ? [payer(3, 'Sample Insurance Co')] : [] }))
   const view = render(h(MemoryRouter, null, h(AdmissionPapersCard, { admission, canEdit: over.canEdit ?? true, canSetup: over.canSetup ?? false, userName: 'Sample Desk', onSaved })))
   return { onSaved, view }
+}
+/** The card on a page that keeps the case it is sent back, as the IPD case page does. */
+const showHeldCard = (first: Admission) => {
+  const onSaved = vi.fn()
+  function Held() {
+    const [admission, setAdmission] = useState(first)
+    const keep = (next: Admission) => {
+      onSaved(next)
+      setAdmission(next)
+    }
+    return h(AdmissionPapersCard, { admission, canEdit: true, canSetup: false, userName: 'Sample Desk', onSaved: keep })
+  }
+  render(h(MemoryRouter, null, h(Held)))
+  return { onSaved }
 }
 const dialog = () => screen.getByRole('dialog')
 const button = (name: string | RegExp, within_: HTMLElement = document.body) => within(within_).getByRole('button', { name })
@@ -314,6 +375,96 @@ describe('the admission papers card', () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith('/ipd/admissions/5/mlc', { is_mlc: false, reason: 'Sample police note' }))
   })
 
+  const markedByNurse = { mlc_changed_at: '2026-11-24 10:00', mlc_changer: { id: 3, name: 'Sample Nurse' } }
+  const caseNow = (now: Admission) => get.mockImplementation((url: string) => Promise.resolve({ data: url === '/ipd/admissions/5' ? now : [] }))
+
+  it('reads the case again when an MLC answer is refused, and asks for the reason once another desk has marked it the other way', async () => {
+    post.mockImplementationOnce(() => refused({ reason: 'Say why the MLC mark is being changed.' }))
+    caseNow(stay({ is_mlc: false, ...markedByNurse }))
+    const { onSaved } = showHeldCard(stay())
+    fireEvent.click(button('Yes'))
+    expect(within(dialog()).getByRole('heading', { name: 'Mark as MLC' })).toBeTruthy()
+    fireEvent.click(button('Mark as MLC', dialog()))
+
+    // Shown as it is now: marked not MLC at the other desk, so this is a change, and the reason box is there.
+    expect(await within(dialog()).findByRole('heading', { name: 'Change the MLC mark' })).toBeTruthy()
+    expect(get).toHaveBeenCalledWith('/ipd/admissions/5')
+    expect(onSaved).toHaveBeenCalledTimes(1)
+    expect(within(dialog()).getByText('Marked not MLC now. Changing it to MLC needs a reason, which is kept in the record.')).toBeTruthy()
+    expect(within(dialog()).queryByText('Say why the MLC mark is being changed.')).toBeNull()
+    expect(screen.queryByText('Not marked yet')).toBeNull()
+
+    post.mockResolvedValue({ data: stay({ is_mlc: true, ...markedByNurse }) })
+    fireEvent.change(within(dialog()).getByLabelText(/Why it is being changed/), { target: { value: 'Sample police intimation' } })
+    fireEvent.click(button('Mark as MLC', dialog()))
+    await waitFor(() => expect(post).toHaveBeenLastCalledWith('/ipd/admissions/5/mlc', { is_mlc: true, reason: 'Sample police intimation' }))
+  })
+
+  it('closes the MLC window, saying by whom, when another desk has already given the same answer', async () => {
+    post.mockImplementation(() => refused({ is_mlc: 'This case is already marked MLC.' }))
+    caseNow(stay({ is_mlc: true, ...markedByNurse }))
+    showHeldCard(stay())
+    fireEvent.click(button('Yes'))
+    fireEvent.click(button('Mark as MLC', dialog()))
+
+    expect(await screen.findByText('Already marked MLC by Sample Nurse.')).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(button('Yes').getAttribute('aria-pressed')).toBe('true')
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps an MLC refusal on screen when the case reads the same as before', async () => {
+    post.mockImplementation(() => Promise.reject({ response: { status: 403, data: { message: 'This action is unauthorized.' } } }))
+    caseNow(stay())
+    const { onSaved } = showHeldCard(stay())
+    fireEvent.click(button('No'))
+    fireEvent.click(button('Mark as not MLC', dialog()))
+
+    expect(await within(dialog()).findByText('This action is unauthorized.')).toBeTruthy()
+    await waitFor(() => expect(get).toHaveBeenCalledWith('/ipd/admissions/5'))
+    expect(within(dialog()).getByRole('heading', { name: 'Mark as not MLC' })).toBeTruthy()
+    expect(within(dialog()).getByText('This action is unauthorized.')).toBeTruthy()
+    expect(onSaved).not.toHaveBeenCalled()
+  })
+
+  it('shows a refused ID number under its own box, and never leaves an earlier “saved” beside the refusal', async () => {
+    put.mockResolvedValueOnce({ data: stay({ gst_no: '36SAMPLE0000Z1' }) })
+    const { onSaved } = showHeldCard(stay())
+    fireEvent.change(screen.getByLabelText('GST number'), { target: { value: '36SAMPLE0000Z1' } })
+    fireEvent.click(button('Save details'))
+    expect(await screen.findByText('Case details saved.')).toBeTruthy()
+
+    put.mockImplementationOnce(() => refused({ aadhaar_no: 'An Aadhaar number has 12 digits.' }))
+    fireEvent.change(screen.getByLabelText('Aadhaar number'), { target: { value: '1234 5678 90' } })
+    fireEvent.click(button('Save details'))
+    await waitFor(() => expect(put).toHaveBeenLastCalledWith('/ipd/admissions/5', { aadhaar_no: '1234 5678 90', gst_no: '36SAMPLE0000Z1' }))
+
+    const aadhaar = (await screen.findByLabelText(/^Aadhaar number/)) as HTMLInputElement
+    await waitFor(() => expect(aadhaar.getAttribute('aria-invalid')).toBe('true'))
+    expect(within(aadhaar.closest('label') as HTMLElement).getByText('An Aadhaar number has 12 digits.')).toBeTruthy()
+    expect(screen.queryByText('Case details saved.')).toBeNull()
+    // The number typed stays, to be put right.
+    expect(aadhaar.value).toBe('1234 5678 90')
+    expect(onSaved).toHaveBeenCalledTimes(1)
+
+    // Typed again, the old reason goes.
+    fireEvent.change(aadhaar, { target: { value: '123456789012' } })
+    expect(screen.queryByText('An Aadhaar number has 12 digits.')).toBeNull()
+  })
+
+  it('shows a save of the ID numbers that went wrong under the form, also where the papers are not shown', async () => {
+    put.mockImplementation(() => Promise.reject({ response: { status: 500, data: { message: 'Server Error' } } }))
+    showCard(stay({ papers: null }))
+    expect(screen.getByRole('heading', { name: 'Case details' })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Aadhaar number'), { target: { value: '123456789012' } })
+    fireEvent.click(button('Save details'))
+
+    const line = await screen.findByText('Server Error')
+    expect(line.className).toContain('form-error')
+    expect(line.closest('form')).toBeTruthy()
+    expect(screen.queryByText('Case details saved.')).toBeNull()
+  })
+
   it('marks the pages signed and filed after saying what is not on the record, and names what changed after signing', async () => {
     post.mockResolvedValue({ data: stay() })
     const first = showCard(stay())
@@ -356,9 +507,59 @@ describe('the admission papers card', () => {
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith('/ipd/admissions/5/particulars', {
         patient: { mother_name: 'Sample Mother' },
-        stay: { attendant_relation: 'Nephew', attendant_address: 'Sample Lane', referred_by: 'Dr Sample Referrer' },
+        stay: { attendant_relation: 'Nephew', attendant_address: 'Sample Lane', attendant_same_address: false, referred_by: 'Dr Sample Referrer' },
       }),
     )
+  })
+
+  it('asks where the attendant lives on a stay nobody was asked about, and sends the answer itself', async () => {
+    put.mockResolvedValue({ data: stay() })
+    showCard(stay({ attendant_same_address: null }))
+    fireEvent.click(button('Fill in'))
+    const box = within(dialog()).getByLabelText(/^Lives at the patient’s address/) as HTMLInputElement
+    expect(box.checked).toBe(false)
+    expect(within(dialog()).getByText('Not asked yet')).toBeTruthy()
+
+    // Saving anything else asks for it first, in place of a Save that is greyed out with no reason.
+    fireEvent.change(within(dialog()).getByLabelText('Mother’s name'), { target: { value: 'Sample Mother' } })
+    fireEvent.click(button('Save', dialog()))
+    expect(within(dialog()).getAllByText(ADDRESS_NEEDED).length).toBe(2)
+    expect((within(dialog()).getByLabelText(/^Attendant’s address/) as HTMLInputElement).getAttribute('aria-invalid')).toBe('true')
+    expect(put).not.toHaveBeenCalled()
+
+    fireEvent.click(box)
+    expect(within(dialog()).queryByText('Not asked yet')).toBeNull()
+    fireEvent.click(button('Save', dialog()))
+    await waitFor(() => expect(put).toHaveBeenCalledWith('/ipd/admissions/5/particulars', { patient: { mother_name: 'Sample Mother' }, stay: { attendant_same_address: true } }))
+  })
+
+  it('never sends an unticked box with no address, nor an emptied address, as the patient’s address', async () => {
+    put.mockResolvedValue({ data: stay() })
+    const filled = papers({ missing: [] })
+    const first = showCard(stay({ papers: filled }))
+    fireEvent.click(button('Change'))
+    // Unticked with nothing written: Save is pressable, and says what is needed.
+    fireEvent.click(within(dialog()).getByLabelText(/^Lives at the patient’s address/))
+    const save = button('Save', dialog()) as HTMLButtonElement
+    expect(save.disabled).toBe(false)
+    fireEvent.click(save)
+    expect(within(dialog()).getAllByText(ADDRESS_NEEDED).length).toBe(2)
+    expect(put).not.toHaveBeenCalled()
+    first.view.unmount()
+
+    // An address of their own, emptied while the box stays unticked.
+    showCard(stay({ attendant_address: 'Sample Wrong Lane', attendant_same_address: false, papers: filled }))
+    fireEvent.click(button('Change'))
+    expect((within(dialog()).getByLabelText(/^Lives at the patient’s address/) as HTMLInputElement).checked).toBe(false)
+    fireEvent.change(within(dialog()).getByLabelText('Attendant’s address'), { target: { value: ' ' } })
+    fireEvent.click(button('Save', dialog()))
+    expect(within(dialog()).getAllByText(ADDRESS_NEEDED).length).toBe(2)
+    expect(put).not.toHaveBeenCalled()
+
+    // Ticked instead: the address goes, and the answer with it.
+    fireEvent.click(within(dialog()).getByLabelText(/^Lives at the patient’s address/))
+    fireEvent.click(button('Save', dialog()))
+    await waitFor(() => expect(put).toHaveBeenCalledWith('/ipd/admissions/5/particulars', { stay: { attendant_address: null, attendant_same_address: true } }))
   })
 
   it('issues the general consent, filling in the attendant as the signer only when asked', async () => {
@@ -398,7 +599,10 @@ describe('the admission papers card', () => {
     )
     expect(screen.getByText('DC00012')).toBeTruthy()
     expect(screen.getByText(/Insurance: Sample Insurance Co · policy copy received/)).toBeTruthy()
-    expect(screen.getByText('DC00007 cancelled by Sample Desk, 24 Nov 2026: Wrong insurer')).toBeTruthy()
+    // The cancelled paper's number opens it as it was issued, marked cancelled: never the stay's admission pages.
+    const old = screen.getByRole('link', { name: 'DC00007' })
+    expect(old.getAttribute('href')).toBe('/documents/7/print')
+    expect(old.closest('small')?.textContent).toBe('DC00007 cancelled by Sample Desk, 24 Nov 2026: Wrong insurer')
 
     fireEvent.click(button('Cancel'))
     expect(within(dialog()).getByRole('heading', { name: 'Cancel DC00012' })).toBeTruthy()
@@ -482,12 +686,49 @@ describe('admitting a patient', () => {
       attendant_name: 'Sample Son',
       attendant_relation: 'Son',
       attendant_address: null,
+      // Left ticked on screen: the answer goes with the stay, so the pages know it was asked.
+      attendant_same_address: true,
       department: null,
       referred_by: null,
       is_mlc: false,
       payer_id: null,
       declaration: { payment: 'insurance', insurer: 'Sample Insurance Co', company: null, policy_copy: false, language: 'en' },
     })
+  })
+
+  it('asks for a named attendant’s address when the box is unticked and nothing is written, and sends what was answered', async () => {
+    post.mockResolvedValue({ data: { id: 31 } })
+    openAdmit()
+    await screen.findByText('Allergies: Penicillin')
+    fireEvent.click(button('No', dialog()))
+    fireEvent.change(within(dialog()).getByLabelText('Attendant name'), { target: { value: 'Sample Neighbour' } })
+    fireEvent.click(button('Other', dialog()))
+    fireEvent.change(within(dialog()).getByLabelText('Relation'), { target: { value: 'Neighbour' } })
+    // Asked here on screen, so it starts ticked, and is not "not asked".
+    const box = within(dialog()).getByLabelText(/^Lives at the patient’s address/) as HTMLInputElement
+    expect(box.checked).toBe(true)
+    expect(within(dialog()).queryByText('Not asked yet')).toBeNull()
+
+    fireEvent.click(box)
+    fireEvent.click(button('Admit', dialog()))
+    expect(within(dialog()).getAllByText(ADDRESS_NEEDED).length).toBe(2)
+    expect(post).not.toHaveBeenCalled()
+
+    fireEvent.change(within(dialog()).getByLabelText(/^Attendant’s address/), { target: { value: ' Sample Lane, Sample Town ' } })
+    fireEvent.click(button('Admit', dialog()))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0][1]).toMatchObject({ attendant_name: 'Sample Neighbour', attendant_relation: 'Neighbour', attendant_address: 'Sample Lane, Sample Town', attendant_same_address: false })
+  })
+
+  it('sends no answer about the address when no attendant is named', async () => {
+    post.mockResolvedValue({ data: { id: 31 } })
+    openAdmit()
+    await screen.findByText('Allergies: Penicillin')
+    fireEvent.click(button('No', dialog()))
+    fireEvent.click(within(dialog()).getByLabelText(/^Lives at the patient’s address/))
+    fireEvent.click(button('Admit', dialog()))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0][1]).toMatchObject({ attendant_name: null, attendant_address: null, attendant_same_address: null })
   })
 })
 
@@ -557,5 +798,16 @@ describe('the consent wording in Setup', () => {
     fireEvent.click(button('Save and mark as checked', general))
     await waitFor(() => expect(put).toHaveBeenCalledWith('/consent-wording/general', { en: wording().general.en, te: { title: '', intro: '', items: [], clauses: [], closing: '' } }))
     expect(await within(general).findByText(/Keep \{explained_by\} in one of the clauses/)).toBeTruthy()
+  })
+
+  it('lets no closing run longer than the server keeps: 500 letters, in English and in Telugu', async () => {
+    get.mockResolvedValue({ data: wording() })
+    render(h(ConsentWordingSetup))
+    await screen.findAllByText('Check before first use')
+    const sections = [...document.querySelectorAll('.wording-kind')] as HTMLElement[]
+    expect(sections.length).toBe(2)
+    for (const section of sections) {
+      for (const side of ['English', 'Telugu']) expect(within(section).getByLabelText(`Closing, ${side}`).getAttribute('maxlength')).toBe('500')
+    }
   })
 })
