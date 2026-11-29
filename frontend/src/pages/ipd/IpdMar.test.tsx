@@ -279,6 +279,41 @@ describe('recording a dose in a cell of the medicine chart', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
+  it('lets the window go as soon as a dose gets no answer at all, saying so, while the chart is read again behind it', async () => {
+    showChart(bedside(bdMar('2026-11-29 09:30')))
+    fireEvent.click(await cellButton(/^10 AM: Due/))
+    post.mockRejectedValueOnce({ response: undefined })
+    // On a line that passes nothing, the read after it gets no answer for its own minute either.
+    get.mockReset()
+    get.mockReturnValue(new Promise(() => undefined))
+    fireEvent.click(inDialog('Given now'))
+    expect(await within(dialog()).findByText('Something went wrong. Please try again.')).toBeTruthy()
+    expect((inDialog('Close') as HTMLButtonElement).disabled).toBe(false)
+    expect(inDialog('Given now')).toBeTruthy()
+    expect(get.mock.calls).toEqual([['/ipd/admissions/5/chart', { shownOnScreen: true }]])
+    fireEvent.click(inDialog('Close'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('waits for the chart read again after a refusal, so the refusal shows beside what is really recorded', async () => {
+    const refused = 'The 10 AM dose of 29 Nov was already recorded as given at 10:05 AM by Sr. Sample. Record another only if a second dose really was given.'
+    showChart(bedside(bdMar('2026-11-29 10:20')))
+    fireEvent.click(await cellButton(/^10 AM: Due/))
+    let answerRead: (value: unknown) => void = () => undefined
+    get.mockReset()
+    get.mockReturnValue(new Promise((done) => (answerRead = done)))
+    post.mockRejectedValueOnce(refusal({ confirm_repeat: refused }))
+    fireEvent.click(inDialog('Given now'))
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1))
+    await aMoment()
+    // Held meanwhile: never a refusal saying it was given beside a Given now still on offer.
+    expect(inDialog('Saving…')).toBeTruthy()
+    expect(within(dialog()).queryByText(refused)).toBeNull()
+    answerRead({ data: bedside(bdMar('2026-11-29 10:21', { state: 'done', chase_until: null, doses: [dose({ giver: { id: 12, name: 'Sr. Sample' } })] })) })
+    expect(await within(dialog()).findByText(refused)).toBeTruthy()
+    expect(within(dialog()).getByText('Given 10:05 AM by Sr. Sample')).toBeTruthy()
+  })
+
   it('takes no Enter on an overdue cell, where it must first be checked whether it was given', async () => {
     showChart(bedside(bdMar('2026-11-29 11:30', { state: 'overdue' })))
     fireEvent.click(await cellButton(/^10 AM: Overdue/))
@@ -887,6 +922,76 @@ describe('writing an order', () => {
     expect(post).toHaveBeenCalledTimes(1)
   })
 
+  it('lets the form go as soon as the order gets no answer at all, saying so, with what was written kept', async () => {
+    showChart(bedside(bdMar('2026-11-29 09:30', {}, {}, { words: WORDS })), { canOrder: true, userId: 2 })
+    fireEvent.click(await screen.findByRole('button', { name: '+ New order' }))
+    fireEvent.input(field(/^Medicine/), { target: { value: 'Inj New Sample' } })
+    fireEvent.click(inDialog('OD: 10 AM'))
+    post.mockRejectedValueOnce({ response: undefined })
+    get.mockReset()
+    get.mockReturnValue(new Promise(() => undefined))
+    fireEvent.click(inDialog('Save order'))
+    expect(await within(dialog()).findByText('Something went wrong. Please try again.')).toBeTruthy()
+    expect((inDialog('Cancel') as HTMLButtonElement).disabled).toBe(false)
+    expect((inDialog('Close') as HTMLButtonElement).disabled).toBe(false)
+    expect(field(/^Medicine/).value).toBe('Inj New Sample')
+    expect(get.mock.calls).toEqual([['/ipd/admissions/5/chart', { shownOnScreen: true }]])
+  })
+
+  /** The chart with the new order in, and the medicine as the server held it then: running, or stopped by the doctor at 9:31. */
+  const withNewOrder = (stopped: boolean) => {
+    const mar = bdMar('2026-11-29 09:31', {}, stopped ? { stopped_at: '2026-11-29 09:31', stopper: { id: 2, name: 'Dr Sample Rao' } } : {}, { words: WORDS })
+    mar.orders = [...mar.orders, marOrder({ id: 2, title: 'Inj New Sample', first_at: '2026-11-29 10:00' })]
+    mar.days[1].rows.push(row(2, { '10:00': cell('2026-11-29 10:00', plus('2026-11-29 10:00', 600), { state: 'due' }) }))
+    return bedside(mar)
+  }
+  /** A Stop held up on a slow line, and a new order written and saved meanwhile: two writes on their way together. */
+  const stopAndOrderOnTheirWay = async () => {
+    showChart(bedside(bdMar('2026-11-29 09:30', {}, {}, { words: WORDS })), { canOrder: true, userId: 2 })
+    let answerStop: (value: unknown) => void = () => undefined
+    let answerOrder: (value: unknown) => void = () => undefined
+    post.mockReturnValueOnce(new Promise((done) => (answerStop = done)))
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop the medicine' }))
+    expect(await screen.findByRole('button', { name: 'Stopping…' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '+ New order' }))
+    fireEvent.input(field(/^Medicine/), { target: { value: 'Inj New Sample' } })
+    fireEvent.click(inDialog('OD: 10 AM'))
+    post.mockReturnValueOnce(new Promise((done) => (answerOrder = done)))
+    fireEvent.click(inDialog('Save order'))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    // What the server holds once both are in.
+    answer(withNewOrder(true))
+    get.mockClear()
+    return { stopAnswers: (chart: BedsideChart) => answerStop({ data: chart }), orderAnswers: (chart: BedsideChart) => answerOrder({ data: chart }) }
+  }
+  const stoppedOnTheChart = async () => {
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1))
+    expect(get).toHaveBeenCalledWith('/ipd/admissions/5/chart', { shownOnScreen: true })
+    expect(await screen.findByText(/stopped 9:31 AM by Dr Sample Rao/)).toBeTruthy()
+    // Only the new order is still offered a Stop.
+    expect(screen.getAllByRole('button', { name: 'Stop' })).toHaveLength(1)
+  }
+
+  it('reads the whole chart once after a Stop and a new order on their way together: the order answered first', async () => {
+    const { stopAnswers, orderAnswers } = await stopAndOrderOnTheirWay()
+    // The server took the order first: its answer has the medicine still running, and the Stop's, taken after, has it stopped.
+    orderAnswers(withNewOrder(false))
+    expect(await screen.findByText(/^First dose: 10 AM today/)).toBeTruthy()
+    expect(get).not.toHaveBeenCalled()
+    stopAnswers(withNewOrder(true))
+    await stoppedOnTheChart()
+  })
+
+  it('does the same when the Stop answered first, and the order, worked out before the Stop went in, last', async () => {
+    const { stopAnswers, orderAnswers } = await stopAndOrderOnTheirWay()
+    stopAnswers(withNewOrder(true))
+    expect(await screen.findByText('Inj Sample 1 g stopped.')).toBeTruthy()
+    expect(get).not.toHaveBeenCalled()
+    orderAnswers(withNewOrder(false))
+    await stoppedOnTheChart()
+  })
+
   it('still asks before a half-written order is lost after a Save that was refused, here or by the server', async () => {
     showChart(bedside(bdMar('2026-11-29 09:30', {}, {}, { words: WORDS })), { canOrder: true, userId: 2 })
     fireEvent.click(await screen.findByRole('button', { name: '+ New order' }))
@@ -999,6 +1104,12 @@ describe('writing an order', () => {
 
 describe('staying current', () => {
   const afterGathering = () => new Promise((done) => setTimeout(done, 700))
+
+  it('reads the chart on opening as a screen that says itself when it could not be loaded', async () => {
+    showChart(bedside(bdMar('2026-11-29 09:30')))
+    await cellButton(/^10 AM: Due/)
+    expect(get.mock.calls[0]).toEqual(['/ipd/admissions/5/chart', { shownOnScreen: true }])
+  })
 
   it('reads yesterday and today again when a STAT is written, by the server’s dates', async () => {
     const chart = bedside(bdMar('2026-11-29 09:30'))

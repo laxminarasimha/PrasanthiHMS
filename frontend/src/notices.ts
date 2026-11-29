@@ -92,9 +92,37 @@ export function ownPage(url: unknown): url is string {
   }
 }
 
+/** The screens open now that can tell an address showing just what they show, however it is written. */
+const showing = new Set<{ current: (target: URL) => boolean }>()
+
+/**
+ * Says which addresses would show this screen just as it is now, though written another way than the one it has: a
+ * case opened at its usual tab, say, and a notice naming that tab. A notice tapped for one of them then does nothing,
+ * as for the very address shown: no question, and no second step in the history.
+ */
+export function useShownAt(isShown: (target: URL) => boolean): void {
+  const latest = useRef(isShown)
+  useEffect(() => {
+    latest.current = isShown
+  })
+  useEffect(() => {
+    showing.add(latest)
+    return () => {
+      showing.delete(latest)
+    }
+  }, [])
+}
+
+/** Whether a screen open now already shows what this address of the app would. */
+const shownAlready = (url: string) => {
+  const target = new URL(url, window.location.origin)
+  return Array.from(showing).some((screen) => screen.current(target))
+}
+
 /**
  * A notice tapped while the app is already open goes to the page it is about, unless that would lose writing not yet
- * saved: then the person is asked first, as for any link, and staying puts them back where they were.
+ * saved: then the person is asked first, as for any link, and staying puts them back where they were. A notice for
+ * the screen already in front of the person does nothing.
  */
 export function useOpenFromNotice(): void {
   const navigate = useNavigate()
@@ -106,7 +134,7 @@ export function useOpenFromNotice(): void {
   useEffect(() => {
     const open = (event: Event) => {
       const url = (event as CustomEvent<unknown>).detail
-      if (!ownPage(url) || url === here.current) return
+      if (!ownPage(url) || url === here.current || shownAlready(url)) return
       leaveThen(() => navigate(url))
     }
     window.addEventListener(TAPPED, open)

@@ -2,8 +2,9 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { PatientDocuments } from '../../components/PatientDocuments'
 import { IpdCharts } from './IpdCharts'
 import { HealthSummary } from '../../components/HealthSummary'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api, fieldErrors } from '../../api'
+import { useShownAt } from '../../notices'
 import { leaveThen } from '../../unsaved'
 import { useAuth } from '../../auth'
 import { useChoiceInAddress } from '../../rangeInAddress'
@@ -23,7 +24,7 @@ import { DoctorLink } from '../../components/DoctorLink'
 import { AdmissionPapersCard } from './AdmissionPapersCard'
 import { personWithRelation } from './admissionPapers'
 import { chartsIpd } from '../../access'
-import { caseTabsFor, usualCaseTab, usualChartPart, type CaseTab } from './caseTabs'
+import { CASE_KEYS, caseTabsFor, caseViewOf, usualCaseTab, usualChartPart, type CaseTab } from './caseTabs'
 
 const CLOSE_OPTIONS = ['discharged', 'lama', 'dama', 'absconded', 'died'].map((s) => ({
   value: s,
@@ -78,6 +79,10 @@ export function IpdCase() {
   const choose = (next: CaseTab) => {
     if (next !== tab) leaveThen(() => setTab(next))
   }
+  // A notice for this case at the tab (and part of the chart) already shown, its address written another way, opens
+  // nothing: no question, and nothing typed is put at risk, since the screen it points to is the one shown.
+  const [params] = useSearchParams()
+  useShownAt((target) => target.pathname === `/ipd/${id}` && Array.from(target.searchParams.keys()).every((key) => CASE_KEYS.includes(key)) && caseViewOf(user, target.searchParams) === caseViewOf(user, params))
   const charts = chartsIpd(user)
   const [templates, setTemplates] = useState<IpdBillTemplate[]>([])
   const [bedId, setBedId] = useState('')

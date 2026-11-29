@@ -34,6 +34,11 @@ const LATEST: { key: Reading; label: string; unit: string }[] = [
 const QUICK_ML = [50, 100, 200, 250, 500]
 
 const statusOf = (err: unknown) => (err as AxiosError).response?.status ?? null
+/** The server answered and turned the write down: the line is up, and what it said is about the chart as it stands. */
+const turnedDown = (err: unknown) => {
+  const status = statusOf(err)
+  return status !== null && status < 500
+}
 
 /** How a read of the chart went: shown, refused to this login, or not reached. */
 type Look = 'ok' | 'denied' | 'failed'
@@ -114,7 +119,8 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
     let live = true
     const ticket = ++asked.current
     api
-      .get<BedsideChart>(url)
+      // As every read of the chart: this screen says itself when it could not be loaded, so the app-wide notice leaves it out.
+      .get<BedsideChart>(url, shownOnScreen)
       .then((res) => {
         if (live && fresh(ticket)) take(res.data)
       })
@@ -179,7 +185,8 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
   /**
    * Sends one write and takes the whole chart it answers with. After a refusal, a server failure or no answer at all
    * the chart is read again, so what is offered next is what is really there: at once, or (with another write still on
-   * its way) when that one has answered.
+   * its way) when that one has answered. Two writes on their way together are followed by one read of the whole chart,
+   * once both have answered: the server may have taken them in either order, so neither answer is sure to hold the other.
    */
   const send = useCallback(
     async (request: () => Promise<{ data: BedsideChart }>): Promise<Sent> => {
@@ -195,11 +202,17 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
         const res = await request()
         arrived()
         if (fresh(ticket)) take(res.data)
-        if (writing.current === 0) void readWanted(false)
+        if (writing.current > 0) void later(true)
+        else void readWanted(false)
         return { ok: true, chart: res.data }
       } catch (err) {
         arrived()
-        await (writing.current > 0 ? later(true) : readWanted(true))
+        const read = writing.current > 0 ? later(true) : readWanted(true)
+        // A refusal is the server's own word about the chart as it stands: the window that sent it waits for the chart
+        // read again, so what it offers next (Given now, or Record another dose) is what is really recorded. With no
+        // answer at all, or the server failing, that read may wait out its own minute on the same line: it is still
+        // done, but the window is let go at once, with what went wrong.
+        if (turnedDown(err)) await read
         return { ok: false, errors: fieldErrors(err), status: statusOf(err) }
       }
     },
