@@ -258,7 +258,7 @@ class IpdController extends Controller
         $answers = $data['declaration'] ?? null;
         unset($data['declaration']);
         // Referred by is kept in the referring doctors' list spelling; the patient's own is only offered on the screen.
-        $data = AdmissionPapers::stayFields($data + ['referred_by' => null]);
+        $data = self::bedAsNumber(AdmissionPapers::stayFields($data + ['referred_by' => null]));
         if ($answers) {
             // Telugu is refused until the hospital has entered its wording.
             ConsentWording::texts('declaration', $answers['language'] ?? 'en', 'declaration.');
@@ -351,7 +351,7 @@ class IpdController extends Controller
             'auto_bed_charge' => ['sometimes', 'boolean'],
             'is_day_care' => ['sometimes', 'boolean'],
         ], ['aadhaar_no.regex' => 'An Aadhaar number has 12 digits.']);
-        $data = AdmissionPapers::stayFields($data);
+        $data = self::bedAsNumber(AdmissionPapers::stayFields($data));
         $labels = self::CASE_LABELS + AdmissionPapers::STAY_LABELS;
         $facts = fn () => $admission->only(array_keys(self::CASE_LABELS)) + AdmissionPapers::stayFacts($admission);
         $before = $facts();
@@ -366,9 +366,14 @@ class IpdController extends Controller
         DB::transaction(function () use ($data, $admission, $request) {
             $moving = array_key_exists('bed_id', $data) && $data['bed_id'] !== $admission->bed_id && $admission->status === 'admitted';
             if ($moving) {
-                // What is owed for the bed so far is settled before the bed changes.
-                BedCharges::bringUpToDate($admission);
+                // The case is held and read again, then the new bed claimed, before anything else is read: what is read
+                // after (who is in the bed, the bed history, the totals) is then as of now (see claimBed), and a discharge
+                // saved in the meantime is seen. Then what is owed for the old bed so far is settled.
+                if (Admission::whereKey($admission->id)->lockForUpdate()->value('status') !== 'admitted') {
+                    throw ValidationException::withMessages(['bed_id' => 'This case has just been closed. Reopen it to change the bed.']);
+                }
                 $this->claimBed($data['bed_id']);
+                BedCharges::bringUpToDate($admission);
             }
             if ((array_key_exists('auto_bed_charge', $data) && (bool) $data['auto_bed_charge'] !== $admission->auto_bed_charge)
                 || (array_key_exists('is_day_care', $data) && (bool) $data['is_day_care'] !== $admission->is_day_care)) {
@@ -795,7 +800,7 @@ class IpdController extends Controller
     {
         return [
             'doctor_id' => ['required', Rule::exists('users', 'id')->where('role', Role::Doctor->value)],
-            'bed_id' => ['nullable', Rule::exists('beds', 'id')->where('is_active', true)],
+            'bed_id' => ['nullable', 'integer', Rule::exists('beds', 'id')->where('is_active', true)],
             'payer_id' => ['nullable', Rule::exists('admin_entries', 'id')->where('kind', 'payer')],
             'reason' => ['nullable', 'string', 'max:500'],
             'attendant_name' => ['nullable', 'string', 'max:255'],
@@ -982,7 +987,28 @@ class IpdController extends Controller
         return response()->json($this->present($admission), 201);
     }
 
-    /** Fails if someone else is already in the bed; the row lock stops two admissions grabbing it at once. */
+    /**
+     * A form sends the bed as text ("3"); the database holds it as a number (3). Made a number before anything compares
+     * it, so the bed a patient is already in is never taken for a new one. Until 29 Nov 2026 each admission and each bed
+     * move wrote the bed into the history twice because of this.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private static function bedAsNumber(array $data): array
+    {
+        if (isset($data['bed_id'])) {
+            $data['bed_id'] = (int) $data['bed_id'];
+        }
+
+        return $data;
+    }
+
+    /**
+     * Fails if someone else is already in the bed; the row lock stops two admissions grabbing it at once. Nothing may be
+     * read plainly before it in its transaction (rows taken with lockForUpdate are fine): MySQL answers later plain reads
+     * as of the first one, so a check made after an earlier read could miss a patient admitted into the bed in between.
+     */
     private function claimBed(?int $bedId): void
     {
         if (! $bedId) {
@@ -1007,6 +1033,7 @@ class IpdController extends Controller
             'bed:id,ward,bed_no,room,daily_charge,day_care_charge', 'charges.creator:id,name', 'payments.receiver:id,name', 'billApprover:id,name', 'payer:id,name,details', 'bills.creator:id,name', 'bills.charges:id,admission_bill_id,amount',
         ]);
         $admission->bills->each->makeHidden('charges');
+        $admission->setRelation('bedStays', AdmissionBed::joined($admission->bedStays));
         if (request()->user()?->allows('canWorkIpd')) {
             $admission->makeVisible('aadhaar_no');
         }

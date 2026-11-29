@@ -65,10 +65,24 @@ class BedCharges
      */
     public static function endMoved(Admission $admission, Carbon $was, Carbon $now, int $by): void
     {
-        if (AdmissionBed::where('admission_id', $admission->id)->where('from_at', '>', $now)->exists()) {
+        // Read as people read the beds: a bed written twice (each admission until 29 Nov 2026) is not a move.
+        $beds = AdmissionBed::joined(AdmissionBed::where('admission_id', $admission->id)->orderBy('from_at')->orderBy('id')->get());
+        if ($beds->contains(fn (AdmissionBed $s) => $s->from_at->gt($now))) {
             throw ValidationException::withMessages(['discharged_at' => 'The patient was moved to a bed after that time. The discharge cannot be before the last bed move.']);
         }
-        AdmissionBed::where('admission_id', $admission->id)->where(fn ($q) => $q->whereNull('to_at')->orWhere('to_at', $was))->update(['to_at' => $now]);
+        // The stay's last bed, given up at the old time (or still open), now ends at the new time. Only the last: an earlier
+        // row can end at that same moment when the bed was written twice as the case was saved. An earlier bed shown
+        // running on past the start of the next one (this correction left that before 29 Nov 2026, when it moved every
+        // bed ending at the old time) ends where the next begins.
+        $rows = AdmissionBed::where('admission_id', $admission->id)->orderBy('from_at')->orderBy('id')->get()->values();
+        foreach ($rows as $i => $row) {
+            $next = $rows->get($i + 1);
+            if ($next && (! $row->to_at || $row->to_at->gt($next->from_at))) {
+                $row->update(['to_at' => $next->from_at]);
+            } elseif (! $next && (! $row->to_at || $row->to_at->equalTo($was))) {
+                $row->update(['to_at' => $now]);
+            }
+        }
 
         if ($now->lt($was)) {
             $days = 1;
@@ -105,19 +119,28 @@ class BedCharges
      */
     public static function reconcile(Admission $admission): void
     {
-        // A stay that has ended holds no bed: whatever was still open closes at the time of leaving.
-        if ($admission->discharged_at) {
-            self::leave($admission, $admission->discharged_at);
+        DB::transaction(function () use ($admission) {
+            // The case as it is now, held until this is done. The copy given may be older (the sweep reads every open case
+            // first), and a discharge or bed move saved since must not be undone here.
+            $case = Admission::whereKey($admission->id)->lockForUpdate()->first(['id', 'bed_id', 'admitted_at', 'discharged_at']);
+            if (! $case) {
+                return;
+            }
+            // A stay that has ended holds no bed: whatever was still open closes at the time of leaving.
+            if ($case->discharged_at) {
+                self::leave($case, $case->discharged_at);
 
-            return;
-        }
-        $open = AdmissionBed::where('admission_id', $admission->id)->whereNull('to_at')->latest('id')->first();
-        if (($open?->bed_id) === $admission->bed_id) {
-            return;
-        }
-        // With no history at all the patient has been in this bed since they came; otherwise the change is noticed now.
-        $first = ! AdmissionBed::where('admission_id', $admission->id)->exists();
-        self::moveTo($admission, $admission->bed_id, $first ? $admission->admitted_at : now());
+                return;
+            }
+            $open = AdmissionBed::where('admission_id', $case->id)->whereNull('to_at')->latest('id')->first();
+            // Compared as numbers: a bed read from a form may be text ("3"), the history's a number (3).
+            if ((int) $open?->bed_id === (int) $case->bed_id) {
+                return;
+            }
+            // With no history at all the patient has been in this bed since they came; otherwise the change is noticed now.
+            $first = ! AdmissionBed::where('admission_id', $case->id)->exists();
+            self::moveTo($case, $case->bed_id, $first ? $case->admitted_at : now());
+        });
     }
 
     // ---- The daily charge ----

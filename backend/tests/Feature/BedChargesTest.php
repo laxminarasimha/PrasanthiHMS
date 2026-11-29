@@ -10,7 +10,9 @@ use App\Models\Bed;
 use App\Models\DayClose;
 use App\Models\Patient;
 use App\Models\User;
+use App\Support\BedCharges;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -77,6 +79,145 @@ class BedChargesTest extends TestCase
         $this->assertEquals(1.3, $beds['General Ward']['days_used']); // 30 hours
         $this->assertEquals(0.4, $beds['ICU']['days_used']); // 10 hours, and the 2 hours since reopening have not ended a full tenth yet
         $this->getJson('/api/ipd/reports/moves?from=2026-03-10&to=2026-03-12')->assertOk()->assertJsonCount(3, 'rows')->assertJsonPath('rows.0.until', 'Still there');
+    }
+
+    public function test_a_bed_sent_as_text_as_the_web_form_sends_it_is_written_once_on_admitting_and_once_on_moving(): void
+    {
+        $case = $this->admit(['bed_id' => (string) $this->general->id]);
+        $url = "/api/ipd/admissions/{$case['id']}";
+        $this->assertCount(1, $case['bed_stays']);
+        $this->assertSame(1, AdmissionBed::where('admission_id', $case['id'])->count());
+        $this->assertSame($this->doctor->name, $case['bed_stays'][0]['mover']['name']);
+
+        // The bed the patient is already in, sent again, is not a move (it used to be refused as occupied).
+        $this->putJson($url, ['bed_id' => (string) $this->general->id])->assertOk()->assertJsonCount(1, 'bed_stays');
+
+        $this->travel(5)->hours();
+        $moved = $this->putJson($url, ['bed_id' => (string) $this->icu->id])->assertOk()->json('bed_stays');
+        $this->assertSame(['General Ward', 'ICU'], array_column($moved, 'ward'));
+        $this->assertSame(2, AdmissionBed::where('admission_id', $case['id'])->count());
+        $this->getJson($url)->assertOk()->assertJsonCount(2, 'bed_stays');
+    }
+
+    public function test_a_bed_written_twice_before_the_fix_reads_as_one_stay_on_the_case_and_in_the_bed_reports(): void
+    {
+        $case = $this->admit();
+        $url = "/api/ipd/admissions/{$case['id']}";
+        // As every admission was recorded until 29 Nov 2026: the bed closed when the case was saved (here half an hour
+        // after the admission time typed in) and opened again, by no one.
+        AdmissionBed::where('admission_id', $case['id'])->sole()->update(['to_at' => '2026-03-10 09:30:37']);
+        AdmissionBed::create(['admission_id' => $case['id'], 'bed_id' => $this->general->id, 'ward' => 'General Ward', 'bed_no' => '1', 'from_at' => '2026-03-10 09:30:37']);
+
+        $this->travel(30)->hours();
+        $stays = $this->getJson($url)->assertOk()->json('bed_stays');
+        $this->assertCount(1, $stays);
+        $this->assertSame(['2026-03-10 09:00', null, $this->doctor->name], [$stays[0]['from_at'], $stays[0]['to_at'], $stays[0]['mover']['name']]);
+        // The rows themselves are left as they were.
+        $this->assertSame(2, AdmissionBed::where('admission_id', $case['id'])->count());
+
+        $beds = collect($this->getJson('/api/ipd/reports/beds?from=2026-03-10&to=2026-03-11')->assertOk()->json('rows'))->keyBy('ward');
+        $this->assertSame([1, '2026-03-10 09:00'], [$beds['General Ward']['stays'], $beds['General Ward']['since']]);
+        $this->assertEquals(1.3, $beds['General Ward']['days_used']); // 30 hours, as before
+        $move = $this->getJson('/api/ipd/reports/moves?from=2026-03-10&to=2026-03-11')->assertOk()->assertJsonCount(1, 'rows')->json('rows.0');
+        $this->assertSame(['2026-03-10 09:00', 'Still there', $this->doctor->name], [$move['from'], $move['until'], $move['by']]);
+        // A period after the admission day holds only the second row; both reports still read the bed from the first.
+        $beds = collect($this->getJson('/api/ipd/reports/beds?from=2026-03-11&to=2026-03-11')->assertOk()->json('rows'))->keyBy('ward');
+        $this->assertSame([1, '2026-03-10 09:00'], [$beds['General Ward']['stays'], $beds['General Ward']['since']]);
+        $move = $this->getJson('/api/ipd/reports/moves?from=2026-03-11&to=2026-03-11')->assertOk()->assertJsonCount(1, 'rows')->json('rows.0');
+        $this->assertSame(['2026-03-10 09:00', $this->doctor->name], [$move['from'], $move['by']]);
+
+        // A real move afterwards still reads as a move, from the bed's first time.
+        $this->putJson($url, ['bed_id' => $this->icu->id])->assertOk()->assertJsonCount(2, 'bed_stays')
+            ->assertJsonPath('bed_stays.0.from_at', '2026-03-10 09:00')->assertJsonPath('bed_stays.0.to_at', '2026-03-11 15:00')->assertJsonPath('bed_stays.1.ward', 'ICU');
+        $this->assertSame(2, collect($this->getJson('/api/ipd/reports/moves?from=2026-03-10&to=2026-03-11')->json('rows'))->count());
+    }
+
+    public function test_the_discharge_time_of_a_stay_whose_bed_was_written_twice_can_still_be_put_right(): void
+    {
+        // Admitted at 07:00 and entered at 09:00: until 29 Nov 2026 that wrote the bed again from the moment of entry.
+        $case = $this->admit(['admitted_at' => '2026-03-10 07:00']);
+        $url = "/api/ipd/admissions/{$case['id']}";
+        AdmissionBed::where('admission_id', $case['id'])->sole()->update(['to_at' => '2026-03-10 09:00:12']);
+        AdmissionBed::create(['admission_id' => $case['id'], 'bed_id' => $this->general->id, 'ward' => 'General Ward', 'bed_no' => '1', 'from_at' => '2026-03-10 09:00:12']);
+
+        // The patient had already left when the case was entered, and the time of leaving is then put right. The second
+        // row is not a bed move, so the earlier time is allowed.
+        $this->postJson("{$url}/discharge", ['status' => 'discharged', 'discharged_at' => '2026-03-10 08:30'])->assertOk();
+        $this->postJson("{$url}/discharge-time", ['discharged_at' => '2026-03-10 08:15', 'reason' => 'Time noted wrongly'])->assertOk()
+            ->assertJsonCount(1, 'bed_stays')->assertJsonPath('bed_stays.0.from_at', '2026-03-10 07:00')->assertJsonPath('bed_stays.0.to_at', '2026-03-10 08:15');
+
+        // Entered at exactly 09:00:00 and closed at 09:00: both rows end at the old time, and only the last one moves, so
+        // the stay still reads as one bed, and a second correction is allowed too.
+        $case = $this->admit(['admitted_at' => '2026-03-10 07:00']);
+        $url = "/api/ipd/admissions/{$case['id']}";
+        AdmissionBed::where('admission_id', $case['id'])->sole()->update(['to_at' => '2026-03-10 09:00:00']);
+        AdmissionBed::create(['admission_id' => $case['id'], 'bed_id' => $this->general->id, 'ward' => 'General Ward', 'bed_no' => '1', 'from_at' => '2026-03-10 09:00:00']);
+        $this->postJson("{$url}/discharge", ['status' => 'discharged', 'discharged_at' => '2026-03-10 09:00'])->assertOk();
+        $this->postJson("{$url}/discharge-time", ['discharged_at' => '2026-03-10 08:15', 'reason' => 'Time noted wrongly'])->assertOk()
+            ->assertJsonCount(1, 'bed_stays')->assertJsonPath('bed_stays.0.to_at', '2026-03-10 08:15');
+        $this->postJson("{$url}/discharge-time", ['discharged_at' => '2026-03-10 08:20', 'reason' => 'Checked the register'])->assertOk()
+            ->assertJsonCount(1, 'bed_stays')->assertJsonPath('bed_stays.0.from_at', '2026-03-10 07:00')->assertJsonPath('bed_stays.0.to_at', '2026-03-10 08:20');
+    }
+
+    public function test_a_stay_left_running_past_its_discharge_by_the_old_correction_is_put_straight_by_the_next(): void
+    {
+        // Closed at 14:00, reopened at 14:05 for the wrong outcome, closed again at 14:00 (the reopened bed then reads
+        // 14:05 to 14:00), and corrected to 11 Mar 10:00 by the code before 29 Nov 2026, which moved both beds there.
+        $case = $this->admit();
+        $url = "/api/ipd/admissions/{$case['id']}";
+        $this->travel(5)->hours();
+        $this->postJson("{$url}/discharge", ['status' => 'lama', 'discharged_at' => '2026-03-10 14:00'])->assertOk();
+        $this->travel(5)->minutes();
+        $this->postJson("{$url}/reopen", ['reason' => 'Wrong outcome chosen'])->assertOk();
+        $this->postJson("{$url}/discharge", ['status' => 'discharged', 'discharged_at' => '2026-03-10 14:00'])->assertOk();
+        $this->travelTo('2026-03-11 11:00:00');
+        AdmissionBed::where('admission_id', $case['id'])->update(['to_at' => '2026-03-11 10:00:00']);
+        Admission::whereKey($case['id'])->update(['discharged_at' => '2026-03-11 10:00:00']);
+
+        // Now corrected to 18:00 the same day: no bed is shown running on after the patient left.
+        $stays = $this->postJson("{$url}/discharge-time", ['discharged_at' => '2026-03-10 18:00', 'reason' => 'Checked the register'])->assertOk()->json('bed_stays');
+        $this->assertSame('2026-03-10 18:00', collect($stays)->pluck('to_at')->max());
+        $this->assertSame([['2026-03-10 09:00', '2026-03-10 14:05'], ['2026-03-10 14:05', '2026-03-10 18:00']], AdmissionBed::where('admission_id', $case['id'])->orderBy('from_at')->get()
+            ->map(fn (AdmissionBed $s) => [$s->from_at->format('Y-m-d H:i'), $s->to_at->format('Y-m-d H:i')])->all());
+    }
+
+    public function test_a_bed_move_for_a_case_closed_while_the_move_was_on_its_way_is_refused(): void
+    {
+        $case = $this->admit();
+        $this->travel(2)->hours();
+        // Another screen closes the case just after this request has read it, before the bed is moved.
+        $closed = false;
+        Admission::retrieved(function (Admission $a) use (&$closed, $case) {
+            if (! $closed && $a->id === $case['id']) {
+                $closed = true;
+                DB::table('admissions')->where('id', $a->id)->update(['status' => 'discharged', 'discharged_at' => now()]);
+            }
+        });
+        $this->putJson("/api/ipd/admissions/{$case['id']}", ['bed_id' => $this->icu->id])->assertStatus(422)
+            ->assertJsonPath('errors.bed_id.0', 'This case has just been closed. Reopen it to change the bed.');
+        $this->assertFalse(AdmissionBed::where('admission_id', $case['id'])->where('bed_id', $this->icu->id)->exists());
+    }
+
+    public function test_a_copy_of_the_case_read_before_a_discharge_or_a_bed_move_does_not_write_the_bed_again(): void
+    {
+        $rows = fn (int $id) => AdmissionBed::where('admission_id', $id)->orderBy('id')->get()
+            ->map(fn (AdmissionBed $s) => [$s->bed_id, $s->from_at->format('Y-m-d H:i'), $s->to_at?->format('Y-m-d H:i')])->all();
+
+        // The sweep reads every open case first and then brings each up to date; meanwhile this one is discharged.
+        $case = $this->admit();
+        $copy = Admission::find($case['id']);
+        $this->travel(5)->hours();
+        $this->postJson("/api/ipd/admissions/{$case['id']}/discharge", ['status' => 'discharged', 'discharged_at' => now()->format('Y-m-d H:i')])->assertOk();
+        BedCharges::bringUpToDate($copy);
+        $this->assertSame([[$this->general->id, '2026-03-10 09:00', '2026-03-10 14:00']], $rows($case['id']));
+
+        // And this one is moved to the ICU.
+        $other = $this->admit();
+        $copy = Admission::find($other['id']);
+        $this->travel(1)->hours();
+        $this->putJson("/api/ipd/admissions/{$other['id']}", ['bed_id' => $this->icu->id])->assertOk();
+        BedCharges::bringUpToDate($copy);
+        $this->assertSame([[$this->general->id, '2026-03-10 14:00', '2026-03-10 15:00'], [$this->icu->id, '2026-03-10 15:00', null]], $rows($other['id']));
     }
 
     public function test_nothing_is_added_until_automatic_bed_charges_are_switched_on(): void

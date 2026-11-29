@@ -1840,6 +1840,13 @@ table.compact td.lab-last { white-space: nowrap; font-variant-numeric: tabular-n
 }
 
 /* IPD case header: the facts staff ask for first, in one strip */
+/* The patient's name keeps room to read; when the card is narrow, the status and both print buttons go to the next
+   line together. A name typed as one long word moves to a line of its own, and breaks only when it is wider than the
+   card. The status and buttons are spaced with margins, which older phones (no flex gap) keep too. */
+.case-head > .grow { flex: 1 1 220px; max-width: 100%; }
+.case-head h1 { word-wrap: break-word; overflow-wrap: break-word; }
+.case-head-actions { display: flex; flex-wrap: wrap; align-items: center; margin: -4px; }
+.case-head-actions > * { margin: 4px; }
 .case-facts { display: flex; flex-wrap: wrap; gap: 10px 26px; margin: -4px 0 16px; padding: 12px 16px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; }
 .case-facts > div { min-width: 0; }
 .case-facts dt { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
