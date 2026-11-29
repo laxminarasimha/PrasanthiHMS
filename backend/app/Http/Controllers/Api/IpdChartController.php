@@ -581,7 +581,8 @@ class IpdChartController extends Controller
     private function doseCell(AdmissionOrder $o, array $data, ?Carbon $sent, Carbon $now, Admission $admission, array $settings, $others): array
     {
         $slot = $data['slot'] ?? null;
-        $stopped = $o->stopped_at;
+        // To the minute, as DoseSlots reads it and every screen shows it.
+        $stopped = $o->stopped_at?->copy()->startOfMinute();
         if ($slot === null) {
             if ($stopped) {
                 throw ValidationException::withMessages(['order' => 'This medicine was stopped. It cannot be given.']);

@@ -802,7 +802,8 @@ final class DoseSlots
             'ticks_by_day' => self::ticksByDay($o, $newest, $settings),
             'ticks_from' => $newest['from'],
             'started' => self::moment(self::raw($o, 'started_at')) ?? self::moment(self::raw($o, 'created_at')) ?? $admitted ?? $now,
-            'stopped' => self::moment(self::raw($o, 'stopped_at')),
+            // Read to the minute, as every screen and print shows it: a stop pressed at 10:00:20 is a stop at 10:00.
+            'stopped' => self::moment(self::raw($o, 'stopped_at'))?->startOfMinute(),
             'admitted' => $admitted,
             'discharged' => self::moment(self::raw($a, 'discharged_at')),
             'open' => $a->status === 'admitted',

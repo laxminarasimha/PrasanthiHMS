@@ -261,6 +261,28 @@ class IpdMarTest extends TestCase
         $this->assertSame(['done', '2026-11-28 09:30'], [$ten['state'], $ten['doses'][0]['given_at']]);
     }
 
+    public function test_a_stop_pressed_partway_through_a_minute_reads_as_that_minute(): void
+    {
+        // Every screen and print shows a stop to the minute. A stop pressed at 10:00:20 reads as one at 10:00, so its
+        // 10 AM reads stopped; one pressed at 09:00:20 reads as 9:00, so its 10 AM is not on the chart at all.
+        $atTen = $this->write(['title' => 'Inj Sample At Ten', 'frequency' => 'BD'] + $this->timed(['10:00', '22:00']));
+        $atNine = $this->write(['title' => 'Inj Sample At Nine', 'frequency' => 'BD'] + $this->timed(['10:00', '22:00']));
+        $this->travelTo('2026-11-28 09:00:20');
+        $this->postJson("{$this->url}/orders/{$atNine}/stop")->assertOk();
+        $this->travelTo('2026-11-28 10:00:20');
+        $this->postJson("{$this->url}/orders/{$atTen}/stop")->assertOk();
+
+        $this->travelTo('2026-11-28 10:30');
+        Sanctum::actingAs($this->nurse);
+        $mar = $this->getJson($this->url)->assertOk()->json('mar');
+        $ten = $this->cellOf($mar, '2026-11-28', $atTen, '10:00');
+        $this->assertSame(['stopped', '2026-11-28 10:00'], [$ten['state'], $ten['window_to']]);
+        $this->assertNull($this->cellOf($mar, '2026-11-28', $atNine, '10:00'));
+        // A dose given at 10:00 itself, in the minute of the stop, is still written up in that time.
+        $this->give($atTen, ['status' => 'given', 'slot' => '10:00', 'slot_on' => '2026-11-28', 'given_at' => '2026-11-28 10:00'])->assertCreated();
+        $this->give($atNine, ['status' => 'given', 'slot' => '10:00', 'slot_on' => '2026-11-28', 'given_at' => '2026-11-28 09:00'])->assertStatus(422)->assertJsonValidationErrors('slot');
+    }
+
     // ---- A second dose too close (C11) ----
 
     public function test_a_second_dose_too_close_to_another_is_asked_about_first(): void
