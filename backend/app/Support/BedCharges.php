@@ -38,13 +38,16 @@ class BedCharges
 
     // ---- Which bed, when ----
 
-    /** The patient is given a bed, moves to another, or gives it up. Closes the bed they were in and opens the new one. */
+    /**
+     * The patient is given a bed, moves to another, or gives it up. Closes the bed they were in and opens the new one,
+     * with its ward, room and number as they are now.
+     */
     public static function moveTo(Admission $admission, ?int $bedId, ?Carbon $at = null, ?int $userId = null): void
     {
         $at ??= now();
         AdmissionBed::where('admission_id', $admission->id)->whereNull('to_at')->update(['to_at' => $at]);
         if ($bedId && ($bed = Bed::find($bedId))) {
-            AdmissionBed::create(['admission_id' => $admission->id, 'bed_id' => $bed->id, 'ward' => $bed->ward, 'bed_no' => $bed->bed_no, 'from_at' => $at, 'moved_by' => $userId]);
+            AdmissionBed::create(['admission_id' => $admission->id, 'bed_id' => $bed->id, 'ward' => $bed->ward, 'room' => $bed->room, 'bed_no' => $bed->bed_no, 'from_at' => $at, 'moved_by' => $userId]);
         }
     }
 
@@ -171,7 +174,7 @@ class BedCharges
                     // A day whose accounts are already closed cannot take a new line, so it goes on today and says which day it is for.
                     $late = DayClose::isClosed($starts);
                     $locked->charges()->create([
-                        'description' => "Bed charge, day {$n} ({$stay->ward} · Bed {$stay->bed_no}".($locked->is_day_care ? ', day care' : '').')',
+                        'description' => "Bed charge, day {$n} (".Bed::label($stay->ward, $stay->room, $stay->bed_no).($locked->is_day_care ? ', day care' : '').')',
                         'category' => 'Bed',
                         'charged_on' => $late ? today() : $starts->toDateString(),
                         'quantity' => 1, 'unit_price' => $rate, 'amount' => $rate,

@@ -217,7 +217,7 @@ class FrontDeskController extends Controller
         // Fetched once: the lists below are built from these, so nothing is asked for twice.
         $visits = Appointment::where('patient_id', $patient->id)->with(['doctor:id,name', 'service:id,name', 'consultation:id,appointment_id,diagnosis,completed_at'])
             ->latest('scheduled_at')->limit(50)->get();
-        $admissions = Admission::where('patient_id', $patient->id)->with(['doctor:id,name', 'bed:id,ward,bed_no'])->latest('admitted_at')->limit(20)->get();
+        $admissions = Admission::where('patient_id', $patient->id)->with(['doctor:id,name', 'bed:id,ward,bed_no,room'])->latest('admitted_at')->limit(20)->get();
 
         return response()->json([
             'patient' => $patient,

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Admission;
+use App\Models\Bed;
 use App\Models\DischargeSummary;
 use App\Models\AdmissionOrder;
 use App\Models\Consultation;
@@ -857,11 +858,11 @@ class PharmacyController extends Controller
         $waiting = WardMedicines::waiting();
 
         return response()->json(
-            Admission::where('status', 'admitted')->with(['patient:id,uhid,title,name,gender,date_of_birth,mobile', 'bed:id,ward,bed_no', 'doctor:id,name'])
+            Admission::where('status', 'admitted')->with(['patient:id,uhid,title,name,gender,date_of_birth,mobile', 'bed:id,ward,bed_no,room', 'doctor:id,name'])
                 ->orderBy('admitted_at')->get()
                 ->map(fn (Admission $a) => [
                     'admission_id' => $a->id, 'ipd_no' => $a->ipd_no, 'patient' => $a->patient,
-                    'bed' => $a->bed ? "{$a->bed->ward} · Bed {$a->bed->bed_no}" : null, 'doctor' => $a->doctor?->name,
+                    'bed' => $a->bed ? Bed::label($a->bed->ward, $a->bed->room, $a->bed->bed_no) : null, 'doctor' => $a->doctor?->name,
                     'bill_approved' => $a->bill_approved_at !== null,
                     'orders_waiting' => $waiting->get($a->id)?->count() ?? 0,
                 ])

@@ -117,6 +117,12 @@ class IpdTest extends TestCase
 
         $this->getJson('/api/ipd/beds')->assertOk()->assertJsonCount(2);
         $this->getJson('/api/ipd/services')->assertOk()->assertJsonCount(1);
+
+        // A bed may be in a numbered room. A save that leaves the room out keeps it; an open ward bed has none.
+        $roomed = $this->postJson('/api/ipd/beds', ['ward' => 'Private Ward', 'room' => '12', 'bed_no' => '1', 'daily_charge' => 2000])->assertCreated()->assertJsonPath('room', '12')->json('id');
+        $this->putJson("/api/ipd/beds/{$roomed}", ['ward' => 'Private Ward', 'bed_no' => '1', 'daily_charge' => 2000])->assertOk()->assertJsonPath('room', '12');
+        $this->putJson("/api/ipd/beds/{$roomed}", ['ward' => 'Private Ward', 'room' => null, 'bed_no' => '1', 'daily_charge' => 2000])->assertOk()->assertJsonPath('room', null);
+        $this->assertNull(collect($this->getJson('/api/ipd/beds')->json())->firstWhere('bed_no', '2')['room']);
     }
 
     public function test_a_bed_set_up_by_mistake_can_be_deleted_but_not_one_patients_have_stayed_in(): void

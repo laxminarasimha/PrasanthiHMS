@@ -621,6 +621,59 @@ class ToDoStageCTest extends TestCase
         $this->assertSame([], $this->linesIn('pharmacy'));
     }
 
+    public function test_admission_papers_not_signed_reach_the_desk_two_hours_after_admission_and_leave_once_filed(): void
+    {
+        $doctor = User::factory()->create(['role' => 'doctor', 'name' => 'Dr Rao']);
+        $desk = User::factory()->create(['role' => 'frontdesk']);
+        $patient = Patient::factory()->create(['title' => 'Mrs', 'name' => 'Sample Inpatient']);
+        Sanctum::actingAs($desk);
+        $case = $this->postJson('/api/ipd/admissions', ['patient_id' => $patient->id, 'doctor_id' => $doctor->id, 'admitted_at' => '2026-11-24 09:00', 'is_mlc' => false])->assertCreated()->json();
+        $url = "/api/ipd/admissions/{$case['id']}";
+        $row = fn (string $detail) => [['text' => "{$case['ipd_no']} · Mrs Sample Inpatient", 'detail' => $detail, 'to' => "/ipd/{$case['id']}"]];
+
+        // An hour after admission there is still time to print them and have them signed.
+        $this->assertArrayNotHasKey('ipd.papers', $this->todo());
+
+        $this->travelTo('2026-11-24 11:05');
+        $line = $this->todo()['ipd.papers'];
+        $this->assertSame('Admission papers not signed', $line['label']);
+        $this->assertSame('Print the admission pages, have the patient or attendant sign them or put a left thumb impression, file them, then press Signed and filed on the case.', $line['help']);
+        $this->assertSame('/ipd', $line['to']);
+        $this->assertSame($row('Admitted 24 Nov, 9:00 AM · not printed yet'), $line['rows']);
+        // For the desk, the ward and the admin; not for a doctor, and nothing for the lab.
+        Sanctum::actingAs($doctor);
+        $this->assertArrayNotHasKey('ipd.papers', $this->todo());
+        Sanctum::actingAs(User::factory()->create(['role' => 'lab_tech']));
+        $this->assertSame([], $this->linesIn('ipd'));
+        foreach ([$this->admin, User::factory()->create(['role' => 'nurse'])] as $login) {
+            Sanctum::actingAs($login);
+            $this->assertSame(1, $this->todo()['ipd.papers']['count']);
+        }
+
+        // Printed, then signed and filed: the line goes.
+        Sanctum::actingAs($desk);
+        $this->postJson("{$url}/papers/printed")->assertNoContent();
+        $this->assertSame($row('Admitted 24 Nov, 9:00 AM · printed, not signed'), $this->todo()['ipd.papers']['rows']);
+        $this->postJson("{$url}/papers/signed", ['signed' => true])->assertOk();
+        $this->assertArrayNotHasKey('ipd.papers', $this->todo());
+
+        // Changed after signing: it comes back, naming what changed, until the pages are signed again.
+        $this->putJson("{$url}/particulars", ['stay' => ['attendant_name' => 'Sample Son']])->assertOk();
+        $this->assertSame($row('Changed after signing (Attendant): print again'), $this->todo()['ipd.papers']['rows']);
+        $this->postJson("{$url}/mlc", ['is_mlc' => true, 'reason' => 'Police case after all'])->assertOk();
+        $this->assertSame($row('Changed after signing (Attendant, MLC): print again'), $this->todo()['ipd.papers']['rows']);
+        $this->postJson("{$url}/papers/signed", ['signed' => true])->assertOk();
+        $this->assertArrayNotHasKey('ipd.papers', $this->todo());
+
+        // Gone home, the stay is not chased; and a stay more than 14 days old is a report, not a line.
+        $this->postJson("{$url}/papers/signed", ['signed' => false, 'reason' => 'Filed in the wrong case'])->assertOk();
+        $this->assertSame(1, $this->todo()['ipd.papers']['count']);
+        $this->postJson("{$url}/discharge", ['status' => 'discharged', 'discharged_at' => now()->format('Y-m-d H:i')])->assertOk();
+        $this->assertArrayNotHasKey('ipd.papers', $this->todo());
+        Admission::create(['patient_id' => Patient::factory()->create()->id, 'doctor_id' => $doctor->id, 'admitted_at' => '2026-11-01 09:00', 'status' => 'admitted', 'created_by' => $desk->id]);
+        $this->assertArrayNotHasKey('ipd.papers', $this->todo());
+    }
+
     public function test_a_discharge_summary_to_approve_opens_at_the_summary_and_says_whether_it_was_sent_for_approval(): void
     {
         $rao = User::factory()->create(['role' => 'doctor', 'name' => 'Dr Rao']);

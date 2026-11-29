@@ -265,11 +265,17 @@ class LinkModulesTest extends TestCase
 
         // The pharmacy sees the running orders: on the inpatient picker, on To do, and as a card at the counter.
         Sanctum::actingAs($pharmacist = User::factory()->create(['role' => 'pharmacist']));
-        $this->getJson('/api/pharmacy/inpatients')->assertOk()->assertJsonPath('0.orders_waiting', 2);
+        $this->getJson('/api/pharmacy/inpatients')->assertOk()->assertJsonPath('0.orders_waiting', 2)->assertJsonPath('0.bed', 'General Ward · Bed 4');
         $line = collect(collect($this->getJson('/api/todo')->assertOk()->json('waiting'))->firstWhere('key', 'pharmacy')['items'])->firstWhere('key', 'ward_orders');
         $this->assertSame(2, $line['count']);
         $this->assertTrue($line['urgent']);
         $this->assertSame('/pharmacy?patient='.$this->patient->id, $line['rows'][0]['to']);
+        $this->assertStringEndsWith(' · General Ward · Bed 4', $line['rows'][0]['text']);
+        // Once the hospital numbers the bed's room, the room is named wherever the bed is.
+        $bed->update(['room' => '12']);
+        $this->getJson('/api/pharmacy/inpatients')->assertOk()->assertJsonPath('0.bed', 'General Ward · Room 12 · Bed 4');
+        $ward = collect(collect($this->getJson('/api/todo')->json('waiting'))->firstWhere('key', 'pharmacy')['items'])->firstWhere('key', 'ward_orders');
+        $this->assertStringEndsWith(' · General Ward · Room 12 · Bed 4', $ward['rows'][0]['text']);
         $this->assertSame('Inj Ceftriaxone 1g, Syp Lactulose', $line['rows'][0]['detail']);
         $card = $this->getJson('/api/pharmacy/prescriptions?patient_id='.$this->patient->id)->assertOk()->assertJsonCount(1)->assertJsonPath('0.kind', 'ward')->assertJsonPath('0.doctor', $this->doctor->name)->json('0');
         $this->assertSame(['Inj Ceftriaxone 1g', 'Syp Lactulose'], array_column($card['medicines'], 'medicine'));

@@ -11,6 +11,7 @@ use App\Models\PatientMerge;
 use App\Models\Payment;
 use App\Models\ReferralDoctor;
 use App\Models\Setting;
+use App\Support\ConsentWording;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -225,6 +226,31 @@ class AdminController extends Controller
         return response()->json(Setting::group('billing', self::BILLING_DEFAULTS));
     }
 
+    // ---- Wording of the admission desk's papers ----
+
+    /** The declaration and the general consent as the hospital words them, in English and in Telugu once entered. */
+    public function consentWording(): JsonResponse
+    {
+        return response()->json(ConsentWording::forScreen());
+    }
+
+    /** Saves one paper's wording, both languages. Saving it counts as having read it through ("checked"). */
+    public function saveConsentWording(Request $request, string $kind): JsonResponse
+    {
+        abort_unless(in_array($kind, ConsentWording::KINDS, true), 404);
+        $texts = $request->validate(ConsentWording::rules($kind), ConsentWording::messages());
+        ConsentWording::checkBlanks($kind, $texts);
+
+        // Compared as the wording is read back, part by part, so the order things were sent in never counts as a change.
+        $before = ConsentWording::all()[$kind];
+        ConsentWording::save($kind, $texts, $request->user());
+        $after = ConsentWording::all()[$kind];
+        AuditLog::record('setup.consent_wording', null, null, ConsentWording::LABELS[$kind].': '
+            .(AuditLog::changed(['en' => 'English wording', 'te' => 'Telugu wording'], $before, $after) ?? 'read and marked as checked'));
+
+        return response()->json(ConsentWording::forScreen());
+    }
+
     // ---- Departments, vendors and payers ----
 
     public function entries(Request $request, string $kind): JsonResponse
@@ -342,7 +368,8 @@ class AdminController extends Controller
             throw ValidationException::withMessages(['from' => 'Both records have an open admission. Close one of them first.']);
         }
 
-        $merge = DB::transaction(function () use ($from, $to, $request) {
+        $taken = [];
+        $merge = DB::transaction(function () use ($from, $to, $request, &$taken) {
             $moved = [];
             foreach (self::PATIENT_TABLES as $table => $label) {
                 $count = DB::table($table)->where('patient_id', $from->id)->update(['patient_id' => $to->id]);
@@ -353,10 +380,15 @@ class AdminController extends Controller
 
             // Details the kept record lacks are taken from the duplicate; allergies from both are kept.
             $fill = [];
-            foreach (['mobile_alt', 'email', 'blood_group', 'preferred_language', 'address', 'city', 'pincode', 'care_of', 'occupation', 'referred_by', 'existing_id'] as $field) {
+            foreach (['mobile_alt', 'email', 'blood_group', 'preferred_language', 'address', 'city', 'pincode', 'occupation', 'mother_name', 'marital_status', 'religion', 'nationality', 'referred_by', 'existing_id'] as $field) {
                 if (blank($to->{$field}) && filled($from->{$field})) {
                     $fill[$field] = $from->{$field};
                 }
+            }
+            // The care-of name and its relation go together: a relation is never put beside a name from the other record.
+            if (blank($to->care_of) && filled($from->care_of)) {
+                $fill['care_of'] = $from->care_of;
+                $fill['care_of_relation'] = $from->care_of_relation;
             }
             if (filled($from->allergies) && ! str_contains(mb_strtolower((string) $to->allergies), mb_strtolower($from->allergies))) {
                 $fill['allergies'] = trim($to->allergies.(filled($to->allergies) ? ', ' : '').$from->allergies);
@@ -365,6 +397,7 @@ class AdminController extends Controller
                 $fill['mobile_alt'] = $from->mobile;
             }
             $to->update($fill);
+            $taken = array_keys(array_filter($fill, 'filled'));
 
             $from->merged_into_id = $to->id;
             $from->save();
@@ -375,7 +408,10 @@ class AdminController extends Controller
             ]);
         });
 
-        AuditLog::record('patient.merged', $merge->to_id, null, "{$merge->from_uhid} {$merge->from_name} into {$merge->to_uhid} {$merge->to_name}");
+        // In the order the details are listed everywhere: "Care of, Care-of relation, Mother’s name, …".
+        $details = array_intersect_key(Patient::LABELS, array_flip($taken));
+        AuditLog::record('patient.merged', $merge->to_id, null, "{$merge->from_uhid} {$merge->from_name} into {$merge->to_uhid} {$merge->to_name}"
+            .($details ? ' · details taken from the duplicate: '.implode(', ', $details) : ''));
 
         return response()->json($merge->load('staff:id,name'), 201);
     }

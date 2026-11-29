@@ -58,11 +58,14 @@ class BedChargesTest extends TestCase
         $this->assertNull($case['bed_stays'][0]['to_at']);
 
         $this->travel(30)->hours();
+        // Each bed of the stay keeps its room as it was when the patient moved in; an open ward bed has none.
+        $this->icu->update(['room' => 'ICU-2']);
         $moved = $this->putJson($url, ['bed_id' => $this->icu->id])->assertOk()->json('bed_stays');
         $this->assertSame(['General Ward', 'ICU'], array_column($moved, 'ward'));
         $this->assertSame('2026-03-11 15:00', $moved[0]['to_at']);
         $this->assertSame('2026-03-11 15:00', $moved[1]['from_at']);
         $this->assertSame($this->doctor->name, $moved[1]['mover']['name']);
+        $this->assertSame([null, 'ICU-2'], array_column($moved, 'room'));
 
         // Leaving gives the bed up at the time of leaving, even when that is entered a little later; reopening takes it again from then.
         $this->travel(12)->hours();
@@ -112,11 +115,14 @@ class BedChargesTest extends TestCase
         $this->assertSame('2026-03-11', $line->charged_on->toDateString());
         $this->assertNull($line->created_by);
 
-        // Moved to the ICU during day 2: day 2 stays at the general rate, day 3 is at the ICU rate.
+        // Moved to the ICU during day 2: day 2 stays at the general rate, day 3 is at the ICU rate. A bed in a numbered
+        // room names its room on the line.
+        $this->icu->update(['room' => '2']);
         $this->putJson($url, ['bed_id' => $this->icu->id])->assertOk();
         $this->travel(24)->hours();
         $this->assertSame([1 => 800, 2 => 800, 3 => 3000], $this->bedLines($case['id']));
         $this->getJson($url)->assertJsonPath('total', 4600);
+        $this->assertSame('Bed charge, day 3 (ICU · Room 2 · Bed 1)', AdmissionCharge::where('source_id', 3)->where('source_type', 'bed')->sole()->description);
 
         // A line can be corrected or taken off like any other, and a line taken off does not come back.
         $day3 = AdmissionCharge::where('source_id', 3)->where('source_type', 'bed')->sole();

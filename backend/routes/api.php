@@ -21,6 +21,7 @@ use App\Http\Controllers\Api\FormController;
 use App\Http\Controllers\Api\FrontDeskController;
 use App\Http\Controllers\Api\HealthSummaryController;
 use App\Http\Controllers\Api\HospitalReportController;
+use App\Http\Controllers\Api\IpdBookletController;
 use App\Http\Controllers\Api\IpdChartController;
 use App\Http\Controllers\Api\IpdController;
 use App\Http\Controllers\Api\IpdRecordsController;
@@ -540,11 +541,21 @@ Route::middleware(['auth:sanctum', 'actor:staff', 'limits', 'activity', 'money']
             Route::post('/admissions/{admission}/transfer', 'transfer');
             Route::post('/admissions/{admission}/bills', 'makeBill');
             Route::delete('/admissions/{admission}/bills/{bill}', 'cancelBill');
+            // The admission pages: the details they ask for, the two papers, the MLC mark, and printed and signed.
+            Route::put('/admissions/{admission}/particulars', 'particulars');
+            Route::post('/admissions/{admission}/papers/declaration', 'declaration');
+            Route::post('/admissions/{admission}/papers/general', 'generalConsent');
+            Route::post('/admissions/{admission}/papers/printed', 'papersPrinted');
+            Route::post('/admissions/{admission}/papers/signed', 'papersSigned');
+            Route::post('/admissions/{admission}/papers/{document}/cancel', 'cancelPaper');
+            Route::post('/admissions/{admission}/mlc', 'mlc');
         });
     });
 
     Route::get('/users/{user}/signature', [StaffController::class, 'signature']);
     Route::get('/users/{user}/seal', [StaffController::class, 'seal']);
+    // What the case sheet of a stay holds, and which parts this login may print. Writes nothing; reading stays as it is.
+    Route::get('/ipd/admissions/{admission}/booklet', [IpdBookletController::class, 'show']);
     Route::prefix('ipd')->controller(IpdRecordsController::class)->group(function () {
         Route::get('/admissions/{admission}/notes', 'notes');
         Route::get('/admissions/{admission}/summary', 'summary');
@@ -572,10 +583,13 @@ Route::middleware(['auth:sanctum', 'actor:staff', 'limits', 'activity', 'money']
         Route::get('/referral-doctors', 'referralDoctors');
         Route::get('/billing-preferences', 'billingPreferences');
         Route::get('/admin-lists/{kind}', 'entries');
+        // The wording of the admission desk's papers, read by the screens and prints that show them.
+        Route::get('/consent-wording', 'consentWording');
 
         Route::middleware('ability:canManageSetup')->group(function () {
             Route::put('/clinic', 'saveClinic');
             Route::put('/billing-preferences', 'saveBillingPreferences');
+            Route::put('/consent-wording/{kind}', 'saveConsentWording');
             Route::post('/admin-lists/{kind}', 'storeEntry');
             Route::put('/admin-lists/{kind}/{entry}', 'updateEntry');
             Route::post('/clinic/logo', 'saveLogo');
