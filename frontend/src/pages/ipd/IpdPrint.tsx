@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom'
 import { api } from '../../api'
 import { HospitalGstin, PaperBar, PaperFooter, PaperHeader } from '../../components/PrintPaper'
 import { useAutoPrint, usePrintPaper } from '../../printPaper'
-import { ADMISSION_STATUS, clock, longDate, modeLabel, rupees, fullName } from '../../format'
+import { ADMISSION_STATUS, bedName, clock, longDate, modeLabel, rupees, fullName } from '../../format'
 import type { Admission } from '../../types'
 
 /** Inpatient bill with the discharge summary; opens the print dialog once loaded. */
@@ -70,7 +70,7 @@ export function IpdPrint() {
           {a.bed && (
             <>
               <br />
-              {a.bed.ward}, bed {a.bed.bed_no}
+              {bedName(a.bed)}
             </>
           )}
           <HospitalGstin paper={paper} label="Hospital GSTIN" />

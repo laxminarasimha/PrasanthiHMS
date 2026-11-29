@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom'
 import { api } from '../../api'
 import { ClinicFooter, ClinicHeader } from '../../components/ClinicHeader'
 import { ObservationGraphs, type Reading } from '../../components/ObservationGraphs'
-import { ADMISSION_STATUS, clock, fullName, longDate } from '../../format'
+import { ADMISSION_STATUS, bedName, clock, fullName, longDate } from '../../format'
 import type { Admission } from '../../types'
 
 type Who = { name: string } | null
@@ -70,7 +70,7 @@ export function ChartBody({ a, chart }: { a: Admission; chart: Chart }) {
           <br />
           Admitted: {at(a.admitted_at)}
           <br />
-          {a.discharged_at ? `${ADMISSION_STATUS[a.status]}: ${at(a.discharged_at)}` : `Still admitted${a.bed ? ` · ${a.bed.ward}, bed ${a.bed.bed_no}` : ''}`}
+          {a.discharged_at ? `${ADMISSION_STATUS[a.status]}: ${at(a.discharged_at)}` : `Still admitted${a.bed ? ` · ${bedName(a.bed)}` : ''}`}
         </div>
       </div>
 

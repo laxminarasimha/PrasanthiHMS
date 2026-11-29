@@ -134,10 +134,17 @@ describe('the inpatient chart print', () => {
     const page = await open('/ipd/5/chart/print', '/ipd/:id/chart/print', <IpdChartPrint />)
     await printsAfter(700)
     expect(page.outer()).toBe('receipt prescription chart-print')
-    page.shows('Inpatient chart', 'Admitted: 24 Nov 2026 9:00 AM', 'Still admitted · General Ward, bed 3', 'Observations', '122/80', 'Comfortable', 'Orders and medicines given', 'Sample Ceftriaxone 1 g', '1 g · IV · BD', 'Ordered 24 Nov 2026 10:30 AM by Dr Sample Rao', '; stopped 25 Nov 2026 9:00 AM by Dr Sample Rao', 'Held', 'Sample reason', 'Intake and output', 'Sample saline', '-400', '+500')
+    page.shows('Inpatient chart', 'Admitted: 24 Nov 2026 9:00 AM', 'Still admitted · General Ward · Bed 3', 'Observations', '122/80', 'Comfortable', 'Orders and medicines given', 'Sample Ceftriaxone 1 g', '1 g · IV · BD', 'Ordered 24 Nov 2026 10:30 AM by Dr Sample Rao', '; stopped 25 Nov 2026 9:00 AM by Dr Sample Rao', 'Held', 'Sample reason', 'Intake and output', 'Sample saline', '-400', '+500')
     const times = [...page.root.querySelectorAll('section:first-of-type tbody tr td:first-child')].map((td) => td.textContent)
     expect(times).toEqual(['24 Nov 2026 10:00 AM', '25 Nov 2026 8:00 AM'])
-    expect(page.print()).toBe('c7263ae3')
+    expect(page.print()).toBe('f8b1d15e')
+  })
+
+  it('names the room with the bed where the hospital numbers rooms', async () => {
+    answers = { ...shared, '/ipd/admissions/5': admission({ bed: { id: 1, ward: 'General Ward', room: '12', bed_no: '3' } }), '/ipd/admissions/5/chart': chart }
+    const page = await open('/ipd/5/chart/print', '/ipd/:id/chart/print', <IpdChartPrint />)
+    await printsAfter(700)
+    page.shows('Still admitted · General Ward · Room 12 · Bed 3')
   })
 
   it('says who it is for when the chart cannot be read', async () => {
@@ -426,8 +433,8 @@ describe('the inpatient bill print', () => {
     const page = await open('/ipd/5/print', '/ipd/:id/print', <IpdPrint />)
     await printsAfter(300)
     expect(page.outer()).toBe('receipt prescription')
-    page.shows('Inpatient interim bill', 'Patient\'s GSTIN: 00PATIENT000Z0', 'Bill to: Sample Company', 'General Ward, bed 3', 'Hospital GSTIN: 00SAMPLE0000Z0', 'Sample Ceftriaxone 1 g', 'Advance ₹1,000 by Cash', 'Balance due', 'Sample footer line')
-    expect(page.print()).toBe('f4adec99')
+    page.shows('Inpatient interim bill', 'Patient\'s GSTIN: 00PATIENT000Z0', 'Bill to: Sample Company', 'General Ward · Bed 3', 'Hospital GSTIN: 00SAMPLE0000Z0', 'Sample Ceftriaxone 1 g', 'Advance ₹1,000 by Cash', 'Balance due', 'Sample footer line')
+    expect(page.print()).toBe('ebdae460')
   })
 
   it('leaves room for the hospital’s letterhead when bills go on it', async () => {
@@ -437,7 +444,14 @@ describe('the inpatient bill print', () => {
     expect(page.root.querySelector('style')?.textContent).toBe('@media print { @page { margin: 40mm 12mm 20mm; } }')
     page.shows('Space left for the letterhead (40 mm)')
     expect(page.root.querySelector('header')?.className).toBe('on-letterhead')
-    expect(page.print()).toBe('6705d6f6')
+    expect(page.print()).toBe('f6553001')
+  })
+
+  it('names the room with the bed where the hospital numbers rooms', async () => {
+    answers = { ...shared, '/ipd/admissions/5': { ...billed, bed: { id: 1, ward: 'General Ward', room: '12', bed_no: '3' } } }
+    const page = await open('/ipd/5/print', '/ipd/:id/print', <IpdPrint />)
+    await printsAfter(300)
+    expect(page.root.querySelector('.receipt-meta .right')?.textContent).toContain('Still admittedGeneral Ward · Room 12 · Bed 3')
   })
 })
 
