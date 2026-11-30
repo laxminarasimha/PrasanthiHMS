@@ -3084,6 +3084,8 @@ span.soon { color: var(--warn); font-weight: 600; }
   /* A finger's height for every chip, button and link of a round, the form's and a nursing note's alike. */
   .round-fields .chip, .round-time .chip, .round-form .btn, .round-earlier .btn { min-height: 44px; }
   .round-fields .link, .round-form .link, .round-pains .link, .round-table .round-remove, .round-left-out a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
+  /* "try again" in the line that says the earlier days could not be loaded. */
+  .round-part > .form-error .link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
   .round-another { margin-left: -8px; }
   .round-record { width: 100%; }
 }
@@ -3163,6 +3165,8 @@ span.soon { color: var(--warn); font-weight: 600; }
   .bottle-lane .btn, .infusion-order .btn, .sugar-form .btn, .sugar-drip .btn, .sugar-conditions .btn { min-height: 44px; }
   .infusion-log td .link, .sugar-log td .link, .sugar-dm-body .link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
   .sugar-dm > summary { display: flex; align-items: center; min-height: 44px; }
+  /* "Another medicine…", the fold of the medicines not marked insulin at the sugar round. */
+  .sugar-group > summary { display: flex; align-items: center; min-height: 44px; }
   .sugar-reading > .field { max-width: none; }
 }
 /* end of Part B */
