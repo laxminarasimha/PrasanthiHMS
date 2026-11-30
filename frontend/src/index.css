@@ -1618,6 +1618,13 @@ td strong { font-weight: 650; }
 .pad-head h1 small { font-size: 0.95rem; font-weight: 500; }
 .save-state { font-size: 0.85rem; color: var(--ok); white-space: nowrap; }
 .save-state.unsaved { color: var(--warn); font-weight: 600; }
+/* The visit's three steps look different: Save draft is plain, Waiting for lab reports is a pause (amber), and
+   End consultation is the main step, set a little apart from the other two. */
+.btn.wait { background: var(--accent-soft); border-color: var(--accent-line); color: var(--text); }
+.btn.wait:hover:not(:disabled) { border-color: var(--accent); }
+.btn.end-visit { margin-left: 12px; }
+.ready-check p { margin: 0 0 8px; }
+.ready-check p:last-child { margin-bottom: 0; }
 .pad-jump { position: relative; display: flex; gap: 1px; overflow-x: auto; scrollbar-width: none; padding-bottom: 0; }
 .pad-jump::-webkit-scrollbar { display: none; }
 .pad-jump button { font: inherit; font-size: 0.88rem; white-space: nowrap; background: none; border: 0; border-bottom: 3px solid transparent; padding: 7px 9px; color: var(--muted); cursor: pointer; border-radius: 6px 6px 0 0; transition: color 0.15s, background 0.15s, border-color 0.15s; }
@@ -1634,7 +1641,9 @@ td strong { font-weight: 650; }
   :root { --bar-h: 52px; }
   /* On a phone the header would take half the screen, so it scrolls away and only the jump bar stays. */
   .pad-head { display: contents; }
-  .pad-top { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'back who' 'info info' 'acts end'; margin-bottom: 12px; }
+  /* The saving and the ways out each take a whole row: sharing columns with Queue and the name, they pushed Queue
+     wide, squeezed the name and ran over each other. */
+  .pad-top { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'back who' 'info info' 'acts acts' 'end end'; margin-bottom: 12px; }
   .pad-back { align-self: center; }
   .pad-acts { justify-content: flex-start; align-self: start; }
   .pad-info span { white-space: normal; }
