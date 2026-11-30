@@ -487,6 +487,27 @@ describe('the diabetic part around the round', () => {
     expect(screen.getByRole('button', { name: 'Finished…' })).toBeTruthy()
   })
 
+  it('reads the whole chart before Finished’s window of a drip stopped as only the log’s look knows: the window says so, and offers no next bottle (W4)', async () => {
+    let answer: SugarSheet = { ...sheet(), running: [running()] }
+    show(chartOf(), () => Promise.resolve({ data: answer }))
+    expect(await screen.findByRole('button', { name: 'Change the drip’s rate…' })).toBeTruthy()
+    answer = { ...sheet(), now: '2026-11-29 06:02', running: [running({ stopped_at: '2026-11-29 06:01', stopped_by: DR })] }
+    look()
+    const finished = await screen.findByRole('button', { name: 'Finished…' })
+    // The server now: the drip's order stopped at 6:01 on the doctor's phone; the chart on screen was read before.
+    const stop = { stopped_at: '2026-11-29 06:01', stopper: DR }
+    const now = chartOf(mar('2026-11-29 06:02', ORDERS.map((o) => (o.id === 6 ? { ...o, ...stop } : o))))
+    now.orders = now.orders.map((o) => (o.id === 6 ? { ...o, ...stop } : o))
+    serve(now, answer)
+    get.mockClear()
+    fireEvent.click(finished)
+    await waitFor(() => expect(get).toHaveBeenCalledWith(URL, { shownOnScreen: true }))
+    const window = await screen.findByRole('dialog')
+    expect(await within(window).findByText('Order stopped 6:01 AM by Dr Sample Rao')).toBeTruthy()
+    expect(within(window).queryByRole('checkbox', { name: /And start the next bottle now/ })).toBeNull()
+    expect(within(window).getByRole('button', { name: 'Record Finished' })).toBeTruthy()
+  })
+
   it('reads the chart before opening a drip the log shows and the chart does not hold yet, so its window finds it (W2)', async () => {
     const without = chartOf()
     without.orders = without.orders.map((o) => (o.id === 6 ? { ...o, doses: [] } : o))

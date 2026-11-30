@@ -218,12 +218,15 @@ export function IpdSugar({ chart, url, offset, write, canChart, send, reload, qu
   }
 
   /**
-   * A drip's own step (its rate, or Finished). A bottle the log shows and the chart does not hold yet (started on another
-   * screen since the chart was read) is first read with the whole chart, so the window finds it.
+   * A drip's own step (its rate, or Finished). What the log shows and the chart does not hold yet is first read with the
+   * whole chart (the host's read, in order with any write on its way): a bottle started on another screen since the
+   * chart was read, so the window finds it; or its order's stop, so the window says "Order stopped" and offers no next
+   * bottle (W4).
    */
   const openDrip = async (d: SugarRunning, step: 'rate' | 'finish') => {
     if (busy !== null) return
-    if (!chart.orders.some((o) => o.id === d.order_id && openBottles(o).some((b) => b.id === d.dose_id))) {
+    const held = chart.orders.find((o) => o.id === d.order_id)
+    if (!held || !openBottles(held).some((b) => b.id === d.dose_id) || (Boolean(d.stopped_at) && !held.stopped_at)) {
       setBusy(`drip-${d.dose_id}`)
       try {
         await reload()
