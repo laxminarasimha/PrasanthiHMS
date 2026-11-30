@@ -150,10 +150,15 @@ const capital = (words: string) => `${words.charAt(0).toUpperCase()}${words.slic
 /**
  * The vitals line, word for word as To do's row: "Vitals not recorded since 6:10 AM · last by Sample Nurse A";
  * "Temperature not recorded since 6:10 AM (10:00 AM round: BP, pulse, RR, SpO₂)"; "Temperature, pulse and RR not taken
- * together since 6:10 AM (1:40 PM round: RR)"; "Vitals not recorded since admission at 9:00 AM".
+ * together since 6:10 AM (1:40 PM round: RR)"; "Vitals not recorded since admission at 9:00 AM"; "Vitals not recorded
+ * since the case was reopened at 9:00 AM".
  */
 export function vitalsWords(v: WardVitals, admittedAt: string | null, today: string): string {
-  const since = v.last_at ? whenAt(v.last_at, today) : `admission${admittedAt ? ` ${saidAt(admittedAt, today)}` : ''}`
+  const since = v.last_at
+    ? whenAt(v.last_at, today)
+    : v.reopened_at
+      ? `the case was reopened ${saidAt(v.reopened_at, today)}`
+      : `admission${admittedAt ? ` ${saidAt(admittedAt, today)}` : ''}`
   const partial = v.latest_partial
   if (partial) {
     const round = ` (${whenAt(partial.at, today)} round: ${partial.readings.map(reading).join(', ')})`

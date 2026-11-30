@@ -182,14 +182,18 @@ final class WardNursing
      * that the three were never taken together) and what the latest round did hold. "Vitals not recorded since 6:10 AM
      * · last by Sample Nurse A"; "Temperature not recorded since 6:10 AM (10:00 AM round: BP, pulse, RR, SpO₂)";
      * "Temperature, pulse and RR not taken together since 6:10 AM (1:40 PM round: RR)"; "Vitals not recorded since
-     * admission at 9:00 AM" ("… yesterday at 9:00 AM").
+     * admission at 9:00 AM" ("… yesterday at 9:00 AM"); "Vitals not recorded since the case was reopened at 9:00 AM".
      *
      * @param  array<string, mixed>  $vitals  one bed's vitals from ward()
      */
     public static function vitalsWords(array $vitals, ?string $admittedAt, string $today): string
     {
-        $since = $vitals['last_at'] !== null ? self::said(CarbonImmutable::parse($vitals['last_at']), $today)
-            : 'admission'.($admittedAt ? ' '.self::saidAt(CarbonImmutable::parse($admittedAt), $today) : '');
+        $reopened = $vitals['reopened_at'] ?? null;
+        $since = match (true) {
+            $vitals['last_at'] !== null => self::said(CarbonImmutable::parse($vitals['last_at']), $today),
+            $reopened !== null => 'the case was reopened '.self::saidAt(CarbonImmutable::parse($reopened), $today),
+            default => 'admission'.($admittedAt ? ' '.self::saidAt(CarbonImmutable::parse($admittedAt), $today) : ''),
+        };
         $partial = $vitals['latest_partial'] ?? null;
         $words = fn (array $keys) => array_map(fn (string $key) => self::READING_WORDS[$key] ?? $key, $keys);
         if (is_array($partial)) {
@@ -456,7 +460,9 @@ final class WardNursing
         }));
 
         return [
-            'last_at' => $round !== null ? self::fmt($round['at']) : ($isReopened ? self::fmt($reopened) : null),
+            // The last round's time; with none since a reopening, the reopening apart, so it is never read as a round.
+            'last_at' => $round !== null ? self::fmt($round['at']) : null,
+            'reopened_at' => $round === null && $isReopened ? self::fmt($reopened) : null,
             'by' => $round !== null && $round['by'] !== null ? ($names[$round['by']] ?? null) : null,
             'due_at' => self::fmt($base->addHours($hours)),
             'late_from' => self::fmt($base->addHours($hours)->addMinutes(60)),
@@ -805,7 +811,7 @@ final class WardNursing
     {
         $at = self::fmt($now);
 
-        return ['last_at' => null, 'by' => null, 'due_at' => $at, 'late_from' => $at, 'urgent_from' => $at, 'missing' => [], 'apart' => false, 'latest_partial' => null];
+        return ['last_at' => null, 'reopened_at' => null, 'by' => null, 'due_at' => $at, 'late_from' => $at, 'urgent_from' => $at, 'missing' => [], 'apart' => false, 'latest_partial' => null];
     }
 
     /** @return array<string, mixed> */

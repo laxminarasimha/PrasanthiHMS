@@ -489,7 +489,14 @@ class ToDoNursingTest extends TestCase
         $line = $this->line('fall_risk', at: '2026-11-29 11:00');
         $this->assertSame('Not assessed since the case was reopened at 9:00 AM', $this->rowOf($line, $own));
         $this->assertSame('Not assessed since the case was reopened at 9:00 AM', $this->rowOf($line, $taken));
-        $this->assertSame('Vitals not recorded since 9:00 AM', $this->rowOf($this->line('vitals_due', at: '2026-11-29 14:00'), $taken));
+        // No round since the reopening: said as the reopening, never as a round charted at 9:00 AM.
+        $line = $this->line('vitals_due', at: '2026-11-29 14:00');
+        $this->assertSame('Vitals not recorded since the case was reopened at 9:00 AM', $this->rowOf($line, $taken));
+        $this->assertSame('Vitals not recorded since the case was reopened at 9:00 AM', $this->rowOf($line, $own));
+        $vitals = collect($this->getJson('/api/ipd/ward')->assertOk()->json('beds'))->firstWhere('admission_id', $taken->id)['nursing']['vitals'];
+        $this->assertSame([null, '2026-11-29 09:00', null], [$vitals['last_at'], $vitals['reopened_at'], $vitals['by']]);
+        // The next day it says which day.
+        $this->assertSame('Vitals not recorded since the case was reopened yesterday at 9:00 AM', $this->rowOf($this->line('vitals_due', at: '2026-11-30 08:00'), $taken));
     }
 
     // ---- Who sees the lines, how many, in what order ----

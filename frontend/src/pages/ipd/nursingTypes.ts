@@ -403,7 +403,10 @@ export type NoteFigures = NonNullable<AdmissionNote['figures']>
 
 /** The vitals line: base = the last round with T, P and R, the admission, or the reopening; N hours from settings. */
 export type WardVitals = {
+  /** The last round with T, P and R since the stay began or was reopened; null when there is none. */
   last_at: string | null
+  /** With no round since a reopening, when the case was reopened ("since the case was reopened at 9:00 AM"). */
+  reopened_at?: string | null
   by: string | null
   /** base + N: the pill "Vitals 10:10" from an hour before. */
   due_at: string

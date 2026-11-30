@@ -238,6 +238,10 @@ describe('the vitals on a card, as To do has them', () => {
     expect(bedNow(partly([], '2026-11-29 13:40', ['resp_rate'], true), ms('2026-11-29 13:40'), TODAY).lines[0].text).toBe('Temperature, pulse and RR not taken together since 6:10 AM (1:40 PM round: RR)')
     const none = bed({ nursing: nursing({ vitals: vitalsAt(null, '2026-11-27 22:00', '2026-11-27 23:00', '2026-11-28 02:00') }) })
     expect(bedNow(none, ms('2026-11-29 11:30'), TODAY).lines[0].text).toBe('Vitals not recorded since admission on 27 Nov at 6:00 PM')
+    // A case reopened with no round since: said as the reopening, never as a round charted then.
+    const reopened = bed({ nursing: nursing({ vitals: vitalsAt(null, '2026-11-29 13:00', '2026-11-29 14:00', '2026-11-29 17:00', { reopened_at: '2026-11-29 09:00' }) }) })
+    expect(bedNow(reopened, ms('2026-11-29 14:00'), TODAY).lines[0].text).toBe('Vitals not recorded since the case was reopened at 9:00 AM')
+    expect(bedNow(reopened, ms('2026-11-30 08:00'), '2026-11-30').lines[0].text).toBe('Vitals not recorded since the case was reopened yesterday at 9:00 AM')
   })
 })
 
