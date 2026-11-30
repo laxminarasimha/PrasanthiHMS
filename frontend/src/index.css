@@ -794,9 +794,17 @@ td.wrap { white-space: normal; max-width: 320px; }
 .checklist input { width: auto; }
 .checklist li.muted { padding: 10px; }
 /* A row with something beside the tick: how many times a test is done, and its price. */
-.checklist li.split { display: flex; align-items: center; gap: 10px; }
-.checklist li.split label { flex: 1; min-width: 0; }
+/* A row of the list with boxes beside its tick. Always a row (the page's own ".split" turns into a column under 1000px,
+   which is not meant for these); on a narrow screen the boxes and the amount go under the name, at the right. */
+.checklist li.split { display: flex; flex-direction: row; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0 10px; }
+.checklist li.split label { flex: 1 1 150px; min-width: 0; }
+.checklist-side { display: inline-flex; align-items: center; gap: 10px; margin: 6px 0; }
 .checklist li.split input.qty { width: 58px; padding: 4px 6px; text-align: right; }
+/* The rupees taken off a ticked test or package, beside how many times it is done; the amount then says what came off. */
+.checklist li.split input.qty.disc { width: 76px; }
+.checklist li.split input.qty.disc::placeholder { font-size: 0.82rem; }
+.checklist-amount { text-align: right; white-space: nowrap; }
+.checklist-amount small { font-family: inherit; font-size: 0.75rem; }
 .lab-test { border-top: 1px solid var(--border); padding: 14px 0; }
 .lab-test header { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 8px; }
 .lab-test .panel-foot.row { flex-wrap: wrap; justify-content: flex-end; }

@@ -6,6 +6,8 @@ import { PatientPicker } from './PatientPicker'
 import { ReferredBy } from './ReferredBy'
 import { EarlierDate } from './EarlierDate'
 import { earlier } from '../earlierDay'
+import { DiscountWhy } from './DiscountWhy'
+import { noWhy, whyFields } from './discountFields'
 import { Popup } from './Popup'
 import { PanelClose, SidePanel } from './SidePanel'
 
@@ -98,10 +100,53 @@ export function LabOrderForm({ tests, packages = [], visit, admission, patient: 
 
   // A test that is already part of a chosen package is not charged again.
   const inPackage = new Set(packages.filter((p) => chosenPackages.includes(p.id)).flatMap((p) => p.tests.map((t) => t.id)))
-  const total =
-    packages.filter((p) => chosenPackages.includes(p.id)).reduce((sum, p) => sum + p.price, 0) +
-    tests.filter((t) => chosen.includes(t.id) && !inPackage.has(t.id)).reduce((sum, t) => sum + t.price * times(t.id), 0)
   const count = [...inPackage].length + chosen.filter((id) => !inPackage.has(id)).reduce((sum, id) => sum + times(id), 0)
+
+  // Rupees taken off a ticked test or package, as typed, by its id. A ward's order has none: tests ordered from an IPD
+  // case go on the IPD bill at their price, and the discount is given there.
+  const mayDiscount = !admission
+  const [testOff, setTestOff] = useState<Record<number, string>>({})
+  const [packageOff, setPackageOff] = useState<Record<number, string>>({})
+  const [why, setWhy] = useState(noWhy)
+  // What is charged, line by line as the bill will have it: each chosen package, and each test not inside one.
+  const lines = [
+    ...packages.filter((p) => chosenPackages.includes(p.id)).map((p) => ({ key: `p${p.id}`, id: p.id, name: p.name, charge: p.price, off: mayDiscount ? Math.max(0, Number(packageOff[p.id] || 0)) : 0, isPackage: true })),
+    ...tests.filter((t) => chosen.includes(t.id) && !inPackage.has(t.id)).map((t) => ({ key: `t${t.id}`, id: t.id, name: t.name, charge: t.price * times(t.id), off: mayDiscount ? Math.max(0, Number(testOff[t.id] || 0)) : 0, isPackage: false })),
+  ]
+  const lineOf = (key: string) => lines.find((l) => l.key === key)
+  const overCharge = lines.find((l) => l.off > l.charge + 0.004)
+  const offTotal = Math.round(lines.reduce((sum, l) => sum + Math.min(l.off, l.charge), 0) * 100) / 100
+  const total = lines.reduce((sum, l) => sum + Math.max(0, l.charge - l.off), 0)
+  const discounted = lines.some((l) => l.off > 0)
+  /** The box for the rupees taken off one ticked line, and what the line then comes to. */
+  const offBox = (key: string, typed: string | undefined, onType: (value: string) => void) => {
+    const line = lineOf(key)
+    if (!line || !mayDiscount) return null
+    return (
+      <input
+        className="qty disc"
+        type="number"
+        min={0}
+        step="0.01"
+        placeholder="Disc. ₹"
+        value={typed ?? ''}
+        onChange={(e) => onType(e.target.value)}
+        aria-label={`Discount on ${line.name}`}
+        aria-invalid={line.off > line.charge + 0.004}
+        title={`Rupees taken off ${line.name}`}
+      />
+    )
+  }
+  const amountOf = (key: string, price: number) => {
+    const line = lineOf(key)
+    if (!line || line.off <= 0 || line.off > line.charge + 0.004) return rupees(line ? line.charge : price)
+    return (
+      <>
+        {rupees(line.charge - line.off)}
+        <small className="muted block">{rupees(line.off)} off</small>
+      </>
+    )
+  }
 
   // The day the tests were asked for, when an order that was missed is entered later.
   const [billedOn, setBilledOn] = useState(today)
@@ -114,7 +159,19 @@ export function LabOrderForm({ tests, packages = [], visit, admission, patient: 
     setSaving(true)
     setErrors({})
     try {
-      const res = await api.post<LabOrder>('/lab/orders', { patient_id: patient.id, appointment_id: visit?.appointmentId ?? null, admission_id: admission?.id ?? null, test_ids: chosen, package_ids: chosenPackages, referred_by: referredBy || null, billed_on: earlier(billedOn), test_counts: Object.fromEntries(chosen.filter((id) => !inPackage.has(id) && times(id) > 1).map((id) => [id, times(id)])) })
+      const offBy = (isPackage: boolean) => Object.fromEntries(lines.filter((l) => l.isPackage === isPackage && l.off > 0).map((l) => [l.id, l.off]))
+      const res = await api.post<LabOrder>('/lab/orders', {
+        patient_id: patient.id,
+        appointment_id: visit?.appointmentId ?? null,
+        admission_id: admission?.id ?? null,
+        test_ids: chosen,
+        package_ids: chosenPackages,
+        referred_by: referredBy || null,
+        billed_on: earlier(billedOn),
+        test_counts: Object.fromEntries(chosen.filter((id) => !inPackage.has(id) && times(id) > 1).map((id) => [id, times(id)])),
+        // What is taken off each test and package, by its id, with why and who allowed it once for the bill.
+        ...(discounted ? { test_discounts: offBy(false), package_discounts: offBy(true), ...whyFields(why) } : {}),
+      })
       onCreated(res.data)
     } catch (err) {
       setErrors(fieldErrors(err))
@@ -122,6 +179,9 @@ export function LabOrderForm({ tests, packages = [], visit, admission, patient: 
       setSaving(false)
     }
   }
+
+  // What the server refused that has no box of its own to sit under.
+  const moreErrors = errors._ ?? errors.billed_on ?? errors.admission_id ?? errors.patient_id ?? errors.discount_reason ?? errors.discount_allowed_by ?? errors.test_discounts ?? errors.package_discounts
 
   // The order's contents, the same in both frames below.
   const body = (
@@ -152,15 +212,19 @@ export function LabOrderForm({ tests, packages = [], visit, admission, patient: 
       <input type="search" placeholder="Filter tests and packages" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter tests" />
       <ul className="checklist">
         {visiblePackages.map((p) => (
-          <li key={`p${p.id}`}>
+          <li key={`p${p.id}`} className="split">
             <label>
               <input type="checkbox" checked={chosenPackages.includes(p.id)} onChange={() => setChosenPackages(flip(p.id))} />
               <span className="grow">
                 {p.name} <span className="pill status-ongoing">Package</span>
                 <small className="muted block">{p.tests.map((t) => t.name).join(', ')}</small>
               </span>
-              <span className="mono">{rupees(p.price)}</span>
             </label>
+            {/* The boxes and the amount stay together: on a narrow screen they go under the name as one. */}
+            <span className="checklist-side">
+              {offBox(`p${p.id}`, packageOff[p.id], (value) => setPackageOff((off) => ({ ...off, [p.id]: value })))}
+              <span className="mono checklist-amount">{amountOf(`p${p.id}`, p.price)}</span>
+            </span>
           </li>
         ))}
         {visible.map((t) => (
@@ -172,32 +236,40 @@ export function LabOrderForm({ tests, packages = [], visit, admission, patient: 
                 {t.sample_type && <small className="muted"> · {t.sample_type}</small>}
               </span>
             </label>
-            {chosen.includes(t.id) && !inPackage.has(t.id) && (
-              <input
-                className="qty"
-                type="number"
-                min={1}
-                max={9}
-                value={counts[t.id] ?? '1'}
-                onChange={(e) => setCounts((c) => ({ ...c, [t.id]: e.target.value }))}
-                aria-label={`How many times ${t.name} is done`}
-                title="How many times this test is done today. Each time gets its own report."
-              />
-            )}
-            <span className="mono">{inPackage.has(t.id) ? 'in package' : rupees(t.price * times(t.id))}</span>
+            <span className="checklist-side">
+              {chosen.includes(t.id) && !inPackage.has(t.id) && (
+                <input
+                  className="qty"
+                  type="number"
+                  min={1}
+                  max={9}
+                  value={counts[t.id] ?? '1'}
+                  onChange={(e) => setCounts((c) => ({ ...c, [t.id]: e.target.value }))}
+                  aria-label={`How many times ${t.name} is done`}
+                  title="How many times this test is done today. Each time gets its own report."
+                />
+              )}
+              {offBox(`t${t.id}`, testOff[t.id], (value) => setTestOff((off) => ({ ...off, [t.id]: value })))}
+              <span className="mono checklist-amount">{inPackage.has(t.id) ? 'in package' : amountOf(`t${t.id}`, t.price * times(t.id))}</span>
+            </span>
           </li>
         ))}
         {visible.length + visiblePackages.length === 0 && <li className="muted">No tests match.</li>}
       </ul>
       {errors.test_ids && <span className="field-error">{errors.test_ids}</span>}
 
+      {/* Any rupee taken off needs its reason and the name of who allowed it, once for the bill. */}
+      {discounted && <DiscountWhy id="lab-order-why" value={why} onChange={setWhy} />}
+
       {count > 0 && <EarlierDate what="bill" value={billedOn} onChange={setBilledOn} />}
-      {(errors._ ?? errors.billed_on ?? errors.admission_id ?? errors.patient_id) && <p className="form-error">{errors._ ?? errors.billed_on ?? errors.admission_id ?? errors.patient_id}</p>}
+      {moreErrors && <p className="form-error">{moreErrors}</p>}
       <div className="panel-foot between">
         <span>
           {count} test{count === 1 ? '' : 's'} · <strong>{rupees(total)}</strong>
+          {offTotal > 0 && !overCharge && <small className="muted"> after {rupees(offTotal)} discount</small>}
+          {overCharge && <small className="due block">The discount on {overCharge.name} is more than its charge.</small>}
         </span>
-        <button className="btn primary" disabled={saving || count === 0}>
+        <button className="btn primary" disabled={saving || count === 0 || !!overCharge}>
           {saving ? 'Saving…' : admission ? 'Order tests' : 'Create order'}
         </button>
       </div>

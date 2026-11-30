@@ -271,6 +271,9 @@ class IpdTest extends TestCase
 
         // Another patient's case, or someone with no work in IPD or the lab, is refused.
         $this->postJson('/api/lab/orders', ['patient_id' => Patient::factory()->create()->id] + $order)->assertStatus(422)->assertJsonValidationErrors('admission_id');
+        // A discount is not given on a ward's order: the tests go on the IPD bill at their price, and it is given there.
+        $this->postJson('/api/lab/orders', $order + ['test_discounts' => [$cbp->id => 50], 'discount_reason' => 'Staff family', 'discount_allowed_by' => $this->doctor->name])->assertStatus(422)->assertJsonValidationErrors('test_discounts');
+        $this->assertSame(0, \App\Models\LabOrder::count());
 
         $made = $this->postJson('/api/lab/orders', $order)->assertCreated()
             ->assertJsonPath('inpatient.ipd_no', $case['ipd_no'])->assertJsonPath('inpatient.bed', 'General Ward · Bed 1')->assertJsonPath('bill.total', 780)->assertJsonPath('bill.paid', 780)->json();
