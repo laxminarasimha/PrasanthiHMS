@@ -1,0 +1,251 @@
+import { expect, test, type Page } from '@playwright/test'
+import { fileURLToPath } from 'node:url'
+import { openWithFakeServer } from './fakeServer'
+
+/**
+ * The screens as the hospital's staff see them, at the widths of the live tests (2026-11-30): 660px (a narrow laptop
+ * window, a tablet), a phone, and laptops. Each screen is checked for words cut off and for spilling sideways, its
+ * lists, tabs and windows are tried, and its picture is compared with the last one approved.
+ */
+
+const NARROW = { width: 660, height: 800 }
+/** A picture of the whole page, the phone bar at its foot. */
+const WHOLE = { fullPage: true, stylePath: fileURLToPath(new URL('./screenshot.css', import.meta.url)) }
+
+test.beforeEach(async ({ page }) => {
+  await openWithFakeServer(page)
+})
+
+/** Opens a screen and waits until its rows are drawn and its fonts are in. */
+async function open(page: Page, path: string, ready: string) {
+  await page.goto(path)
+  await expect(page.getByText(ready).first()).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+}
+
+/**
+ * What is cut off on the screen, in words; empty when everything fits. Looks for the page spilling sideways, and for a
+ * heading, button, date or other box, or the words in an empty box (its placeholder) or a dropdown, that do not fit.
+ */
+async function cutOff(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const problems: string[] = []
+    const name = (el: Element) => `${el.tagName.toLowerCase()}${el.className ? `.${String(el.className).trim().split(/\s+/).join('.')}` : ''} "${(el.textContent || (el as HTMLInputElement).placeholder || '').trim().slice(0, 40)}"`
+    const shown = (el: Element) => {
+      const box = el.getBoundingClientRect()
+      return box.width > 0 && box.height > 0 && getComputedStyle(el).visibility !== 'hidden'
+    }
+    const whole = document.documentElement
+    if (whole.scrollWidth > whole.clientWidth + 1) problems.push(`the page is ${whole.scrollWidth}px wide in a ${whole.clientWidth}px window`)
+
+    for (const el of Array.from(document.querySelectorAll('h1, h2, .btn, .tabs button, input[type=date], input[type=time]'))) {
+      if (shown(el) && el.scrollWidth > el.clientWidth + 1) problems.push(`cut off: ${name(el)} needs ${el.scrollWidth}px, has ${el.clientWidth}px`)
+    }
+
+    const pen = document.createElement('canvas').getContext('2d') as CanvasRenderingContext2D
+    const fits = (el: HTMLElement, words: string, arrow: number) => {
+      const look = getComputedStyle(el)
+      pen.font = `${look.fontStyle} ${look.fontWeight} ${look.fontSize} ${look.fontFamily}`
+      const room = el.clientWidth - parseFloat(look.paddingLeft) - parseFloat(look.paddingRight) - arrow
+      const need = pen.measureText(words).width
+      return need <= room + 1 ? null : `needs ${Math.ceil(need)}px, has ${Math.floor(room)}px`
+    }
+    for (const box of Array.from(document.querySelectorAll<HTMLInputElement>('input[placeholder]'))) {
+      if (!shown(box) || box.value) continue
+      const short = fits(box, box.placeholder, 0)
+      if (short) problems.push(`placeholder cut off: "${box.placeholder}" ${short}`)
+    }
+    for (const list of Array.from(document.querySelectorAll<HTMLSelectElement>('select'))) {
+      if (!shown(list) || !list.selectedOptions[0]) continue
+      const short = fits(list, list.selectedOptions[0].text, 0)
+      if (short) problems.push(`dropdown cut off: "${list.selectedOptions[0].text}" ${short}`)
+    }
+    return problems
+  })
+}
+
+/** A row of tabs either fits, or shows the arrow that says more tabs are that way. */
+async function tabRowReadable(page: Page) {
+  const row = page.locator('.subnav-strip').first()
+  const { overflows, lastFits } = await row.evaluate((strip) => {
+    const nav = strip.querySelector('nav') as HTMLElement
+    const tabs = Array.from(nav.querySelectorAll('a'))
+    const last = tabs[tabs.length - 1].getBoundingClientRect()
+    return { overflows: nav.scrollWidth > nav.clientWidth + 1, lastFits: last.right <= nav.getBoundingClientRect().right + 1 }
+  })
+  if (overflows) await expect(row.locator('.strip-arrow.after')).toBeVisible()
+  else {
+    expect(lastFits).toBe(true)
+    await expect(row.locator('.strip-arrow')).toHaveCount(0)
+  }
+}
+
+test.describe('at 660px wide', () => {
+  test.use({ viewport: NARROW })
+
+  test('Front Desk: nothing cut off, the day list as cards, the phone bar kept', async ({ page }) => {
+    await open(page, '/front-desk', 'Sample Lakshmi Devi')
+    expect(await cutOff(page)).toEqual([])
+    await tabRowReadable(page)
+    await expect(page.locator('.desk-table').locator('xpath=..')).toHaveClass(/as-cards/)
+    await expect(page.locator('.bottom-bar')).toBeVisible()
+    await expect(page.locator('.bottom-bar a, .bottom-bar button').first()).toBeVisible()
+    await expect(page).toHaveScreenshot('front-desk-660.png', WHOLE)
+  })
+
+  test('Doctor: the tab row reads, each patient is a card with the wait, the status and the button', async ({ page }) => {
+    await open(page, '/doctor', 'Sample Venkata Ramana Murthy')
+    expect(await cutOff(page)).toEqual([])
+    await tabRowReadable(page)
+    await expect(page.locator('.queue-table').locator('xpath=..')).toHaveClass(/as-cards/)
+    const card = page.locator('.queue-table tbody tr', { hasText: 'Sample Venkata Ramana Murthy' })
+    await expect(card.locator('td.status')).toContainText('Arrived')
+    await expect(card.locator('td.wait')).toContainText('25 min')
+    const button = card.getByRole('link', { name: 'Visit pad' })
+    await expect(button).toBeVisible()
+    expect((await button.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44)
+    await expect(page).toHaveScreenshot('doctor-queue-660.png', WHOLE)
+  })
+
+  test('Lab: tabs, search and date fit', async ({ page }) => {
+    await open(page, '/lab', 'Sample Lakshmi Devi')
+    expect(await cutOff(page)).toEqual([])
+    await tabRowReadable(page)
+    await expect(page).toHaveScreenshot('lab-660.png', WHOLE)
+  })
+
+  test('Pharmacy inventory: as cards, nothing cut off', async ({ page }) => {
+    await open(page, '/pharmacy/inventory', 'Paracetamol 650mg Tablet')
+    expect(await cutOff(page)).toEqual([])
+    await expect(page.locator('.inventory-table').locator('xpath=..')).toHaveClass(/as-cards/)
+    await expect(page).toHaveScreenshot('inventory-660.png')
+  })
+
+  for (const [button, title] of [
+    ['+ New appointment', 'New appointment'],
+    ['+ New bill', 'New bill'],
+  ]) {
+    test(`${title}: the page behind is out of reach, the keyboard stays in, Escape closes and the filters stay`, async ({ page }) => {
+      await open(page, '/front-desk?status=arrived', 'Sample Venkata Ramana Murthy')
+      const address = page.url()
+      const opener = page.getByRole('button', { name: button })
+      await opener.click()
+      const box = page.getByRole('dialog', { name: title })
+      await expect(box).toBeVisible()
+      await expect(page.locator('#root')).toHaveAttribute('inert', '')
+      await expect(page).toHaveScreenshot(`${title.toLowerCase().replace(' ', '-')}-660.png`)
+
+      // Round and round with Tab: the keyboard never leaves the window.
+      for (let i = 0; i < 25; i++) {
+        await page.keyboard.press('Tab')
+        expect(await box.evaluate((el) => el.contains(document.activeElement))).toBe(true)
+      }
+      // A click beside the window, where the filters are behind it, lands on the dark cover: it closes the window and
+      // nothing on the page behind changes.
+      await page.locator('.modal-back').click({ position: { x: 3, y: 300 } })
+      await expect(box).toBeHidden()
+      expect(page.url()).toBe(address)
+
+      await opener.click()
+      await expect(box).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(box).toBeHidden()
+      await expect(page.locator('#root')).not.toHaveAttribute('inert', '')
+      await expect(opener).toBeFocused()
+      expect(page.url()).toBe(address)
+    })
+  }
+})
+
+test.describe('on laptops', () => {
+  for (const width of [1024, 1280, 1366, 1440]) {
+    test(`at ${width}px nothing is cut off on the front desk, doctor, lab and inventory screens`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      for (const [path, ready] of [
+        ['/front-desk', 'Sample Lakshmi Devi'],
+        ['/doctor', 'Sample Venkata Ramana Murthy'],
+        ['/lab', 'Sample Walk In'],
+        ['/pharmacy/inventory', 'Paracetamol 650mg Tablet'],
+      ]) {
+        await open(page, path, ready)
+        expect(await cutOff(page), path).toEqual([])
+      }
+    })
+  }
+})
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 380, height: 760 } })
+
+  test('a tab row too wide for the screen shows an arrow that brings the rest in', async ({ page }) => {
+    await open(page, '/doctor', 'Sample Venkata Ramana Murthy')
+    const row = page.locator('.subnav-strip').first()
+    const more = row.locator('.strip-arrow.after')
+    await expect(more).toBeVisible()
+    await expect(row.locator('.strip-arrow.before')).toHaveCount(0)
+    await more.click()
+    await expect(row.locator('.strip-arrow.before')).toBeVisible()
+    const last = row.getByRole('link', { name: 'Medical reps' })
+    await expect(last).toBeInViewport({ ratio: 1 })
+    expect(await cutOff(page)).toEqual([])
+  })
+})
+
+test.describe('the pharmacy inventory on a laptop', () => {
+  /** Where the top bar ends, the sticky tools' top and foot, and the first column heading's top, as drawn now. */
+  const places = (page: Page) =>
+    page.evaluate(() => {
+      const top = (selector: string) => (document.querySelector(selector) as HTMLElement).getBoundingClientRect()
+      return { bar: top('.topbar').bottom, tools: top('.list-tools').top, toolsFoot: top('.list-tools').bottom, heading: top('.inventory-table thead th').top }
+    })
+
+  test('keeps its search, filters and column headings in sight while the list is read', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await open(page, '/pharmacy/inventory', 'Paracetamol 650mg Tablet')
+    await expect(page.locator('.inventory-table').locator('xpath=..')).toHaveClass(/grid-pane/)
+
+    // The page first: the wheel over the list brings the list up to the tools.
+    await page.mouse.move(640, 600)
+    for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 200)
+    await expect(page.locator('.grid-pane')).toHaveClass(/live/)
+    let at = await places(page)
+    expect(Math.abs(at.tools - at.bar)).toBeLessThanOrEqual(1)
+    expect(at.heading).toBeGreaterThanOrEqual(at.toolsFoot - 1)
+
+    // Then the rows scroll in their pane, and the headings stay just under the tools.
+    const firstRow = page.locator('.inventory-table tbody tr').first()
+    const before = (await firstRow.boundingBox())?.y ?? 0
+    for (let i = 0; i < 4; i++) await page.mouse.wheel(0, 200)
+    await expect.poll(async () => (await firstRow.boundingBox())?.y ?? 0).toBeLessThan(before - 100)
+    at = await places(page)
+    expect(Math.abs(at.tools - at.bar)).toBeLessThanOrEqual(1)
+    expect(at.heading).toBeGreaterThanOrEqual(at.toolsFoot - 1)
+    expect(at.heading).toBeLessThan(at.toolsFoot + 40)
+    await expect(page.getByPlaceholder('Medicine, batch or drug inside')).toBeInViewport()
+    await expect(page).toHaveScreenshot('inventory-1280-scrolled.png')
+  })
+
+  test('scrolls a wide table sideways with the medicine names held and the headings over their columns', async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 720 })
+    await open(page, '/pharmacy/inventory', 'Paracetamol 650mg Tablet')
+    const pane = page.locator('.grid-pane')
+    const wide = await pane.evaluate((el) => el.scrollWidth > el.clientWidth)
+    test.skip(!wide, 'The table fits this window, so there is nothing to scroll sideways.')
+    const columns = () =>
+      page.evaluate(() => {
+        const left = (selector: string) => (document.querySelector(selector) as HTMLElement).getBoundingClientRect().left
+        return { name: left('.inventory-table tbody td.name'), nameHead: left('.inventory-table thead th'), expiry: left('.inventory-table tbody td.expiry'), expiryHead: left('.inventory-table thead th:nth-child(3)') }
+      })
+    const before = await columns()
+    const moved = await pane.evaluate((el) => {
+      el.scrollLeft = el.scrollWidth
+      return el.scrollLeft
+    })
+    expect(moved).toBeGreaterThan(0)
+    const after = await columns()
+    expect(after.name).toBeCloseTo(before.name, 0)
+    expect(after.nameHead).toBeCloseTo(before.nameHead, 0)
+    expect(after.expiry).toBeCloseTo(before.expiry - moved, 0)
+    expect(after.expiryHead).toBeCloseTo(after.expiry, 0)
+  })
+})
