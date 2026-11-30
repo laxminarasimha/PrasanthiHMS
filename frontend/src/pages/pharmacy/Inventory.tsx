@@ -123,7 +123,7 @@ export function PharmacyInventory() {
         <section className="card">
           <div className="toolbar">
             <h1>Inventory</h1>
-            <input className="search" type="search" placeholder="Filter by medicine, batch or the drug inside" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <input className="search" type="search" placeholder="Medicine, batch or drug inside" value={query} onChange={(e) => setQuery(e.target.value)} />
             <label className="check flush">
               <input type="checkbox" checked={showEmpty} onChange={(e) => setShowEmpty(e.target.checked)} />
               Show empty batches

@@ -645,7 +645,7 @@ function HistoryTab({ medicineId, onPick }: { medicineId: string | null; onPick:
   return (
     <div className="audit">
       <div className="toolbar">
-        <input className="search" type="search" placeholder="Find a medicine to see everything that happened to its stock" value={query} onChange={(e) => setQuery(e.target.value)} autoFocus={!medicineId} />
+        <input className="search" type="search" placeholder="Find a medicine" title="Shows everything that happened to its stock." value={query} onChange={(e) => setQuery(e.target.value)} autoFocus={!medicineId} />
       </div>
       {query.trim().length >= 2 && (
         <div className="chips gap-bottom">

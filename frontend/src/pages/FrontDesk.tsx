@@ -268,7 +268,7 @@ export function FrontDesk() {
           <button type="button" className={`btn ghost phone-only${folded ? '' : ' on'}`} onClick={() => setFolded(!folded)} aria-expanded={!folded}>
             Filters{filtersOn > 0 && <span className="count">{filtersOn}</span>}
           </button>
-          <input ref={filterBox} className={`search ${fold}`} type="search" placeholder="Filter by patient name, mobile or ID (press / )" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input ref={filterBox} className={`search ${fold}`} type="search" placeholder="Patient name, mobile or ID" title="Narrows the day's list. Press / to come back to this box." value={query} onChange={(e) => setQuery(e.target.value)} />
           {doctors.length > 1 && (
             <select className={`narrow ${fold}`} value={doctorId} onChange={(e) => setDoctorId(e.target.value)} aria-label="Doctor">
               <option value="">All doctors</option>

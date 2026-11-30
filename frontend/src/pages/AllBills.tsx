@@ -69,7 +69,7 @@ export function AllBills() {
         <div className="toolbar">
           <h1>All bills</h1>
           {!searching && <DateRange from={from} to={to} onChange={setRange} />}
-          <input className="search" type="search" placeholder="Find by bill no., patient name, mobile or ID (all dates)" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input className="search" type="search" placeholder="Bill no., patient, mobile or ID" title="Finds bills on every date." value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
         <div className="tabs">
           {KINDS.map(([value, label]) => (
