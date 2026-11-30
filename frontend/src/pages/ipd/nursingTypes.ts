@@ -411,8 +411,10 @@ export type WardVitals = {
   late_from: string
   /** base + 2N: urgent. */
   urgent_from: string
-  /** What the last round since base lacked of T, P and R ("temperature_f"), with that round. */
+  /** What of T, P and R ("temperature_f") no round since the last full round (or the start) has charted, said with the latest round. */
   missing: string[]
+  /** Nothing is missing, but T, P and R were never taken together since then: "not taken together since …". */
+  apart?: boolean
   latest_partial?: { at: string; readings: string[] } | null
 }
 export type WardFallRisk = {

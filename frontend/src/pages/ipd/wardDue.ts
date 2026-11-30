@@ -143,18 +143,22 @@ export const listed = (words: string[]) => (words.length < 2 ? words.join('') : 
 /** A round's readings as the lines name them. */
 const READING_WORDS: Record<string, string> = { bp: 'BP', pulse: 'pulse', resp_rate: 'RR', temperature_f: 'temperature', spo2: 'SpO₂' }
 const reading = (key: string) => READING_WORDS[key] ?? key
+/** The readings a round needs to restart the hours: temperature, pulse and breathing rate. */
+const ROUND_NEEDS = ['temperature_f', 'pulse', 'resp_rate']
+const capital = (words: string) => `${words.charAt(0).toUpperCase()}${words.slice(1)}`
 
 /**
  * The vitals line, word for word as To do's row: "Vitals not recorded since 6:10 AM · last by Sample Nurse A";
- * "Temperature not recorded since 6:10 AM (10:00 AM round: BP, pulse, RR, SpO₂)"; "Vitals not recorded since admission
- * at 9:00 AM".
+ * "Temperature not recorded since 6:10 AM (10:00 AM round: BP, pulse, RR, SpO₂)"; "Temperature, pulse and RR not taken
+ * together since 6:10 AM (1:40 PM round: RR)"; "Vitals not recorded since admission at 9:00 AM".
  */
 export function vitalsWords(v: WardVitals, admittedAt: string | null, today: string): string {
   const since = v.last_at ? whenAt(v.last_at, today) : `admission${admittedAt ? ` ${saidAt(admittedAt, today)}` : ''}`
   const partial = v.latest_partial
-  if (v.missing.length > 0 && partial) {
-    const missing = listed(v.missing.map(reading))
-    return `${missing.charAt(0).toUpperCase()}${missing.slice(1)} not recorded since ${since} (${whenAt(partial.at, today)} round: ${partial.readings.map(reading).join(', ')})`
+  if (partial) {
+    const round = ` (${whenAt(partial.at, today)} round: ${partial.readings.map(reading).join(', ')})`
+    if (v.missing.length > 0) return `${capital(listed(v.missing.map(reading)))} not recorded since ${since}${round}`
+    if (v.apart) return `${capital(listed(ROUND_NEEDS.map(reading)))} not taken together since ${since}${round}`
   }
   return `Vitals not recorded since ${since}${v.by ? ` · last by ${v.by}` : ''}`
 }

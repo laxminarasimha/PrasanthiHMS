@@ -149,7 +149,8 @@ class ToDoNursingTest extends TestCase
         $this->assertSame('Temperature not recorded since 6:10 AM (10:00 AM round: BP, pulse, RR, SpO₂)', $this->rowOf($this->line('vitals_due', at: '2026-11-29 11:10'), $stay));
         $this->travelTo('2026-11-29 11:20');
         $this->round($stay, '2026-11-29 11:20', ['bp_systolic' => 128, 'bp_diastolic' => 80]);
-        $this->assertSame('Temperature, pulse and RR not recorded since 6:10 AM (11:20 AM round: BP)', $this->rowOf($this->line('vitals_due'), $stay));
+        // Pulse and RR were charted at 10:00 AM: only the temperature is still missing since the last full round.
+        $this->assertSame('Temperature not recorded since 6:10 AM (11:20 AM round: BP)', $this->rowOf($this->line('vitals_due'), $stay));
 
         // The round charted on the chart's own form, with all three: the line goes, and the next round is due 4 hours on.
         $this->travelTo('2026-11-29 11:25');
@@ -158,6 +159,28 @@ class ToDoNursingTest extends TestCase
         $this->assertNull($this->line('vitals_due'));
         $this->assertNull($this->line('vitals_due', at: '2026-11-29 16:24'));
         $this->assertSame('Vitals not recorded since 11:25 AM · last by Sample Nurse A', $this->rowOf($this->line('vitals_due', at: '2026-11-29 16:25'), $stay));
+    }
+
+    public function test_a_reading_charted_in_an_earlier_round_since_is_never_said_to_be_missing(): void
+    {
+        $stay = $this->stay($this->bed('General Ward', '3'), 'Sample Patient', '2026-11-29 06:00');
+        $this->full($stay, '2026-11-29 06:10');
+        // Temperature and pulse at 10 AM, a BP check alone at 11 AM: only the breathing rate is still to be taken.
+        $this->round($stay, '2026-11-29 10:00', ['temperature_f' => 99.1, 'pulse' => 84]);
+        $this->round($stay, '2026-11-29 11:00', ['bp_systolic' => 130, 'bp_diastolic' => 84]);
+
+        $this->assertSame('RR not recorded since 6:10 AM (11:00 AM round: BP)', $this->rowOf($this->line('vitals_due', at: '2026-11-29 13:30'), $stay));
+        Sanctum::actingAs($this->nurse);
+        $vitals = $this->getJson('/api/ipd/ward')->assertOk()->json('beds.0.nursing.vitals');
+        $this->assertSame([['resp_rate'], false, ['at' => '2026-11-29 11:00', 'readings' => ['bp']]], [$vitals['missing'], $vitals['apart'], $vitals['latest_partial']]);
+
+        // The breathing rate at 1:40 PM: each of the three is charted, never together, so the hours still run from 6:10.
+        $this->travelTo('2026-11-29 13:40');
+        $this->round($stay, '2026-11-29 13:40', ['resp_rate' => 20]);
+        $this->assertSame('Temperature, pulse and RR not taken together since 6:10 AM (1:40 PM round: RR)', $this->rowOf($this->line('vitals_due'), $stay));
+        $vitals = $this->getJson('/api/ipd/ward')->assertOk()->json('beds.0.nursing.vitals');
+        $this->assertSame([[], true, '2026-11-29 06:10'], [$vitals['missing'], $vitals['apart'], $vitals['last_at']]);
+        $this->assertTrue($this->line('vitals_due', at: '2026-11-29 14:10')['urgent']);
     }
 
     public function test_with_no_round_since_admission_the_hours_run_from_when_the_stay_was_entered(): void
