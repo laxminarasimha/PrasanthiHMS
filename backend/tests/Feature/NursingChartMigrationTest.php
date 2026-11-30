@@ -1,0 +1,192 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Admission;
+use App\Models\AdmissionDose;
+use App\Models\AdmissionFluid;
+use App\Models\AdmissionOrder;
+use App\Models\AdmissionVital;
+use App\Models\Bed;
+use App\Models\Patient;
+use App\Models\User;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Schema;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+/**
+ * The nursing chart's one migration: what it adds, that it takes it all away again, that a run stopped halfway
+ * finishes on a re-run, and that the screens of today still answer, with every key they have, on a database that has
+ * not been given it yet (code uploaded before the sync). Made-up staff, patients and medicines throughout.
+ */
+class NursingChartMigrationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const MIGRATION = 'migrations/2027_01_23_100001_nursing_chart_and_handover.php';
+
+    /** Every column it adds, by table. */
+    private const COLUMNS = [
+        'admission_vitals' => ['pain_scale', 'pain_detail', 'urine_sugar', 'urine_ketones', 'blood_sugar_mark'],
+        'admission_fluids' => ['admission_vital_id', 'admission_dose_id'],
+        'admission_orders' => ['infusion', 'insulin'],
+        'admission_doses' => ['rate', 'ended_at', 'ended_by', 'ended_entered_at', 'volume_ml', 'admission_vital_id'],
+        'admission_notes' => ['handover_for', 'handover_kind', 'handover_at', 'taken_by', 'taken_at', 'taken_mark', 'admission_vital_id', 'fell_at'],
+        'admissions' => ['reopened_at', 'dm_item_id'],
+    ];
+
+    /** Every index it adds, on old tables and new: table, columns, unique. */
+    private const INDEXES = [
+        ['admission_fluids', ['admission_vital_id'], false],
+        ['admission_fluids', ['admission_dose_id'], true],
+        ['admission_doses', ['admission_vital_id'], false],
+        ['admission_notes', ['taken_by'], false],
+        ['admission_notes', ['admission_vital_id'], false],
+        ['admission_notes', ['admission_id', 'handover_for'], false],
+    ];
+
+    /** A column of each old table, which must outlive the migration's going back. */
+    private const KEPT = ['admission_vitals' => 'pain_score', 'admission_fluids' => 'amount_ml', 'admission_orders' => 'dose_each_time', 'admission_doses' => 'dose_given', 'admission_notes' => 'details', 'admissions' => 'is_mlc'];
+
+    private function migration(): object
+    {
+        return require database_path(self::MIGRATION);
+    }
+
+    private function assertMigrated(bool $up): void
+    {
+        foreach (self::COLUMNS as $table => $columns) {
+            foreach ($columns as $column) {
+                $this->assertSame($up, Schema::hasColumn($table, $column), "{$table}.{$column}");
+            }
+        }
+        foreach (self::INDEXES as [$table, $columns, $unique]) {
+            $this->assertSame($up, Schema::hasIndex($table, $columns, $unique ? 'unique' : null), "{$table} (".implode(', ', $columns).')');
+        }
+        $this->assertSame($up, Schema::hasTable('admission_scores'));
+        $this->assertSame($up, Schema::hasTable('admission_dose_rates'));
+        if ($up) {
+            $this->assertTrue(Schema::hasIndex('admission_scores', ['admission_id', 'scale', 'scored_at']));
+            $this->assertTrue(Schema::hasIndex('admission_dose_rates', ['admission_dose_id', 'changed_at']));
+            $this->assertSame(['id', 'admission_id', 'scale', 'scored_at', 'items', 'total', 'band', 'occasion', 'remarks', 'scored_by', 'created_at', 'updated_at'], Schema::getColumnListing('admission_scores'));
+            $this->assertSame(['id', 'admission_dose_id', 'changed_at', 'rate', 'changed_by', 'created_at', 'updated_at'], Schema::getColumnListing('admission_dose_rates'));
+        }
+        foreach (self::KEPT as $table => $column) {
+            $this->assertTrue(Schema::hasColumn($table, $column), "{$table}.{$column} kept");
+        }
+    }
+
+    public function test_it_adds_every_column_table_and_index_and_takes_them_all_away_again(): void
+    {
+        $this->assertMigrated(true);
+
+        $this->migration()->down();
+        $this->assertMigrated(false);
+        // Going back twice is as harmless as going back once.
+        $this->migration()->down();
+        $this->assertMigrated(false);
+
+        $this->migration()->up();
+        $this->assertMigrated(true);
+        // And a second run changes nothing.
+        $this->migration()->up();
+        $this->assertMigrated(true);
+    }
+
+    public function test_a_run_stopped_between_a_column_and_its_index_adds_the_index_when_it_runs_again(): void
+    {
+        Schema::table('admission_fluids', fn (Blueprint $t) => $t->dropUnique(['admission_dose_id']));
+        Schema::table('admission_notes', fn (Blueprint $t) => $t->dropIndex(['admission_id', 'handover_for']));
+        $this->assertTrue(Schema::hasColumn('admission_fluids', 'admission_dose_id'));
+        $this->assertFalse(Schema::hasIndex('admission_fluids', ['admission_dose_id'], 'unique'));
+
+        $this->migration()->up();
+        $this->assertMigrated(true);
+    }
+
+    public function test_a_finished_bottle_goes_on_the_intake_once_and_any_number_of_entries_come_from_no_bottle(): void
+    {
+        $doctor = User::factory()->create(['role' => 'doctor']);
+        $stay = Admission::create(['patient_id' => Patient::factory()->create()->id, 'doctor_id' => $doctor->id, 'admitted_at' => '2026-11-28 08:00', 'status' => 'admitted']);
+        $order = AdmissionOrder::create(['admission_id' => $stay->id, 'kind' => 'medicine', 'title' => 'Sample saline 500 ml', 'started_at' => '2026-11-28 09:00', 'infusion' => 'fluid']);
+        $bottle = AdmissionDose::create(['admission_order_id' => $order->id, 'given_at' => '2026-11-28 09:00', 'status' => 'given', 'rate' => '100 ml/hr']);
+        $entry = fn (?int $dose) => AdmissionFluid::create(['admission_id' => $stay->id, 'recorded_at' => '2026-11-28 14:10', 'direction' => 'in', 'kind' => 'IV fluid', 'amount_ml' => 500, 'admission_dose_id' => $dose]);
+
+        $entry(null);
+        $entry(null);
+        $entry($bottle->id);
+        $this->expectException(UniqueConstraintViolationException::class);
+        $entry($bottle->id);
+    }
+
+    public function test_the_screens_of_today_still_answer_with_every_key_they_have_on_a_database_not_yet_given_it(): void
+    {
+        $this->travelTo('2026-11-29 09:30');
+        $doctor = User::factory()->create(['role' => 'doctor', 'name' => 'Dr Sample Doctor']);
+        $nurse = User::factory()->create(['role' => 'nurse', 'name' => 'Sample Nurse']);
+        $bed = Bed::create(['ward' => 'General Ward', 'bed_no' => '3', 'daily_charge' => 800]);
+        $stay = Admission::create(['patient_id' => Patient::factory()->create(['name' => 'Sample Patient'])->id, 'doctor_id' => $doctor->id, 'bed_id' => $bed->id, 'admitted_at' => '2026-11-28 08:00', 'status' => 'admitted']);
+        $order = AdmissionOrder::create(['admission_id' => $stay->id, 'kind' => 'medicine', 'title' => 'Inj Sample 1g', 'frequency' => 'BD', 'started_at' => '2026-11-28 09:00', 'ordered_by' => $doctor->id]);
+        AdmissionDose::create(['admission_order_id' => $order->id, 'given_at' => '2026-11-28 22:05', 'status' => 'given', 'given_by' => $nurse->id]);
+        AdmissionVital::create(['admission_id' => $stay->id, 'recorded_at' => '2026-11-29 06:00', 'pulse' => 84, 'temperature_f' => 99.1, 'recorded_by' => $nurse->id]);
+        AdmissionFluid::create(['admission_id' => $stay->id, 'recorded_at' => '2026-11-29 06:00', 'direction' => 'out', 'kind' => 'Urine', 'amount_ml' => 350, 'recorded_by' => $nurse->id]);
+        $chart = "/api/ipd/admissions/{$stay->id}/chart";
+        $screens = [
+            'chart' => fn () => $this->getJson($chart),
+            'admissions' => fn () => $this->getJson('/api/ipd/admissions'),
+            'case' => fn () => $this->getJson("/api/ipd/admissions/{$stay->id}"),
+            'ward' => fn () => $this->getJson('/api/ipd/ward'),
+            'todo' => fn () => $this->getJson('/api/todo'),
+            'booklet' => fn () => $this->getJson("/api/ipd/admissions/{$stay->id}/booklet"),
+        ];
+        Sanctum::actingAs($nurse);
+        $before = array_map(fn (callable $get) => $this->shape($get()->assertOk()->json()), $screens);
+
+        Exceptions::fake();
+        $this->migration()->down();
+
+        // What the nursing chart added is all that may go: its columns, and a dose's new relations with what they hold.
+        $added = [...array_merge(...array_values(self::COLUMNS)), 'ender', 'intake', 'rates'];
+        foreach ($screens as $name => $get) {
+            $after = $this->shape($get()->assertOk()->json());
+            $kept = array_filter($before[$name], fn (string $path) => ! in_array(preg_replace('/^.*\./', '', $path), $added, true) && ! preg_match('/\.(ender|intake|rates)(\[\])?\./', $path));
+            $this->assertSame([], array_values(array_diff($kept, $after)), "{$name} lost a key");
+        }
+        $this->assertSame(['open', 'vitals', 'orders', 'fluids', 'fluid_days', 'fluid_kinds', 'round_times', 'mar'], array_keys($this->getJson($chart)->json()));
+        $this->assertNotNull($this->getJson($chart)->json('mar'));
+
+        // A dose recorded on such a database is saved, and answered with the chart.
+        $given = $this->postJson("{$chart}/orders/{$order->id}/doses", ['status' => 'given', 'given_at' => '2026-11-29 09:25'])->assertCreated()->json();
+        $this->assertSame(array_keys($this->getJson($chart)->json()), array_keys($given));
+        $this->assertSame(2, AdmissionDose::where('admission_order_id', $order->id)->count());
+        // The chart's new reads failed, and were let go of, out loud.
+        Exceptions::assertReported(QueryException::class);
+    }
+
+    /**
+     * The keys of an answer, two levels into it: "vitals[].pulse", "mar.days[].rows[]". A list is read by its first row.
+     *
+     * @return list<string>
+     */
+    private function shape(mixed $value, string $at = '', int $depth = 0): array
+    {
+        if (! is_array($value) || $depth > 3) {
+            return [];
+        }
+        if (array_is_list($value)) {
+            return $value === [] ? [] : $this->shape($value[0], $at.'[]', $depth);
+        }
+        $paths = [];
+        foreach ($value as $key => $inner) {
+            $path = ($at === '' ? '' : $at.'.').$key;
+            $paths = [...$paths, $path, ...$this->shape($inner, $path, $depth + 1)];
+        }
+
+        return $paths;
+    }
+}

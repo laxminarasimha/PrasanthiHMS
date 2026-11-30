@@ -861,7 +861,9 @@ class IpdController extends Controller
             // The bed may have been given to someone else since; the case then opens without a bed, to be given one.
             $bed = $admission->bed_id ? Bed::whereKey($admission->bed_id)->lockForUpdate()->first() : null;
             $taken = $bed && Admission::where('bed_id', $bed->id)->where('status', 'admitted')->exists();
-            $admission->update(['status' => 'admitted', 'discharged_at' => null] + ($taken ? ['bed_id' => null] : []));
+            // When it was reopened is kept on the case (the nursing reminders count from it): with its bed taken it
+            // reopens with no bed row to say so.
+            $admission->update(['status' => 'admitted', 'discharged_at' => null, 'reopened_at' => now()] + ($taken ? ['bed_id' => null] : []));
             BedCharges::moveTo($admission, $admission->bed_id, now(), request()->user()->id);
 
             return [$admission, $was];

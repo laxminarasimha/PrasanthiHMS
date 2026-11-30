@@ -7,18 +7,20 @@ use App\Http\Controllers\Controller;
 use App\Models\Admission;
 use App\Models\AdmissionDose;
 use App\Models\AdmissionFluid;
+use App\Models\AdmissionNote;
 use App\Models\AdmissionOrder;
 use App\Models\AdmissionVital;
 use App\Models\AuditLog;
-use App\Models\Setting;
 use App\Models\User;
+use App\Support\BedsideChart;
+use App\Support\ChartRules;
 use App\Support\DoseSlots;
 use App\Support\PhoneNotice;
-use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Database\Eloquent\Model;
+use App\Support\VitalRules;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -42,9 +44,9 @@ class IpdChartController extends Controller
 
     public function show(Request $request, Admission $admission): JsonResponse
     {
-        $this->mustChart($request);
+        ChartRules::mustChart($request);
 
-        return response()->json($this->present($admission, $request->user()));
+        return response()->json(BedsideChart::present($admission, $request->user()));
     }
 
     /**
@@ -53,7 +55,7 @@ class IpdChartController extends Controller
      */
     public function mar(Request $request, Admission $admission): JsonResponse
     {
-        $this->mustChart($request);
+        ChartRules::mustChart($request);
         $data = $request->validate(
             ['from' => ['nullable', 'date_format:Y-m-d'], 'to' => ['nullable', 'date_format:Y-m-d']],
             ['from.date_format' => 'Choose the first day as a date.', 'to.date_format' => 'Choose the last day as a date.'],
@@ -62,7 +64,7 @@ class IpdChartController extends Controller
             throw ValidationException::withMessages(['from' => 'Choose a first day on or before the last.']);
         }
 
-        $mar = DoseSlots::safely(fn () => $this->marOf($admission, $this->ordersOf($admission, true), $data['from'] ?? null, $data['to'] ?? null, $request->user(), false), null);
+        $mar = DoseSlots::safely(fn () => BedsideChart::marOf($admission, BedsideChart::ordersOf($admission, true), $data['from'] ?? null, $data['to'] ?? null, $request->user(), false), null);
         if ($mar === null) {
             return response()->json(['message' => 'The medicine chart could not be worked out.'], 500);
         }
@@ -74,39 +76,41 @@ class IpdChartController extends Controller
 
     public function storeVitals(Request $request, Admission $admission): JsonResponse
     {
-        $this->mustChart($request);
-        $this->mustBeAdmitted($admission);
-        $data = $request->validate([
-            'recorded_at' => $this->when($admission),
-            'temperature_f' => ['nullable', 'numeric', 'between:85,112'],
-            'pulse' => ['nullable', 'integer', 'between:20,250'],
-            'bp_systolic' => ['nullable', 'integer', 'between:40,300', 'required_with:bp_diastolic'],
-            'bp_diastolic' => ['nullable', 'integer', 'between:20,200', 'required_with:bp_systolic'],
-            'resp_rate' => ['nullable', 'integer', 'between:4,80'],
-            'spo2' => ['nullable', 'integer', 'between:40,100'],
-            'blood_sugar' => ['nullable', 'integer', 'between:10,1500'],
-            'pain_score' => ['nullable', 'integer', 'between:0,10'],
-            'notes' => ['nullable', 'string', 'max:255'],
-        ], ['bp_systolic.required_with' => 'Enter both blood pressure values.', 'bp_diastolic.required_with' => 'Enter both blood pressure values.'] + $this->whenMessages(), [
-            'temperature_f' => 'temperature', 'spo2' => 'SpO₂', 'resp_rate' => 'respiratory rate', 'blood_sugar' => 'blood sugar', 'pain_score' => 'pain score',
-        ]);
+        ChartRules::mustChart($request);
+        ChartRules::mustBeAdmitted($admission);
+        $data = $request->validate(
+            ['recorded_at' => ChartRules::when($admission)] + VitalRules::rules() + ['notes' => ['nullable', 'string', 'max:255']],
+            VitalRules::messages() + ChartRules::whenMessages(),
+            VitalRules::attributes(),
+        );
         if (! collect($data)->only(AdmissionVital::READINGS)->filter(fn ($v) => $v !== null && $v !== '')->count()) {
             throw ValidationException::withMessages(['recorded_at' => 'Enter at least one reading.']);
         }
 
         AdmissionVital::create($data + ['admission_id' => $admission->id, 'recorded_by' => $request->user()->id]);
 
-        return response()->json($this->present($admission, $request->user()), 201);
+        return response()->json(BedsideChart::present($admission, $request->user()), 201);
     }
 
+    /**
+     * Removes an observations entry made by mistake. Intake, output and a note written with it stay, no longer linked
+     * to it (never removed with it). The record keeps what was removed, since the entry itself is gone.
+     */
     public function destroyVitals(Request $request, Admission $admission, AdmissionVital $vital): JsonResponse
     {
-        $this->mustChart($request);
+        ChartRules::mustChart($request);
         abort_unless($vital->admission_id === $admission->id, 404);
-        $this->mustBeOwnAndRecent($request, $vital, $vital->recorded_by);
-        $vital->delete();
+        ChartRules::mustBeOwnAndRecent($request, $vital, $vital->recorded_by);
+        $what = "IPD {$admission->ipd_no}: Removed an observations entry · {$vital->recorded_at->format('j M g:i A')} · ".self::readingWords($vital);
+        DB::transaction(function () use ($vital) {
+            // The links that pointed at it are let go of in the same step. A database not yet given them has none.
+            DoseSlots::safely(fn () => AdmissionFluid::where('admission_vital_id', $vital->id)->toBase()->update(['admission_vital_id' => null]), null);
+            DoseSlots::safely(fn () => AdmissionNote::where('admission_vital_id', $vital->id)->toBase()->update(['admission_vital_id' => null]), null);
+            $vital->delete();
+        });
+        AuditLog::record('ipd.vitals_removed', $admission->patient_id, $admission, $what);
 
-        return response()->json($this->present($admission, $request->user()));
+        return response()->json(BedsideChart::present($admission, $request->user()));
     }
 
     // ---- Doctor's orders and the medicine chart ----
@@ -122,7 +126,7 @@ class IpdChartController extends Controller
         // A plain order is the doctor's to write; one a doctor gave by telephone, anyone who charts may write down.
         $telephone = $request->filled('telephone_doctor_id');
         $this->mustOrder($request, $telephone);
-        $this->mustBeAdmitted($admission);
+        ChartRules::mustBeAdmitted($admission);
         $data = $request->validate([
             'kind' => ['required', Rule::in(AdmissionOrder::KINDS)],
             'title' => ['required', 'string', 'max:255'],
@@ -156,7 +160,7 @@ class IpdChartController extends Controller
         }
         PhoneNotice::statOrdered($order, $admission, $user);
 
-        return response()->json($this->present($admission, $user), 201);
+        return response()->json(BedsideChart::present($admission, $user), 201);
     }
 
     /** Stops an order. It stays on the chart, with who stopped it and when. */
@@ -169,7 +173,7 @@ class IpdChartController extends Controller
         }
         $order->update(['stopped_at' => now(), 'stopped_by' => $request->user()->id]);
 
-        return response()->json($this->present($admission, $request->user()));
+        return response()->json(BedsideChart::present($admission, $request->user()));
     }
 
     /**
@@ -198,7 +202,7 @@ class IpdChartController extends Controller
             AuditLog::record('ipd.order_confirmed', $admission->patient_id, $admission, "IPD {$admission->ipd_no}: Confirmed a telephone order · {$locked->title}, taken by {$taken}");
         });
 
-        return response()->json($this->present($admission, $user));
+        return response()->json(BedsideChart::present($admission, $user));
     }
 
     /**
@@ -209,8 +213,8 @@ class IpdChartController extends Controller
      */
     public function storeDose(Request $request, Admission $admission, AdmissionOrder $order): JsonResponse
     {
-        $this->mustChart($request);
-        $this->mustBeAdmitted($admission);
+        ChartRules::mustChart($request);
+        ChartRules::mustBeAdmitted($admission);
         abort_unless($order->admission_id === $admission->id, 404);
         if ($order->kind !== 'medicine') {
             throw ValidationException::withMessages(['order' => 'Only a medicine order has doses to record.']);
@@ -226,7 +230,7 @@ class IpdChartController extends Controller
         ], [
             'remarks.required' => 'Say why the dose was not given.',
             'slot.regex' => 'Choose one of the times on the medicine chart.',
-        ] + $this->whenMessages('given_at'));
+        ] + ChartRules::whenMessages('given_at'));
 
         $user = $request->user();
         $settings = DoseSlots::settings();
@@ -262,49 +266,53 @@ class IpdChartController extends Controller
             ]);
         });
 
-        return response()->json($this->present($admission, $user), 201);
+        return response()->json(BedsideChart::present($admission, $user), 201);
     }
 
     /** Removes an entry made by mistake. The record keeps what was removed, since the entry itself is gone. */
     public function destroyDose(Request $request, Admission $admission, AdmissionDose $dose): JsonResponse
     {
-        $this->mustChart($request);
+        ChartRules::mustChart($request);
         abort_unless($dose->order->admission_id === $admission->id, 404);
-        $this->mustBeOwnAndRecent($request, $dose, $dose->given_by);
+        ChartRules::mustBeOwnAndRecent($request, $dose, $dose->given_by);
         $what = "IPD {$admission->ipd_no}: Removed a medicine entry · {$dose->order->title} · {$this->entryWords($dose)} · {$dose->status}";
         $dose->delete();
         AuditLog::record('ipd.dose_removed', $admission->patient_id, $admission, $what);
 
-        return response()->json($this->present($admission, $request->user()));
+        return response()->json(BedsideChart::present($admission, $request->user()));
     }
 
     // ---- Fluids in and out ----
 
     public function storeFluid(Request $request, Admission $admission): JsonResponse
     {
-        $this->mustChart($request);
-        $this->mustBeAdmitted($admission);
+        ChartRules::mustChart($request);
+        ChartRules::mustBeAdmitted($admission);
         $data = $request->validate([
-            'recorded_at' => $this->when($admission),
+            'recorded_at' => ChartRules::when($admission),
             'direction' => ['required', Rule::in(['in', 'out'])],
             'kind' => ['required', 'string', 'max:30'],
             'amount_ml' => ['required', 'integer', 'between:1,10000'],
             'notes' => ['nullable', 'string', 'max:255'],
-        ], ['amount_ml.between' => 'Enter the amount in millilitres, from 1 to 10,000.'] + $this->whenMessages());
+        ], ['amount_ml.between' => 'Enter the amount in millilitres, from 1 to 10,000.'] + ChartRules::whenMessages());
 
         AdmissionFluid::create($data + ['admission_id' => $admission->id, 'recorded_by' => $request->user()->id]);
 
-        return response()->json($this->present($admission, $request->user()), 201);
+        return response()->json(BedsideChart::present($admission, $request->user()), 201);
     }
 
+    /** Removes an intake or output entry made by mistake. The record keeps what was removed, since the entry itself is gone. */
     public function destroyFluid(Request $request, Admission $admission, AdmissionFluid $fluid): JsonResponse
     {
-        $this->mustChart($request);
+        ChartRules::mustChart($request);
         abort_unless($fluid->admission_id === $admission->id, 404);
-        $this->mustBeOwnAndRecent($request, $fluid, $fluid->recorded_by);
+        ChartRules::mustBeOwnAndRecent($request, $fluid, $fluid->recorded_by);
+        $side = $fluid->direction === 'out' ? 'output' : 'intake';
+        $what = "IPD {$admission->ipd_no}: Removed an intake / output entry · {$fluid->recorded_at->format('j M g:i A')} · {$side} · {$fluid->kind} {$fluid->amount_ml} ml";
         $fluid->delete();
+        AuditLog::record('ipd.fluid_removed', $admission->patient_id, $admission, $what);
 
-        return response()->json($this->present($admission, $request->user()));
+        return response()->json(BedsideChart::present($admission, $request->user()));
     }
 
     // ---- Who may be named on a telephone order ----
@@ -319,84 +327,6 @@ class IpdChartController extends Controller
     }
 
     // ---- Helpers ----
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function present(Admission $admission, User $viewer): array
-    {
-        $fluids = AdmissionFluid::where('admission_id', $admission->id)->with('recorder:id,name')->orderByDesc('recorded_at')->orderByDesc('id')->limit(500)->get();
-        $orders = $this->ordersOf($admission, false);
-
-        return [
-            'open' => $admission->status === 'admitted',
-            'vitals' => AdmissionVital::where('admission_id', $admission->id)->with('recorder:id,name')->orderByDesc('recorded_at')->orderByDesc('id')->limit(300)->get(),
-            // Running orders first, then stopped ones.
-            'orders' => $orders,
-            'fluids' => $fluids,
-            // One line a day: taken in, passed out, and the difference.
-            'fluid_days' => $fluids->groupBy(fn (AdmissionFluid $f) => $f->recorded_at->toDateString())->map(function ($day, $date) {
-                $in = (int) $day->where('direction', 'in')->sum('amount_ml');
-                $out = (int) $day->where('direction', 'out')->sum('amount_ml');
-
-                return ['date' => $date, 'in' => $in, 'out' => $out, 'balance' => $in - $out];
-            })->values(),
-            'fluid_kinds' => AdmissionFluid::KINDS,
-            // The ward's round times, so the chart can say when the next dose of an OD, BD, TDS or QID medicine falls.
-            'round_times' => Setting::group('ipd_rounds', Setting::ROUND_DEFAULTS),
-            // The medicine chart of yesterday and today (for a closed case, its last two days). Null when it could not
-            // be worked out: the rest of the chart is still sent.
-            'mar' => DoseSlots::safely(fn () => $this->marOf($admission, $orders, null, null, $viewer, true), null),
-        ];
-    }
-
-    /**
-     * Every order of the stay with what the chart shows of it: who wrote, stopped, gave by telephone and confirmed it,
-     * and its doses with who recorded each. Running orders first, then stopped ones; a medicine chart's own reading
-     * may ask for medicines only, in the order they were written.
-     *
-     * @return Collection<int, AdmissionOrder>
-     */
-    private function ordersOf(Admission $admission, bool $medicinesOnly): Collection
-    {
-        $query = AdmissionOrder::where('admission_id', $admission->id)
-            ->with(['orderer:id,name', 'stopper:id,name', 'telephoneDoctor:id,name', 'confirmer:id,name', 'doses.giver:id,name']);
-
-        return $medicinesOnly
-            ? $query->where('kind', 'medicine')->orderBy('id')->get()
-            : $query->orderByRaw('stopped_at is not null')->orderBy('kind', 'desc')->orderBy('id')->get();
-    }
-
-    /**
-     * The medicine chart for some days of the stay, each kept inside it: the two last days (yesterday and today, or a
-     * closed case's last two) or from..to, the whole stay when they are left out. With the doctors who may be named
-     * on a telephone order.
-     *
-     * @param  Collection<int, AdmissionOrder>  $orders
-     * @return array<string, mixed>
-     */
-    private function marOf(Admission $admission, Collection $orders, ?string $from, ?string $to, User $viewer, bool $lastTwoDays): array
-    {
-        $now = now();
-        $stay = DoseSlots::stayOf($admission, $now);
-        $within = fn (string $day) => min(max($day, $stay['from']), $stay['to']);
-        if ($lastTwoDays) {
-            $to = $stay['to'];
-            $from = $within(Carbon::parse($to)->subDay()->toDateString());
-        } else {
-            $from = $within($from ?? $stay['from']);
-            $to = $within($to ?? $stay['to']);
-        }
-
-        $mar = DoseSlots::grid($admission, $orders->where('kind', 'medicine')->values(), $from, $to, $now, DoseSlots::settings(), $viewer->id);
-        $mar['doctors'] = User::query()->where('role', Role::Doctor->value)->where('is_active', true)->orderBy('name')->get()
-            ->filter(fn (User $doctor) => $doctor->id !== $viewer->id && self::mayBeNamed($doctor))
-            // The case's own doctor first.
-            ->sortBy(fn (User $doctor) => $doctor->id === (int) $admission->doctor_id ? 0 : 1)
-            ->map(fn (User $doctor) => ['id' => $doctor->id, 'name' => $doctor->name])->values()->all();
-
-        return $mar;
-    }
 
     /**
      * The medicine chart's columns of a new order, from what was sent. Nothing is dropped without a word: a mark sent
@@ -575,7 +505,7 @@ class IpdChartController extends Controller
      *
      * @param  array<string, mixed>  $data
      * @param  array<string, mixed>  $settings
-     * @param  \Illuminate\Support\Collection<int, AdmissionOrder>  $others
+     * @param  Collection<int, AdmissionOrder>  $others
      * @return array{0: ?string, 1: ?string, 2: ?array<string, mixed>, 3: Carbon}
      */
     private function doseCell(AdmissionOrder $o, array $data, ?Carbon $sent, Carbon $now, Admission $admission, array $settings, $others): array
@@ -657,7 +587,7 @@ class IpdChartController extends Controller
      *
      * @param  ?array<string, mixed>  $cell
      * @param  array<string, mixed>  $settings
-     * @param  \Illuminate\Support\Collection<int, AdmissionOrder>  $others
+     * @param  Collection<int, AdmissionOrder>  $others
      */
     private function mustNotRepeat(AdmissionOrder $o, ?string $slot, ?string $slotOn, ?array $cell, Carbon $at, Carbon $now, Admission $admission, array $settings, $others): void
     {
@@ -729,6 +659,28 @@ class IpdChartController extends Controller
         };
     }
 
+    /**
+     * What an observations entry held, as the record of its removal names it: "BP 120/80 · P 84 · T 98.6°F". Never the
+     * note written with it.
+     */
+    private static function readingWords(AdmissionVital $vital): string
+    {
+        $words = array_filter([
+            $vital->bp_systolic !== null ? 'BP '.$vital->bp_systolic.'/'.($vital->bp_diastolic ?? '–') : null,
+            $vital->pulse !== null ? "P {$vital->pulse}" : null,
+            $vital->resp_rate !== null ? "RR {$vital->resp_rate}" : null,
+            $vital->temperature_f !== null ? 'T '.rtrim(rtrim(number_format((float) $vital->temperature_f, 1, '.', ''), '0'), '.').'°F' : null,
+            $vital->spo2 !== null ? "SpO₂ {$vital->spo2}%" : null,
+            $vital->blood_sugar !== null ? "GRBS {$vital->blood_sugar}" : null,
+            $vital->blood_sugar_mark !== null ? "GRBS {$vital->blood_sugar_mark}" : null,
+            $vital->urine_sugar !== null ? "urine sugar {$vital->urine_sugar}" : null,
+            $vital->urine_ketones !== null ? "ketones {$vital->urine_ketones}" : null,
+            $vital->pain_score !== null ? "pain {$vital->pain_score}".($vital->pain_scale === 'flacc' ? ' (FLACC)' : '') : null,
+        ]);
+
+        return $words === [] ? 'no readings' : implode(' · ', $words);
+    }
+
     /** A chart time as it is said: "10 AM", "2:30 PM", "12 noon", "12 midnight". */
     private static function clock(string $time): string
     {
@@ -781,35 +733,10 @@ class IpdChartController extends Controller
         return implode(' ', $words);
     }
 
-    /**
-     * The time something happened at the bedside: not in the future, and not before the patient came in.
-     *
-     * @return list<string>
-     */
-    private function when(Admission $admission): array
-    {
-        return ['required', 'date', 'before_or_equal:'.now()->addMinutes(5)->format('Y-m-d H:i:s'), 'after_or_equal:'.$admission->admitted_at->format('Y-m-d H:i:s')];
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    private function whenMessages(string $field = 'recorded_at'): array
-    {
-        return ["{$field}.before_or_equal" => 'The time cannot be in the future.', "{$field}.after_or_equal" => 'The time cannot be before the patient was admitted.'];
-    }
-
     /** Who may read the bedside chart: those who write on it, and those allowed to see clinical records. The case sheet and the Ward view ask this too. */
     public static function mayRead(User $user): bool
     {
         return $user->chartsIpd() || $user->allows('canViewClinical');
-    }
-
-    private function mustChart(Request $request): void
-    {
-        // Reading the chart is open to those allowed to see clinical records; writing on it is for those who chart.
-        $user = $request->user();
-        abort_unless($user->chartsIpd() || ($request->isMethodSafe() && self::mayRead($user)), 403, 'Only doctors and nurses can write the bedside chart.');
     }
 
     /** Orders are written and stopped by those who approve IPD work; an order given by telephone may be written down by whoever charts. */
@@ -817,19 +744,5 @@ class IpdChartController extends Controller
     {
         $user = $request->user();
         abort_unless($user->allows('canApproveIpd') || ($telephone && $user->chartsIpd()), 403, 'Only a doctor can write or stop an order.');
-    }
-
-    private function mustBeAdmitted(Admission $admission): void
-    {
-        if ($admission->status !== 'admitted') {
-            throw ValidationException::withMessages(['admission' => 'This patient is no longer admitted, so the chart is closed.']);
-        }
-    }
-
-    private function mustBeOwnAndRecent(Request $request, Model $entry, ?int $madeBy): void
-    {
-        if ($madeBy !== $request->user()->id || $entry->created_at->lt(today())) {
-            throw ValidationException::withMessages(['entry' => 'An entry can be removed only on the day it was made, by the person who made it.']);
-        }
     }
 }

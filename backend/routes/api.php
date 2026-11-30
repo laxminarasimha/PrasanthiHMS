@@ -24,7 +24,11 @@ use App\Http\Controllers\Api\HospitalReportController;
 use App\Http\Controllers\Api\IpdBookletController;
 use App\Http\Controllers\Api\IpdChartController;
 use App\Http\Controllers\Api\IpdController;
+use App\Http\Controllers\Api\IpdInfusionController;
 use App\Http\Controllers\Api\IpdRecordsController;
+use App\Http\Controllers\Api\IpdRoundController;
+use App\Http\Controllers\Api\IpdScoreController;
+use App\Http\Controllers\Api\IpdSugarController;
 use App\Http\Controllers\Api\IpdWardController;
 use App\Http\Controllers\Api\LabController;
 use App\Http\Controllers\Api\MedicalRepController;
@@ -502,13 +506,37 @@ Route::middleware(['auth:sanctum', 'actor:staff', 'limits', 'activity', 'money']
         Route::delete('/doses/{dose}', 'destroyDose');
         Route::post('/fluids', 'storeFluid');
         Route::delete('/fluids/{fluid}', 'destroyFluid');
+
+        // The nursing chart: a round of TPR, intake, output and pain in one entry, read back by fluid day.
+        Route::get('/rounds', [IpdRoundController::class, 'index']);
+        Route::post('/round', [IpdRoundController::class, 'store']);
+        Route::delete('/rounds', [IpdRoundController::class, 'destroy']);
+        // The IV chart: a bottle is a dose of an order given as an infusion; it is finished, added to the intake once,
+        // and its rate changed while it runs.
+        Route::get('/iv', [IpdInfusionController::class, 'index']);
+        Route::post('/doses/{dose}/end', [IpdInfusionController::class, 'end']);
+        Route::delete('/doses/{dose}/end', [IpdInfusionController::class, 'undo']);
+        Route::post('/doses/{dose}/intake', [IpdInfusionController::class, 'intake']);
+        Route::post('/doses/{dose}/rate', [IpdInfusionController::class, 'rate']);
+        Route::delete('/doses/{dose}/rates/{rate}', [IpdInfusionController::class, 'destroyRate']);
+        // The diabetic chart: a sugar round with the insulin given for it, and the diabetes chosen from the health summary.
+        Route::get('/sugar', [IpdSugarController::class, 'index']);
+        Route::post('/sugar', [IpdSugarController::class, 'store']);
+        Route::put('/sugar/dm', [IpdSugarController::class, 'dm']);
+        // The fall-risk score (Morse).
+        Route::get('/scores', [IpdScoreController::class, 'index']);
+        Route::post('/scores', [IpdScoreController::class, 'store']);
+        Route::delete('/scores/{score}', [IpdScoreController::class, 'destroy']);
     });
 
     // The ward's medicines due now, and the times on the medicine chart (set by a doctor in Setup). No money here.
+    // The nursing times too: the handovers, and how often vitals and the fall risk fall due.
     Route::controller(IpdWardController::class)->group(function () {
         Route::get('/ipd/ward', 'show');
         Route::get('/ipd/medicine-times', 'times');
         Route::put('/ipd/medicine-times', 'saveTimes')->middleware('ability:canManageSetup');
+        Route::get('/ipd/nursing-times', 'nursingTimes');
+        Route::put('/ipd/nursing-times', 'saveNursingTimes')->middleware('ability:canManageSetup');
     });
 
     Route::prefix('ipd')->controller(IpdController::class)->group(function () {
@@ -578,6 +606,11 @@ Route::middleware(['auth:sanctum', 'actor:staff', 'limits', 'activity', 'money']
             Route::post('/admissions/{admission}/notes', 'storeNote');
             Route::put('/admissions/{admission}/notes/{note}', 'updateNote');
             Route::delete('/admissions/{admission}/notes/{note}', 'destroyNote');
+            // A nursing note marked as the handover by the nurse who wrote it, and taken by the next nurse.
+            Route::post('/admissions/{admission}/notes/{note}/handover', 'giveHandover');
+            Route::delete('/admissions/{admission}/notes/{note}/handover', 'takeBackHandover');
+            Route::post('/admissions/{admission}/notes/{note}/taken', 'takeHandover');
+            Route::delete('/admissions/{admission}/notes/{note}/taken', 'untakeHandover');
             Route::get('/admissions/{admission}/summary/from-stay', 'summaryFromStay');
             Route::put('/admissions/{admission}/summary', 'saveSummary');
             Route::post('/admissions/{admission}/summary/ready', 'markSummaryReady');

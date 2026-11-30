@@ -143,6 +143,20 @@ class IpdWardController extends Controller
         return response()->json($this->timesAnswer(DoseSlots::settings()));
     }
 
+    // ---- The nursing times (each answers "Not built yet" until its part of the nursing chart is built) ----
+
+    /** GET /ipd/nursing-times: the handover times and the nursing reminders' hours, as App\Support\NursingTimes reads them. */
+    public function nursingTimes(Request $request): JsonResponse
+    {
+        return response()->json(['message' => 'Not built yet.'], 501);
+    }
+
+    /** PUT /ipd/nursing-times: the handover times and the reminders' hours changed, by those who change the medicine times. */
+    public function saveNursingTimes(Request $request): JsonResponse
+    {
+        return response()->json(['message' => 'Not built yet.'], 501);
+    }
+
     /**
      * What Setup shows: the newest times, and, while a change waits for its day, that day and the times in force
      * until then.

@@ -55,6 +55,32 @@ class IpdRecordsController extends Controller
         return response()->json($admission->notes()->with('author:id,name')->get());
     }
 
+    // ---- Nursing handovers (each answers "Not built yet" until its part of the nursing chart is built) ----
+
+    /** POST …/notes/{note}/handover: one's own nursing note marked as the handover. */
+    public function giveHandover(Request $request, Admission $admission, AdmissionNote $note): JsonResponse
+    {
+        return response()->json(['message' => 'Not built yet.'], 501);
+    }
+
+    /** DELETE …/notes/{note}/handover: the mark taken back by the one who gave it, before it is taken. */
+    public function takeBackHandover(Request $request, Admission $admission, AdmissionNote $note): JsonResponse
+    {
+        return response()->json(['message' => 'Not built yet.'], 501);
+    }
+
+    /** POST …/notes/{note}/taken {mark}: the handover taken by the next nurse, as her screen showed it. */
+    public function takeHandover(Request $request, Admission $admission, AdmissionNote $note): JsonResponse
+    {
+        return response()->json(['message' => 'Not built yet.'], 501);
+    }
+
+    /** DELETE …/notes/{note}/taken: a Taken pressed by mistake taken back, by the one who pressed it. */
+    public function untakeHandover(Request $request, Admission $admission, AdmissionNote $note): JsonResponse
+    {
+        return response()->json(['message' => 'Not built yet.'], 501);
+    }
+
     /**
      * @return array<string, mixed>
      */
