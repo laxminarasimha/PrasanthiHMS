@@ -413,6 +413,29 @@ describe('the diabetic part around the round', () => {
     expect(screen.queryByText(/5 ml\/hr since yesterday/)).toBeNull()
   })
 
+  it('says a drip whose order was stopped is to be taken down, and offers Finished, never a rate change (W4, A4)', async () => {
+    const chart = chartOf()
+    chart.orders = chart.orders.map((o) => (o.id === 6 ? { ...o, stopped_at: '2026-11-29 03:10', stopper: DR } : o))
+    show(chart)
+    expect(await screen.findByText('Order stopped 3:10 AM by Dr Sample Rao: take it down, then record Finished')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Change the drip’s rate…' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Finished…' }))
+    post.mockResolvedValue({ data: chartOf() })
+    fireEvent.click(inDialog('Record Finished'))
+    await waitFor(() => expect(post).toHaveBeenCalledWith(`${URL}/doses/80/end`, {}))
+  })
+
+  it('says so too when the order was stopped on another screen, as the log’s look brings it (W4)', async () => {
+    let answer: SugarSheet = { ...sheet(), running: [running()] }
+    show(chartOf(), () => Promise.resolve({ data: answer }))
+    expect(await screen.findByRole('button', { name: 'Change the drip’s rate…' })).toBeTruthy()
+    answer = { ...sheet(), now: '2026-11-29 06:02', running: [running({ stopped_at: '2026-11-29 06:01', stopped_by: DR })] }
+    look()
+    expect(await screen.findByText('Order stopped 6:01 AM by Dr Sample Rao: take it down, then record Finished')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Change the drip’s rate…' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Finished…' })).toBeTruthy()
+  })
+
   it('reads the chart before opening a drip the log shows and the chart does not hold yet, so its window finds it (W2)', async () => {
     const without = chartOf()
     without.orders = without.orders.map((o) => (o.id === 6 ? { ...o, doses: [] } : o))
