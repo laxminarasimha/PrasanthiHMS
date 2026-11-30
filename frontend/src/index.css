@@ -262,7 +262,7 @@ tbody.stale { opacity: 0.4; pointer-events: none; transition: opacity 0.15s; }
 .topbar .btn.ghost:hover:not(:disabled) { background: rgba(255, 255, 255, 0.15); }
 
 .content { padding: 22px; max-width: 1680px; margin: 0 auto; }
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px; box-shadow: var(--card-shadow); }
+.card { --card-pad: 20px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px; box-shadow: var(--card-shadow); }
 
 /* List + side panel */
 .split { display: flex; gap: 20px; align-items: flex-start; }
@@ -335,8 +335,22 @@ input[aria-invalid='true'], select[aria-invalid='true'] { border-color: var(--da
 .table-wrap.grid-pane > table > tbody > tr.static:hover > td:first-child { background: var(--surface-2); }
 .table-wrap.grid-pane > table > tbody > tr.selected > td:first-child { background: var(--brand-soft); }
 @media screen and (max-width: 768px) { .table-wrap.grid-pane { max-height: calc(100vh - var(--bar-h) - var(--tools-h, 0px) - var(--tab-h) - 12px); } }
+/* As cards, on a narrow screen: the tools stay under the top bar in as little height as they need. One row for the
+   title, the search and the buttons where there is room; the stock filters in one row that moves sideways. A card the
+   keyboard brings into view stops below them. What sits under them (.list-under) scrolls away with the page. */
+.list-tools.narrow { margin: -8px calc(-1 * var(--card-pad, 20px)) 8px; padding: 8px var(--card-pad, 20px); border-bottom: 1px solid var(--border); box-shadow: 0 6px 10px -8px var(--shadow); }
+.list-tools.narrow .toolbar { gap: 8px; margin: 0 0 8px; }
+.list-tools.narrow .toolbar h1 { font-size: 1.1rem; margin: 0; }
+.list-tools.narrow .toolbar .search { flex: 1 1 160px; min-width: 0; }
+.list-tools.narrow .toolbar .btn { min-height: 36px; padding: 6px 12px; }
+.list-tools.narrow .tabs { display: flex; flex-wrap: nowrap; overflow-x: auto; margin: 0; scrollbar-width: none; }
+.list-tools.narrow .tabs::-webkit-scrollbar { display: none; }
+.list-tools.narrow .tabs button { flex: none; white-space: nowrap; }
+.list-under { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 0 0 8px; }
+.list-under p { margin: 0; flex: 1 1 260px; }
+.table-wrap.as-cards > table > tbody > tr { scroll-margin-top: calc(var(--bar-h) + var(--tools-h, 0px) + 8px); }
 @media print {
-  .list-tools { position: static; }
+  .list-tools, .list-tools.narrow { position: static; box-shadow: none; }
   .table-wrap.grid-pane { max-height: none; overflow: visible; }
   .table-wrap.grid-pane > table > thead th, .table-wrap.grid-pane > table > tbody > tr > td:first-child { position: static; box-shadow: none; }
 }
@@ -996,9 +1010,15 @@ tr.added-line td { background: var(--ok-soft); }
 @media screen and (max-width: 768px) {
   .backup-alert { gap: 10px; margin-bottom: 10px; padding: 7px 12px; font-size: 0.86rem; }
   .backup-alert a { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .install-hint:not(.how) { flex-wrap: nowrap; margin-bottom: 10px; padding: 8px 12px; }
+  /* The install offer is one slim line (live test 2026-12-01: it took 44 to 50px of every narrow screen); "Later" puts
+     it away for a week. Opened with "Show me how", it has the room its steps need. */
+  .install-hint:not(.how) { flex-wrap: nowrap; gap: 8px; margin-bottom: 6px; padding: 2px 4px 2px 10px; border-left-width: 3px; border-radius: 8px; }
   .install-hint:not(.how) > div:first-child > span { display: none; }
-  .install-hint .btn { min-height: 34px; padding: 5px 12px; }
+  .install-hint:not(.how) strong { font-size: 0.86rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .install-hint:not(.how) .install-actions { gap: 2px; flex: none; }
+  .install-hint:not(.how) .btn { min-height: 28px; padding: 2px 10px; font-size: 0.82rem; }
+  .install-hint:not(.how) .link { padding: 6px 8px; font-size: 0.82rem; }
+  .install-hint.how .btn { min-height: 34px; padding: 5px 12px; }
 }
 @media (max-width: 1000px) { .panel.narrow { width: 100%; } }
 @media screen and (max-width: 700px) { .grid.three, .grid.four { grid-template-columns: 1fr; } }
@@ -1292,7 +1312,7 @@ td.wrap.wide { max-width: 640px; }
 @media screen and (max-width: 700px) {
   :root { font-size: 15px; }
   .content { padding: 12px; }
-  .card { padding: 12px; border-radius: 10px; }
+  .card { --card-pad: 12px; padding: 12px; border-radius: 10px; }
   h1 { font-size: 1.2rem; }
   /* 16px stops phones zooming in when a box is tapped */
   input, select, textarea { font-size: 16px; }
@@ -1341,6 +1361,16 @@ td.wrap.wide { max-width: 640px; }
 
 /* Appointment calendar */
 .cal-heading { margin: 0 0 10px; }
+/* The calendar on a screen too narrow for all its columns: an arrow over the headings at each side that has more, a
+   line that says so, and a shadow on the time column once the columns have moved under it. */
+.cal-frame { position: relative; }
+.cal-more { margin: 0 0 6px; }
+.cal-more > span { font-weight: 700; color: var(--brand); letter-spacing: 0.1em; }
+.cal-arrow { top: 1px; bottom: auto; height: 46px; z-index: 4; }
+.cal-arrow.after { right: 1px; border-top-right-radius: 8px; }
+.cal-arrow.before { left: 79px; }
+.cal.moved .cal-time { box-shadow: 10px 0 8px -8px rgba(31, 26, 36, 0.28); }
+.cal:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .cal { max-height: calc(100vh - 250px); min-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
 .cal table { border-collapse: separate; border-spacing: 0; }
 .cal th { position: sticky; top: 0; z-index: 2; background: var(--surface); min-width: 150px; text-transform: none; letter-spacing: 0; font-size: 0.88rem; color: var(--brand-dark); border-left: 1px solid var(--border); }

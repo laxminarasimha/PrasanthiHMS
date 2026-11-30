@@ -422,7 +422,7 @@ export function IpdCase() {
                   <td>{longDate(c.charged_on)}</td>
                   <td>
                     {c.source_id && (c.source_type === 'pharmacy' || c.source_type === 'bill') ? (
-                      <a className="patient-link" href={c.source_type === 'pharmacy' ? `/pharmacy/bills/${c.source_id}/print` : `/bills/${c.source_id}/print`} target="_blank" rel="noreferrer" title="Open that bill (new tab)">
+                      <a className="patient-link" href={c.source_type === 'pharmacy' ? `/pharmacy/bills/${c.source_id}/print?view=1` : `/bills/${c.source_id}/print?view=1`} target="_blank" rel="noreferrer" title="Open that bill to look at (new tab). It prints only when Print is pressed there.">
                         {c.description}
                       </a>
                     ) : (

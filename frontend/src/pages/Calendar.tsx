@@ -2,6 +2,7 @@ import { FrontDeskTabs } from '../components/FrontDeskTabs'
 import { Popup } from '../components/Popup'
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { api, fieldErrors, type FieldErrors } from '../api'
+import { useSideways } from '../sideways'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { AppointmentForm } from '../components/AppointmentForm'
@@ -196,6 +197,8 @@ export function Calendar() {
   const [notice, setNotice] = useState('')
 
   const from = view === 'week' ? weekStart(date) : date
+  // Whether the calendar has more columns to either side than the screen shows.
+  const { box: gridBox, before: moreBefore, after: moreAfter, move: moveGrid } = useSideways()
 
   const load = useCallback(() => {
     api
@@ -349,6 +352,11 @@ export function Calendar() {
           )}
         </div>
 
+        {(moreBefore || moreAfter) && settings && columns.length > 0 && (
+          <p className="cal-more muted small" role="note">
+            <span aria-hidden="true">← →</span> Not all {view === 'week' ? 'days' : `${columns.length} doctors`} fit this screen: move the calendar sideways, or use the arrows at its edges. The times stay in place.
+          </p>
+        )}
         <p className="cal-heading">
           <strong>{heading}</strong>
           <span className="muted">
@@ -362,7 +370,10 @@ export function Calendar() {
         ) : columns.length === 0 ? (
           <p className="loading">No doctors have been added yet. Add them under Workforce → Staff and tick “A doctor who sees patients”.</p>
         ) : (
-          <div className="table-wrap cal">
+          <div className="cal-frame">
+          {/* The calendar moves sideways when its doctors (or the week's days) do not all fit: an arrow at each side
+              that has more says so and moves it by two columns, and the time column stays where it is. */}
+          <div ref={gridBox} className={`table-wrap cal${moreBefore ? ' moved' : ''}`} tabIndex={0} role="region" aria-label="Calendar: times down the side, doctors or days across. It moves sideways.">
             <table>
               <thead>
                 <tr>
@@ -425,6 +436,17 @@ export function Calendar() {
                 )}
               </tbody>
             </table>
+          </div>
+          {moreBefore && (
+            <button type="button" className="strip-arrow before cal-arrow" aria-hidden="true" tabIndex={-1} title="Back to the columns on the left" onClick={() => moveGrid(-1, 300)}>
+              <span>‹</span>
+            </button>
+          )}
+          {moreAfter && (
+            <button type="button" className="strip-arrow after cal-arrow" aria-hidden="true" tabIndex={-1} title="More columns to the right" onClick={() => moveGrid(1, 300)}>
+              <span>›</span>
+            </button>
+          )}
           </div>
         )}
         <p className="muted small legend">

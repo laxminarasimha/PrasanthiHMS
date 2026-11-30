@@ -31,6 +31,29 @@ async function installStripShown(page: Page, width: number) {
   if (width <= 768) await expect(page.getByText('Install this app')).toBeVisible()
 }
 
+test.describe('the offer to install the app, on a narrow screen', () => {
+  for (const width of [660, 380]) {
+    test(`is one slim line that "Later" puts away, at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      await open(page, '/front-desk', 'Sample Lakshmi Devi')
+      const strip = page.locator('.install-hint')
+      await expect(strip.getByText('Install this app')).toBeVisible()
+      // It was 44 to 50px of every narrow screen.
+      expect((await strip.boundingBox())!.height).toBeLessThanOrEqual(36)
+      expect(await cutOff(page)).toEqual([])
+      // Its steps open in full when asked for, and "Later" puts the whole strip away.
+      await strip.getByRole('button', { name: 'Show me how' }).click()
+      await expect(strip.getByText(/open it from the new icon/)).toBeVisible()
+      expect(await cutOff(page)).toEqual([])
+      await strip.getByRole('button', { name: 'Later' }).click()
+      await expect(strip).toHaveCount(0)
+      await page.reload()
+      await expect(page.getByText('Sample Lakshmi Devi').first()).toBeVisible()
+      await expect(page.locator('.install-hint')).toHaveCount(0)
+    })
+  }
+})
+
 /**
  * What is cut off on the screen, in words; empty when everything fits. Looks for the page spilling sideways, and for a
  * heading, button, date or other box, or the words in an empty box (its placeholder) or a dropdown, that do not fit.
@@ -163,6 +186,131 @@ test.describe('at 660px wide', () => {
     await expect(opener).toBeFocused()
     expect(page.url()).toBe(address)
   })
+})
+
+test.describe('the pharmacy inventory on a narrow screen', () => {
+  for (const width of [660, 380]) {
+    test(`keeps its title, search, buttons and stock filters in sight while the cards are read, at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      await open(page, '/pharmacy/inventory', 'Paracetamol 650mg Tablet')
+      await installStripShown(page, width)
+      const tools = page.locator('.list-tools.narrow')
+      const inSight = [page.getByRole('heading', { name: 'Inventory', level: 1 }), page.getByRole('searchbox', { name: 'Find a medicine, a batch or a drug inside' }), page.getByRole('button', { name: '+ Add stock' }), page.getByRole('button', { name: 'Export' }), page.getByRole('button', { name: /^All stock/ })]
+      const firstCard = page.locator('.inventory-table tbody tr').first()
+      // At the top of the page nothing is over the first card.
+      expect((await firstCard.boundingBox())!.y).toBeGreaterThanOrEqual((await tools.boundingBox())!.y + (await tools.boundingBox())!.height - 1)
+
+      // Far down the list: the tools are still there, just under the top bar, and take a modest part of the screen.
+      await page.evaluate(() => window.scrollTo(0, 2600))
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(1500)
+      for (const part of inSight) await expect(part).toBeInViewport({ ratio: 1 })
+      const [bar, box] = [await page.locator('.topbar').boundingBox(), await tools.boundingBox()]
+      expect(Math.abs(box!.y - (bar!.y + bar!.height))).toBeLessThanOrEqual(2)
+      expect(box!.height).toBeLessThan(width > 500 ? 130 : 190)
+      // A card brought into view (the keyboard reaching its button) stops below the tools, not under them.
+      const card = page.locator('.inventory-table tbody tr').nth(9)
+      await card.evaluate((row) => row.scrollIntoView())
+      expect((await card.boundingBox())!.y).toBeGreaterThanOrEqual((await tools.boundingBox())!.y + (await tools.boundingBox())!.height - 1)
+      // The stock filters work from there.
+      await page.getByRole('button', { name: /^Expiring in 90 days/ }).click()
+      await expect(page.getByRole('button', { name: /^Expiring in 90 days/ })).toHaveClass(/active/)
+      expect(await cutOff(page)).toEqual([])
+      await page.getByRole('button', { name: /^All stock/ }).click()
+      await page.evaluate(() => window.scrollTo(0, 1400))
+      await page.mouse.move(0, 0)
+      await expect(page).toHaveScreenshot(`inventory-${width}-scrolled.png`)
+    })
+  }
+})
+
+test.describe('closing the bill window', () => {
+  /** Where the page is and what holds the keyboard, to compare before a window opens and after it has closed. */
+  const place = (page: Page) => page.evaluate(() => ({ address: location.pathname + location.search, scrolled: Math.round(window.scrollY), keyboardOn: (document.activeElement?.textContent ?? '').trim() }))
+
+  test('from a patient’s page: Escape and Close leave the person on that page, where they were, the keyboard on the button', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 520 })
+    await open(page, '/patients/1?part=bills', 'Sample Lakshmi Devi')
+    const button = page.getByRole('button', { name: '+ Bill services or lab tests' })
+    await page.evaluate(() => window.scrollTo(0, 140))
+    await button.focus()
+    await page.evaluate(() => window.scrollTo(0, 140))
+    const before = await place(page)
+    expect(before).toEqual({ address: '/patients/1?part=bills', scrolled: 140, keyboardOn: '+ Bill services or lab tests' })
+
+    for (const leave of ['Escape', 'Close'] as const) {
+      await button.press('Enter')
+      const box = page.getByRole('dialog', { name: 'Sample Lakshmi Devi' })
+      await expect(box.getByRole('tab', { name: 'Add bill' })).toBeVisible()
+      // Opened over the patient's own page, not on the front desk's day list.
+      expect(new URL(page.url()).pathname).toBe('/patients/1')
+      if (leave === 'Escape') await page.keyboard.press('Escape')
+      else await box.getByRole('button', { name: 'Close', exact: true }).click()
+      await expect(box).toBeHidden()
+      await expect.poll(() => place(page)).toEqual(before)
+    }
+  })
+
+  test('from the front desk: the day, the status chosen, the place on the page and the button are as they were', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 420 })
+    await open(page, '/front-desk', 'Sample Lakshmi Devi')
+    await page.getByRole('button', { name: /^Booked/ }).click()
+    await expect(page.getByRole('button', { name: /^Booked/ })).toHaveClass(/active/)
+    const button = page.getByRole('button', { name: '+ Bill', exact: true }).first()
+    await button.focus()
+    await page.evaluate(() => window.scrollTo(0, 60))
+    const before = await place(page)
+    expect(before.keyboardOn).toBe('+ Bill')
+
+    for (const leave of ['Escape', 'Close'] as const) {
+      await button.press('Enter')
+      const box = page.getByRole('dialog').first()
+      await expect(box.getByRole('tab', { name: 'Add bill' })).toBeVisible()
+      if (leave === 'Escape') await page.keyboard.press('Escape')
+      else await box.getByRole('button', { name: 'Close', exact: true }).click()
+      await expect(box).toBeHidden()
+      await expect.poll(() => place(page)).toEqual(before)
+      await expect(page.getByRole('button', { name: /^Booked/ })).toHaveClass(/active/)
+    }
+  })
+})
+
+test.describe('the front desk calendar with more doctors than fit the screen', () => {
+  const nine = ['Rao', 'Iyer', 'Murthy', 'Kumar', 'Shankar', 'Narayana', 'Nooruddin', 'Gurumurthy', 'Chandra'].map((name, i) => ({ id: i + 2, name: `Dr Sample ${name}`, department: i % 2 ? 'Surgery' : 'Medicine' }))
+  for (const width of [1024, 660]) {
+    test(`says there is more to the side, moves by its arrows, and keeps the times in place, at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      await page.route('**/api/doctors', (route) => route.fulfill({ json: nine }))
+      await open(page, '/front-desk/calendar', 'Tap an empty slot')
+      await installStripShown(page, width)
+      const grid = page.locator('.cal')
+      const time = grid.locator('thead th.cal-time')
+      const last = grid.getByRole('columnheader', { name: /Dr Sample Chandra/ })
+      // Said in words, and by an arrow at the right; none at the left while nothing is hidden there.
+      await expect(page.getByText(/Not all 9 doctors fit this screen/)).toBeVisible()
+      await expect(page.locator('.cal-arrow.after')).toBeVisible()
+      await expect(page.locator('.cal-arrow.before')).toHaveCount(0)
+      await expect(last).not.toBeInViewport()
+      expect(await cutOff(page)).toEqual([])
+      await page.mouse.move(0, 0)
+      await expect(page).toHaveScreenshot(`calendar-${width}.png`)
+
+      // The arrow moves it along; the time column does not move, and an arrow now leads back.
+      const timeAt = (await time.boundingBox())!.x
+      await page.locator('.cal-arrow.after').click()
+      await expect(page.locator('.cal-arrow.before')).toBeVisible()
+      await expect.poll(() => grid.evaluate((el) => el.scrollLeft)).toBeGreaterThan(200)
+      expect(Math.abs((await time.boundingBox())!.x - timeAt)).toBeLessThanOrEqual(1)
+      await expect(grid.getByRole('cell', { name: /^9:00/ }).first()).toBeInViewport()
+      // To the far end: the last doctor is in sight, and the arrow at the right is gone.
+      await grid.evaluate((el) => el.scrollTo({ left: el.scrollWidth }))
+      await expect(last).toBeInViewport()
+      await expect(page.locator('.cal-arrow.after')).toHaveCount(0)
+      // The keyboard reaches it too: it takes the focus and moves with the arrow keys.
+      await grid.focus()
+      await page.keyboard.press('ArrowLeft')
+      await expect.poll(() => grid.evaluate((el) => el.scrollLeft + el.clientWidth < el.scrollWidth - 2)).toBe(true)
+    })
+  }
 })
 
 test.describe('consultations billed with no visit', () => {

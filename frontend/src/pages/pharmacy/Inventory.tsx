@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useLoadOnChange } from '../../loading'
 import { api, shownOnScreen } from '../../api'
@@ -9,6 +9,7 @@ import type { StockBatch } from '../../types'
 import { AddStockPopup, DetailsPopup, QuantityPopup } from './StockEdits'
 import { MedicineLink } from '../../components/MedicineLink'
 import { useGridPane } from '../../listCards'
+import { useFittingPrompt } from '../../fittingWords'
 import { useFreshness } from '../../freshness'
 import { FreshnessNote } from '../../components/FreshnessNote'
 
@@ -35,10 +36,15 @@ const SHOWN: Record<Tab, (b: StockBatch) => boolean> = {
  * Everything on the shelf, batch by batch, with the lists a pharmacist checks before ordering (expiring, low) and the
  * changes made from here: a batch's quantity, its details, and stock that came without an invoice.
  */
+const SEARCH_PROMPTS = ['Medicine, batch or drug inside', 'Medicine, batch or drug', 'Medicine or batch', 'Find'] as const
+
 export function PharmacyInventory() {
   // Narrower than a laptop's list, each batch is a card; wider, the column headings stay in sight down a long list.
   // Read like a sheet: the search, filters and column headings stay in sight, and a wide table scrolls sideways.
   const { tools: toolsBox, pane: paneBox, cards, live } = useGridPane()
+  // Beside the title on a phone the search box is short: its prompt is the longest of these that fits it.
+  const searchBox = useRef<HTMLInputElement>(null)
+  const searchPrompt = useFittingPrompt(searchBox, SEARCH_PROMPTS)
   const { user } = useAuth()
   const canEdit = Boolean(user?.can_run_pharmacy)
   const [query, setQuery] = useState('')
@@ -117,57 +123,83 @@ export function PharmacyInventory() {
       rows.map((b) => [b.medicine?.name, b.medicine?.composition, b.medicine?.type, b.medicine?.manufacturer, b.batch_no, b.expiry, b.units_in_stock, b.units_received, b.medicine_units, b.medicine?.reorder_level, b.units_per_pack, b.pack_price, b.pack_mrp, b.unit_mrp, b.gst_percent, b.invoice?.invoice_no ?? 'Opening stock', b.rack_no, b.box_no]),
     )
 
+  // The parts of the list's heading, arranged one way as a sheet and another as cards (see below).
+  const search = <input ref={searchBox} className="search" type="search" placeholder={searchPrompt} aria-label="Find a medicine, a batch or a drug inside" value={query} onChange={(e) => setQuery(e.target.value)} />
+  const emptyTick = (
+    <label className="check flush">
+      <input type="checkbox" checked={showEmpty} onChange={(e) => setShowEmpty(e.target.checked)} />
+      Show empty batches
+    </label>
+  )
+  const actions = (
+    <>
+      {canEdit && (
+        <button className="btn primary" onClick={() => { setNotice(''); setAdding(true) }}>
+          + Add stock
+        </button>
+      )}
+      <button className="btn ghost" onClick={exportCsv}>
+        Export
+      </button>
+    </>
+  )
+  const summary = (
+    <p className="muted small">
+      <strong className="loads">{medicines}</strong> {medicines === 1 ? 'medicine' : 'medicines'} in <strong className="loads">{stocked.length}</strong> {stocked.length === 1 ? 'batch' : 'batches'} · value at MRP{' '}
+      <strong className="loads">{rupees(Math.round(value))}</strong>
+      {expired > 0 && <> · <span className="pill off">{expired} expired</span></>}
+      {/* What is not on the shelf is not inventory: it lives in the medicines list, with where to order it. */}
+      {zero > 0 && (
+        <>
+          {' '}· {zero} {zero === 1 ? 'medicine has' : 'medicines have'} nothing on the shelf:{' '}
+          <Link className="link" to="/pharmacy/medicines?view=options&show=out">
+            see them, with where to order
+          </Link>
+        </>
+      )}
+    </p>
+  )
+  const filters = (
+    <div className="tabs">
+      {(
+        [
+          ['all', 'All stock', null],
+          ['expiring', 'Expiring in 90 days', expiring],
+          ['low', 'Low stock', lowCount],
+        ] as const
+      ).map(([key, label, count]) => (
+        <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
+          {label}
+          {count !== null && <span>{count}</span>}
+        </button>
+      ))}
+    </div>
+  )
+
   return (
     <>
       <PharmacyTabs />
       <div>
         <section className="card">
-          <div ref={toolsBox} className={cards ? 'list-head' : 'list-head list-tools'}>
+          {/* On a narrow screen the list is cards and the page is long: the title, the search, the buttons and the stock
+              filters stay in sight under the top bar, in as little height as they need; the summary line and the tick
+              for empty batches sit under them and scroll away with the page (live test 2026-12-01). */}
+          <div ref={toolsBox} className={cards ? 'list-head list-tools narrow' : 'list-head list-tools'}>
             <div className="toolbar">
               <h1>Inventory</h1>
-              <input className="search" type="search" placeholder="Medicine, batch or drug inside" value={query} onChange={(e) => setQuery(e.target.value)} />
-              <label className="check flush">
-                <input type="checkbox" checked={showEmpty} onChange={(e) => setShowEmpty(e.target.checked)} />
-                Show empty batches
-              </label>
-              {canEdit && (
-                <button className="btn primary" onClick={() => { setNotice(''); setAdding(true) }}>
-                  + Add stock
-                </button>
-              )}
-              <button className="btn ghost" onClick={exportCsv}>
-                Export
-              </button>
+              {search}
+              {!cards && emptyTick}
+              {actions}
             </div>
-            <p className="muted small">
-              <strong className="loads">{medicines}</strong> {medicines === 1 ? 'medicine' : 'medicines'} in <strong className="loads">{stocked.length}</strong> {stocked.length === 1 ? 'batch' : 'batches'} · value at MRP{' '}
-              <strong className="loads">{rupees(Math.round(value))}</strong>
-              {expired > 0 && <> · <span className="pill off">{expired} expired</span></>}
-              {/* What is not on the shelf is not inventory: it lives in the medicines list, with where to order it. */}
-              {zero > 0 && (
-                <>
-                  {' '}· {zero} {zero === 1 ? 'medicine has' : 'medicines have'} nothing on the shelf:{' '}
-                  <Link className="link" to="/pharmacy/medicines?view=options&show=out">
-                    see them, with where to order
-                  </Link>
-                </>
-              )}
-            </p>
-            <div className="tabs">
-              {(
-                [
-                  ['all', 'All stock', null],
-                  ['expiring', 'Expiring in 90 days', expiring],
-                  ['low', 'Low stock', lowCount],
-                ] as const
-              ).map(([key, label, count]) => (
-                <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
-                  {label}
-                  {count !== null && <span>{count}</span>}
-                </button>
-              ))}
-            </div>
+            {!cards && summary}
+            {filters}
           </div>
+          {cards && (
+            <div className="list-under">
+              {emptyTick}
+              {summary}
+            </div>
+          )}
           {cut && <p className="form-error">Only the first 3,000 batches are shown, so this total and the export are not the whole stock. Type a medicine name to narrow the list.</p>}
           {notice && <p className="notice">{notice}</p>}
           <FreshnessNote fresh={fresh} what="the stock list" onRetry={load} />

@@ -2,13 +2,14 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { api } from '../api'
 import { useAuth } from '../auth'
+import { DeskForPatient } from '../components/DeskForPatient'
 import { AppAccountBox } from '../components/AppAccountBox'
 import { DepositBox } from '../components/DepositBox'
 import { PastRecordsPanel } from '../components/PastRecords'
 import { PatientDocuments } from '../components/PatientDocuments'
 import { PatientDetailsForm } from '../components/PatientDetailsForm'
 import { AttachmentsPanel } from '../components/FrontDeskPanels'
-import { ADMISSION_STATUS, STATUS_LABELS, bedName, careOf, clock, fullName, longDate, nowLocal, rupees, settlement, stampDate } from '../format'
+import { ADMISSION_STATUS, STATUS_LABELS, bedName, careOf, clock, fullName, longDate, nowLocal, rupees, settlement, stampDate, today } from '../format'
 import type { PatientOverview } from '../types'
 import { testLabel } from '../labName'
 import { DoctorLink } from '../components/DoctorLink'
@@ -63,6 +64,8 @@ export function PatientDashboard() {
   // The patient's details are changed here, in a window over this page, and the page then shows them at once.
   const [editing, setEditing] = useState(false)
   const [notice, setNotice] = useState('')
+  // The front desk's work for this patient (a bill, a new appointment), also in a window over this page.
+  const [desk, setDesk] = useState<'bill' | 'book' | null>(null)
 
   const load = useCallback(() => {
     api.get<PatientOverview>(`/patients/${id}/overview`).then((res) => setData(res.data))
@@ -144,6 +147,20 @@ export function PatientDashboard() {
           )}
         </div>
         {notice && <p className="notice">{notice}</p>}
+        {desk && (
+          <DeskForPatient
+            key={desk}
+            patient={brief}
+            start={desk}
+            // Their visit of today, if they have one: what is billed joins it.
+            visit={data.visits.filter((v) => v.scheduled_at.slice(0, 10) === today() && v.status !== 'cancelled').map((v) => ({ id: v.id, doctor: v.doctor }))[0]}
+            onClose={() => setDesk(null)}
+            onChange={(words) => {
+              if (words) setNotice(words)
+              load()
+            }}
+          />
+        )}
         {editing && (
           <PatientDetailsForm
             patient={p}
@@ -188,12 +205,13 @@ export function PatientDashboard() {
           <div className="quick-actions">
             {user?.can_front_desk && (
               <>
-                <Link className="btn primary" to="/front-desk" state={{ book: brief }}>
+                {/* Done in a window over this page, so closing it leaves the person here, where they were. */}
+                <button type="button" className="btn primary" onClick={() => setDesk('book')}>
                   + Appointment
-                </Link>
-                <Link className="btn" to="/front-desk" state={{ bill: { id: p.id, name: p.name, uhid: p.uhid } }}>
+                </button>
+                <button type="button" className="btn" onClick={() => setDesk('bill')}>
                   + Bill services or lab tests
-                </Link>
+                </button>
               </>
             )}
             {user?.can_ipd && !admitted && !p.is_temporary && (

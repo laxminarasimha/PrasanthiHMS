@@ -184,11 +184,18 @@ export function usePostOnPrint(url: string | null) {
   }, [url])
 }
 
-/** Opens the print dialog once, when everything the page needs has arrived. */
+/**
+ * Whether a print page was opened only to be looked at: its address ends in "?view=1". A bill's name pressed on
+ * another screen (a pharmacy bill's line on an IPD bill) opens the bill this way, as it would print, with the Print
+ * button at its top; the print window does not open by itself (live test 2026-12-01: it did, to the person's surprise).
+ */
+export const onlyLooking = () => typeof location !== 'undefined' && new URLSearchParams(location.search).has('view')
+
+/** Opens the print dialog once, when everything the page needs has arrived; never for a page opened only to be looked at. */
 export function useAutoPrint(ready: boolean, delay = 300) {
   const done = useRef(false)
   useEffect(() => {
-    if (!ready || done.current) return
+    if (!ready || done.current || onlyLooking()) return
     done.current = true
     const timer = setTimeout(() => window.print(), delay)
     return () => clearTimeout(timer)

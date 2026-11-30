@@ -160,6 +160,8 @@ const answers: Record<string, unknown> = {
   '/api/me': user,
   '/api/doctors': doctors,
   '/api/appointments': { data: appointments, counts: { ongoing: 1, arrived: 1, booked: 1 } },
+  // The day as the calendar reads it: the hospital's hours and slots, nobody away, the same visits.
+  '/api/appointments/calendar': { settings: { slot_minutes: 15, slot_limit: 0, morning_start: '09:00', morning_end: '13:00', evening_start: '17:00', evening_end: '20:00' }, blocks: [], data: appointments },
   '/api/doctor/queue': queue,
   '/api/lab/orders': labOrders,
   '/api/pharmacy/inventory': { counts: { zero: 3 } },
