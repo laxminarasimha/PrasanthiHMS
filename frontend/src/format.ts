@@ -107,6 +107,11 @@ export const monthStart = () => today().slice(0, 8) + '01'
 /** For timestamps the server sends in universal time (bill and payment creation): shown in the viewer's own time. */
 export const stampTime = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }).toUpperCase()
 export const stampDate = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+/** The day of a saved stamp on this computer's clock, as YYYY-MM-DD: to compare with today(). */
+export const stampDay = (iso: string) => {
+  const d = new Date(iso)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 
 export const STAGE_LABEL = { booked: 'Booked', collected: 'Sample collected', reported: 'Reported', approved: 'Approved' } as const
 export const STAGE_CLASS = { booked: 'status-booked', collected: 'status-arrived', reported: 'status-ongoing', approved: 'ok' } as const

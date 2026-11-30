@@ -24,6 +24,14 @@ async function open(page: Page, path: string, ready: string) {
 }
 
 /**
+ * On a phone-width screen the "Install this app" strip comes a moment after the page. A picture taken before it has
+ * come differs from one taken after (everything under it moves down), so a test that takes one waits for it first.
+ */
+async function installStripShown(page: Page, width: number) {
+  if (width <= 768) await expect(page.getByText('Install this app')).toBeVisible()
+}
+
+/**
  * What is cut off on the screen, in words; empty when everything fits. Looks for the page spilling sideways, and for a
  * heading, button, date or other box, or the words in an empty box (its placeholder) or a dropdown, that do not fit.
  */
@@ -157,11 +165,39 @@ test.describe('at 660px wide', () => {
   })
 })
 
+test.describe('consultations billed with no visit', () => {
+  for (const width of [1280, 660]) {
+    test(`are listed on All bills, each to be made a visit to its doctor, at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      await open(page, '/front-desk/bills?loose=1', 'B000027')
+      await installStripShown(page, width)
+      await expect(page.getByText(/OPD consultation · Dr Sample Rao/)).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Make it a visit' })).toHaveCount(2)
+      // The step is in sight without moving the table sideways, on a narrow screen too.
+      await expect(page.getByRole('button', { name: 'Make it a visit' }).first()).toBeInViewport({ ratio: 1 })
+      expect(await cutOff(page)).toEqual([])
+      await expect(page).toHaveScreenshot(`loose-consultations-${width}.png`)
+
+      // The shared consultation: the desk says which doctor the patient saw.
+      await page.getByRole('button', { name: 'Make it a visit' }).nth(1).click()
+      const box = page.getByRole('dialog', { name: 'Make it a visit' })
+      // The bill's time as the hospital's clock had it.
+      await expect(box.getByText(/billed on 12 Nov 2026 at 11:05 AM with no visit/)).toBeVisible()
+      await box.getByLabel(/^Doctor the patient saw/).selectOption({ label: 'Dr Sample Iyer' })
+      await expect(box.getByRole('button', { name: 'Make it a visit' })).toBeEnabled()
+      expect(await cutOff(page)).toEqual([])
+      await page.mouse.move(0, 0)
+      await expect(page).toHaveScreenshot(`make-visit-${width}.png`)
+    })
+  }
+})
+
 test.describe('the lab’s own order form', () => {
   for (const width of [1280, 660, 380]) {
     test(`a discount is typed beside each ticked test and package, at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 })
       await open(page, '/lab', 'Sample Lakshmi Devi')
+      await installStripShown(page, width)
       await page.getByRole('button', { name: '+ New lab order' }).click()
       const form = page.locator('form.panel')
       await expect(form.getByRole('heading', { name: 'New lab order' })).toBeVisible()
@@ -358,6 +394,7 @@ test.describe('the patient’s window at the front desk', () => {
     test(`a found patient is shown at a glance, and a review is booked in one press, at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 })
       await open(page, '/front-desk', 'Sample Lakshmi Devi')
+      await installStripShown(page, width)
       await page.getByRole('searchbox', { name: 'Find a patient by name, mobile or patient ID' }).fill('Sample V')
       await page.locator('.topbar .picker').getByText('Sample Venkata Ramana Murthy').click()
       const box = page.getByRole('dialog', { name: 'Appointment or bill' })
@@ -368,6 +405,9 @@ test.describe('the patient’s window at the front desk', () => {
       await expect(box.getByText('₹900 due')).toBeVisible()
       expect(await cutOff(page)).toEqual([])
       await page.mouse.move(0, 0)
+      // The page behind the window may have moved by the height of the install strip (picking from the top search);
+      // the picture is taken with it at its top.
+      await page.evaluate(() => window.scrollTo(0, 0))
       await expect(page).toHaveScreenshot(`desk-brief-${width}.png`)
 
       // The review is booked from its line: the form opens with that doctor chosen, and says so.

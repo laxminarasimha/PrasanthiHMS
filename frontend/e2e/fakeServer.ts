@@ -177,6 +177,16 @@ export async function openWithFakeServer(page: Page) {
       const q = (new URL(route.request().url()).searchParams.get('q') ?? '').toLowerCase()
       return route.fulfill({ json: { data: q ? people.filter((p) => p.name.toLowerCase().includes(q)) : [] } })
     }
+    // Consultations billed with no visit, as All bills lists them: one a doctor's own, one the hospital's shared.
+    if (path === '/api/bills' && new URL(route.request().url()).searchParams.get('loose')) {
+      const loose = (id: number, at: string, total: number, paid: number, consultation: unknown, who: number) => ({ id, bill_no: `B0000${id}`, kind: 'other', total, paid, due: total - paid, moved_to_ipd: null, created_at: at, cancelled_at: null, patient: people[who], appointment: null, lab_order: null, consultation })
+      return route.fulfill({
+        json: [
+          loose(27, '2026-11-26T05:10:00.000000Z', 500, 500, { name: 'OPD consultation', amount: 500, doctor: doctors[0] }, 1),
+          loose(22, '2026-11-12T05:35:00.000000Z', 500, 200, { name: 'Consultation', amount: 200, doctor: null }, 3),
+        ],
+      })
+    }
     const brief = path.match(/^\/api\/patients\/(\d+)\/brief$/)
     if (brief) return route.fulfill({ json: briefOf(Number(brief[1])) })
     return route.fulfill({ json: path in answers ? answers[path] : [] })

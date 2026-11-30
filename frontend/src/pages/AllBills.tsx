@@ -11,6 +11,7 @@ import { fullName, rupees, settlement, stampDate, stampTime } from '../format'
 import type { BillKind, Patient, Service } from '../types'
 import { PatientLink } from '../components/PatientLink'
 import { LabOrderLink } from '../components/RecordLinks'
+import { MakeVisit, type LooseBill } from '../components/MakeVisit'
 
 type Row = {
   id: number
@@ -26,27 +27,36 @@ type Row = {
   patient: Pick<Patient, 'id' | 'uhid' | 'name' | 'title' | 'mobile'> | null
   appointment: { doctor: { name: string } | null } | null
   lab_order: { id: number; order_no: string } | null
+  /** Only in the list of consultations billed with no visit: the consultation, and its doctor when it is a doctor's own. */
+  consultation?: LooseBill['consultation']
 }
 
-const KINDS: [BillKind | '', string][] = [['', 'All'], ['appointment', 'Appointments'], ['lab', 'Lab'], ['other', 'Other services']]
+/** "loose" is not a kind of bill: it is the list of consultations billed with no visit, on every date, to be made visits. */
+type Shown = BillKind | '' | 'loose'
+const KINDS: [Shown, string][] = [['', 'All'], ['appointment', 'Appointments'], ['lab', 'Lab'], ['other', 'Other services'], ['loose', 'Consultation, no visit']]
 const KIND_LABEL: Record<BillKind, string> = { appointment: 'Appointment', lab: 'Lab', other: 'Other services' }
 
 /** Every front desk and lab bill in a date range, or found by a search across all dates. */
 export function AllBills() {
   const [from, to, setRange] = useRangeInAddress('today')
   const [query, setQuery] = useState('')
-  const [kind, setKind] = useState<BillKind | ''>('')
+  // Coming from a patient's page, the bill named in the address opens straight away. From the To do screen, the list
+  // of consultations billed with no visit opens (?loose=1), with one of them ready to be made a visit (&make=).
+  const [params] = useSearchParams()
+  const [kind, setKind] = useState<Shown>(params.get('loose') ? 'loose' : '')
   const [dueOnly, setDueOnly] = useState(false)
   const [bills, setBills] = useState<Row[] | null>(null)
   const [services, setServices] = useState<Service[]>([])
-  // Coming from a patient's page, the bill named in the address opens straight away.
-  const [params] = useSearchParams()
   const [open, setOpen] = useState<number | null>(Number(params.get('open')) || null)
-  const searching = query.trim().length >= 2
+  const loose = kind === 'loose'
+  const searching = !loose && query.trim().length >= 2
+  const [making, setMaking] = useState<number | null>(Number(params.get('make')) || null)
+  const toMake = loose && making ? bills?.find((b) => b.id === making && b.consultation) : undefined
 
   const load = useCallback(() => {
-    api.get<Row[]>('/bills', { params: { ...(searching ? { q: query.trim() } : { from, to }), kind: kind || undefined, due: dueOnly ? 1 : undefined } }).then((res) => setBills(res.data))
-  }, [from, to, query, searching, kind, dueOnly])
+    const asked = loose ? { loose: 1 } : { ...(searching ? { q: query.trim() } : { from, to }), kind: kind || undefined, due: dueOnly ? 1 : undefined }
+    api.get<Row[]>('/bills', { params: asked }).then((res) => setBills(res.data))
+  }, [from, to, query, searching, kind, loose, dueOnly])
 
   // At once when the screen opens; after a short pause when a search or filter changes.
   useLoadOnChange(load)
@@ -68,8 +78,8 @@ export function AllBills() {
       <section className="card">
         <div className="toolbar">
           <h1>All bills</h1>
-          {!searching && <DateRange from={from} to={to} onChange={setRange} />}
-          <input className="search" type="search" placeholder="Bill no., patient, mobile or ID" title="Finds bills on every date." value={query} onChange={(e) => setQuery(e.target.value)} />
+          {!searching && !loose && <DateRange from={from} to={to} onChange={setRange} />}
+          {!loose && <input className="search" type="search" placeholder="Bill no., patient, mobile or ID" title="Finds bills on every date." value={query} onChange={(e) => setQuery(e.target.value)} />}
         </div>
         <div className="tabs">
           {KINDS.map(([value, label]) => (
@@ -77,18 +87,25 @@ export function AllBills() {
               {label}
             </button>
           ))}
-          <label className="check flush push">
-            <input type="checkbox" checked={dueOnly} onChange={(e) => setDueOnly(e.target.checked)} />
-            Only bills with money due
-          </label>
+          {!loose && (
+            <label className="check flush push">
+              <input type="checkbox" checked={dueOnly} onChange={(e) => setDueOnly(e.target.checked)} />
+              Only bills with money due
+            </label>
+          )}
         </div>
+        {loose && (
+          <p className="notice warn loose-note">
+            Consultations that were billed as a plain service, on every date. Each is on no doctor’s list and is counted for no one. <strong>Make it a visit</strong> puts it with its doctor on the day it was billed; the bill and its payments stay as they are.
+          </p>
+        )}
         <div className="tiles small">
           <div className="tile"><span>Bills</span><strong>{bills?.length ?? 0}</strong></div>
           <div className="tile"><span>Billed</span><strong>{rupees(sum('total'))}</strong></div>
           <div className="tile"><span>Paid</span><strong>{rupees(sum('paid'))}</strong></div>
           <div className="tile"><span>Due</span><strong className={sum('due') > 0 ? 'due' : ''}>{rupees(sum('due'))}</strong></div>
         </div>
-        {!searching && received?.key === `${from}|${to}` && (
+        {!searching && !loose && received?.key === `${from}|${to}` && (
           <MoneyByMode amounts={received.amounts} title="Money received in these dates, by how it was paid" note="At the front desk and lab, on bills and as deposits, less refunds. It counts money by the day it came in, so it can differ from “Paid”, which is about the bills listed." />
         )}
         <div className="table-wrap">
@@ -139,6 +156,16 @@ export function AllBills() {
                         <>
                           Order <LabOrderLink id={b.lab_order.id}>{b.lab_order.order_no}</LabOrderLink>
                         </>
+                      ) : b.consultation ? (
+                        // The consultation on it, and whose it is when it is a doctor's own. The step that puts it
+                        // right sits here with it, in sight on a narrow screen too.
+                        <>
+                          {b.consultation.name}
+                          {b.consultation.doctor?.name ? ` · ${b.consultation.doctor.name}` : ''}
+                          <button type="button" className="btn ghost small-btn make-visit-btn" onClick={() => setMaking(b.id)} title={`Make bill ${b.bill_no} a visit to its doctor`}>
+                            Make it a visit
+                          </button>
+                        </>
                       ) : (
                         (b.appointment?.doctor?.name ?? '')
                       )}
@@ -156,7 +183,7 @@ export function AllBills() {
               ))}
               {bills && bills.length === 0 && (
                 <tr className="empty">
-                  <td colSpan={7}>{searching ? 'No bills match this search.' : 'No bills in this period.'}</td>
+                  <td colSpan={7}>{loose ? 'No consultation is billed without a visit. Nothing to put right.' : searching ? 'No bills match this search.' : 'No bills in this period.'}</td>
                 </tr>
               )}
             </tbody>
@@ -166,6 +193,7 @@ export function AllBills() {
       </section>
 
       {open && <BillPanel key={open} billId={open} services={services} onClose={() => setOpen(null)} onChange={load} />}
+      {toMake && toMake.consultation && <MakeVisit key={toMake.id} bill={{ ...toMake, consultation: toMake.consultation }} onClose={() => setMaking(null)} onDone={load} />}
     </div>
     </>
   )
