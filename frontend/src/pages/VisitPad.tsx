@@ -99,6 +99,9 @@ export function VisitPad() {
   const [chosenTests, setChosenTests] = useState<number[]>([])
   const [testFilter, setTestFilter] = useState('')
   const [library, setLibrary] = useState<DoctorLibrary | null>(null)
+  // A finished visit opens to be read. Until it locks at midnight the doctor may choose to correct it, which opens
+  // the pad for typing again ("Correct this visit"); saving puts it back to reading.
+  const [correcting, setCorrecting] = useState(false)
   const [naming, setNaming] = useState<{ what: 'group' | 'template'; name: string } | null>(null)
 
   // The vitals as the server last gave them. The desk may enter vitals while this pad is open, so on saving only
@@ -231,6 +234,8 @@ export function VisitPad() {
   const locked = Boolean(visit.locked)
   // The notes themselves can be changed only until the visit locks; forms and the health summary stay open.
   const canWrite = canEdit && !locked
+  // The pad takes typing: an open visit, or a finished one the doctor chose to correct today. Otherwise it is read.
+  const writing = canWrite && (!completed || correcting)
   const set = (key: string) => (value: string) => setForm((f) => ({ ...f, [key]: value }))
   const reloadLibrary = () => api.get<DoctorLibrary>('/doctor/library', { params: { doctor_id: visit.doctor.id } }).then((l) => setLibrary(l.data))
   const phrases = (kind: PhraseKind) => (library && !Array.isArray(library.phrases) ? (library.phrases[kind] ?? []) : [])
@@ -312,8 +317,12 @@ export function VisitPad() {
           ? 'Consultation ended. You can print the prescription now.'
           : how === 'waiting'
             ? 'Saved. The patient is shown as waiting for lab reports; open this visit again when the reports are in.'
-            : 'Draft saved.',
+            : completed
+              ? 'Changes saved. The visit is shown to read again.'
+              : 'Draft saved.',
       )
+      // A correction saved: the finished visit goes back to being read.
+      if (completed && !complete) setCorrecting(false)
       if (complete) {
         api.get<Consultation[]>(`/patients/${res.data.patient.id}/consultations`).then((h) => setHistory(h.data))
         reloadLibrary()
@@ -327,7 +336,7 @@ export function VisitPad() {
 
 
   saveNow.current = () => {
-    if (canWrite && !saving) void save('draft')
+    if (writing && !saving) void save('draft')
   }
 
   const orderTests = async () => {
@@ -534,7 +543,7 @@ export function VisitPad() {
             <textarea rows={2} placeholder="" value={form.diagnosis} onChange={(e) => set('diagnosis')(e.target.value)} />
           </Field>
           <PhraseChips phrases={phrases('diagnosis')} text={form.diagnosis} onPick={set('diagnosis')} />
-          <IcdPicker value={codes} onChange={setCodes} disabled={!canWrite} />
+          <IcdPicker value={codes} onChange={setCodes} disabled={!writing} />
           </>
     ),
     assessment_plan: (
@@ -723,15 +732,20 @@ export function VisitPad() {
               {!completed && visit.appointment.status === 'ongoing' && visit.appointment.awaiting_reports && <span className="pill status-arrived">Waiting for lab reports</span>}
             </div>
             <div className="pad-acts">
-              {canWrite && <span className={`save-state ${unsaved ? 'unsaved' : ''}`}>{saving ? 'Saving…' : unsaved ? 'Not saved yet' : visit.consultation ? 'All saved' : ''}</span>}
+              {writing && <span className={`save-state ${unsaved ? 'unsaved' : ''}`}>{saving ? 'Saving…' : unsaved ? 'Not saved yet' : visit.consultation ? 'All saved' : ''}</span>}
               {visit.consultation && (
                 <a className="btn ghost" href={`/visits/${visit.appointment.id}/print`} target="_blank" rel="noreferrer">
                   Print
                 </a>
               )}
-              {canWrite && (
+              {writing && (
                 <button type="button" className="btn ghost" disabled={saving} onClick={() => save('draft')} title="Ctrl + S">
                   {completed ? 'Save changes' : 'Save draft'}
+                </button>
+              )}
+              {completed && canWrite && !correcting && (
+                <button type="button" className="btn ghost" onClick={() => setCorrecting(true)} title="Finished today: it can be corrected until midnight, then only amendments are added">
+                  Correct this visit
                 </button>
               )}
             </div>
@@ -774,7 +788,8 @@ export function VisitPad() {
             This visit was finished on {longDate(visit.consultation!.completed_at!)} and is locked, so its notes cannot be changed. To correct or add something, write an amendment below; it is kept with the visit, with your name and the date.
           </p>
         )}
-        <fieldset disabled={!canWrite}>
+        {/* Read, not written: the boxes read as text and the buttons that change the visit are put away. */}
+        <fieldset disabled={!writing} className={writing ? '' : 'pad-read'}>
           <div className={`allergy ${form.allergies.trim() ? 'has' : ''}`}>
             <TextField label="Allergies (kept on the patient's record)" placeholder="None known" value={form.allergies} onChange={set('allergies')} error={errors.allergies} />
           </div>
@@ -820,13 +835,17 @@ export function VisitPad() {
           ))}
         </fieldset>
 
-        {canWrite ? (
+        {writing ? (
           <div className="panel-foot row">
             <button className="btn ghost" disabled={saving} onClick={() => save('draft')}>
               {completed ? 'Save changes' : 'Save draft'}
             </button>
             {padEnd}
           </div>
+        ) : completed && canWrite ? (
+          <p className="muted gap-top">
+            This visit is finished. It can be corrected until midnight with “Correct this visit” at the top; after that, only amendments are added.
+          </p>
         ) : (
           !locked && <p className="muted gap-top">You can view this visit but not change it.</p>
         )}

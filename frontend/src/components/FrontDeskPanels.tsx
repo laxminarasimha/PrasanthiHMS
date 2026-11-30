@@ -287,10 +287,10 @@ export function SummaryPanel({ date, onClose }: { date: string; onClose: () => v
               <tr>
                 <th />
                 <th className="num">Billed</th>
-                <th className="num">Collected</th>
+                <th className="num" title="Money taken on these bills; refunds are in the next column">Paid</th>
                 <th className="num">Refunded</th>
                 <th className="num">Bills</th>
-                <th className="num">Outstanding</th>
+                <th className="num">Due</th>
               </tr>
             </thead>
             <tbody>

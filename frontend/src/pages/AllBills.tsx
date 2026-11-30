@@ -99,7 +99,7 @@ export function AllBills() {
                 <th>Bill</th>
                 <th>Patient</th>
                 <th>For</th>
-                <th className="num">Total</th>
+                <th className="num">Billed</th>
                 <th className="num">Paid</th>
                 <th className="num">Due</th>
                 <th />

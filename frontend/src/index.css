@@ -1655,6 +1655,13 @@ td strong { font-weight: 650; }
 .pad-head h1 small { font-size: 0.95rem; font-weight: 500; }
 .save-state { font-size: 0.85rem; color: var(--ok); white-space: nowrap; }
 .save-state.unsaved { color: var(--warn); font-weight: 600; }
+/* A visit read, not written (finished, locked, or open to someone who may not change it): its boxes read as text,
+   with no frames and no hints in empty ones, and the buttons that would change it (add a line, apply a template,
+   phrase chips) are put away. */
+.pad-read input, .pad-read textarea, .pad-read select { border-color: transparent; background: transparent; box-shadow: none; resize: none; color: var(--text); -webkit-text-fill-color: var(--text); opacity: 1; cursor: default; }
+.pad-read ::placeholder { color: transparent; -webkit-text-fill-color: transparent; }
+.pad-read select { appearance: none; -webkit-appearance: none; background-image: none; }
+.pad-read button, .pad-read .pad-tools { display: none; }
 /* The visit's three steps look different: Save draft is plain, Waiting for lab reports is a pause (amber), and
    End consultation is the main step, set a little apart from the other two. */
 .btn.wait { background: var(--accent-soft); border-color: var(--accent-line); color: var(--text); }
