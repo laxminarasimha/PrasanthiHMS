@@ -7,17 +7,27 @@ use App\Models\Admission;
 use App\Models\AdmissionBed;
 use App\Models\AdmissionNote;
 use App\Models\AdmissionPayment;
+use App\Models\AdmissionVital;
 use App\Models\AuditLog;
 use App\Models\Bed;
 use App\Models\DischargeSummary;
 use App\Models\IpdBillTemplate;
+use App\Models\User;
+use App\Support\ChartRound;
+use App\Support\ChartRules;
+use App\Support\DoseSlots;
+use App\Support\Handover;
 use App\Support\MoneyFigures;
+use App\Support\NursingTimes;
+use App\Support\PainScale;
 use App\Support\PhoneNotice;
 use App\Support\StaySummary;
 use App\Support\ReportLinks;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -26,81 +36,310 @@ class IpdRecordsController extends Controller
 {
     // ---- Clinical, nursing and operation notes ----
 
-    public function notes(Admission $admission): JsonResponse
+    /**
+     * GET …/notes: every note of the stay, newest first, a bare list as every older screen and the phone app read it
+     * (Handover::present()). Asked with ?with=handover (the notes' screen), the list comes under `notes`, with the
+     * server's time, what a handover given now would be for (for a login that gives handovers, on a stay still
+     * admitted) and the pain scale a note's figures offer first (for a login that charts).
+     */
+    public function notes(Request $request, Admission $admission): JsonResponse
     {
-        return response()->json($admission->notes()->with('author:id,name')->get());
+        $user = $request->user();
+        if ($request->query('with') !== 'handover') {
+            return response()->json(Handover::present($admission, $user));
+        }
+        $now = CarbonImmutable::instance(now());
+        $settings = NursingTimes::settings();
+        $open = $admission->status === 'admitted';
+
+        return response()->json([
+            'notes' => Handover::present($admission, $user, $now, $settings),
+            'now' => $now->format('Y-m-d H:i'),
+            'handover' => DoseSlots::safely(fn () => Handover::preview($admission, $user, $now, $settings), null),
+            'pain_scale' => $open && $user->chartsIpd() ? DoseSlots::safely(fn () => $this->painScaleOffered($admission, $now), null) : null,
+        ]);
     }
 
+    /**
+     * POST …/notes: a new note. Its time is the one sent, or the server's now when none is (the phone app, and a note
+     * whose observations were taken "now"). A nursing note may also be given as the writer's handover (`handover`), may
+     * record that the patient fell and when (`fell`, `fell_at`, asked of the nurse, never filled in), and, from a login
+     * that charts while the patient is admitted, may chart a round of readings taken now (`round`: T, P, BP, RR, SpO₂
+     * and pain; intake and output stay on the chart's form), written in the same step as the note, all or nothing.
+     * A note that gives a handover, records a fall or charts a round writes its own audit line, never its text.
+     */
     public function storeNote(Request $request, Admission $admission): JsonResponse
     {
-        $data = $this->noteData($request);
-        $admission->notes()->create($data + ['created_by' => $request->user()->id]);
+        $user = $request->user();
+        $now = CarbonImmutable::instance(now());
+        $new = $this->newNote($request, $admission, $user, $now);
 
-        return response()->json($admission->notes()->with('author:id,name')->get(), 201);
+        [$note, $vital] = DB::transaction(function () use ($admission, $user, $new, $now) {
+            $vital = $new['round'] !== null ? ChartRound::write($admission, $user, $new['round'], $new['at'], 'round.') : null;
+            $note = $admission->notes()->make([
+                'kind' => $new['kind'], 'noted_at' => $new['at']->startOfMinute(), 'body' => $new['body'], 'details' => $new['details'], 'created_by' => $user->id,
+            ]);
+            // Each mark set only when there is one, so a plain note saves as it always did.
+            $marks = [];
+            if ($vital !== null) {
+                $marks['admission_vital_id'] = $vital->id;
+            }
+            if ($new['fell_at'] !== null) {
+                $marks['fell_at'] = $new['fell_at'];
+            }
+            if ($new['filing'] !== null) {
+                $marks += ['handover_for' => $new['filing']['for'], 'handover_kind' => $new['filing']['kind'], 'handover_at' => $now];
+            }
+            $note->forceFill($marks)->save();
+
+            return [$note, $vital];
+        });
+        if ($vital !== null || $new['fell_at'] !== null || $new['filing'] !== null) {
+            AuditLog::record('ipd.note_added', $admission->patient_id, $admission, Handover::addedWords($admission, $note, $vital));
+        }
+
+        return response()->json(Handover::present($admission, $user), 201);
     }
 
+    /**
+     * PUT …/notes/{note}: the note's time, text and boxes changed, by anyone who may write notes, as always; its kind
+     * stays. Its handover marks and the round it charted are never changed here (a round is corrected on the chart),
+     * and a note that charted a round may say nothing in words. The fall it records changes only when the change
+     * says so (`fell` sent): a page opened before falls were recorded leaves it as it was. A fall set, moved or
+     * cleared writes its own audit line, before and after.
+     */
     public function updateNote(Request $request, Admission $admission, AdmissionNote $note): JsonResponse
     {
-        abort_unless($note->admission_id === $admission->id, 404);
-        $note->update($this->noteData($request, $note->kind) + ['updated_by' => $request->user()->id]);
+        abort_unless((int) $note->admission_id === (int) $admission->id, 404);
+        $user = $request->user();
+        $now = CarbonImmutable::instance(now());
+        $data = $request->validate([
+            'kind' => ['sometimes', Rule::in(AdmissionNote::KINDS)],
+            'noted_at' => ['required', 'date', 'before_or_equal:'.$now->addMinutes(5)->format('Y-m-d H:i:s')],
+            'body' => ['nullable', 'string', 'max:20000'],
+            'details' => ['nullable', 'array'],
+            'details.*' => ['nullable', 'string', 'max:2000'],
+            'fell' => ['nullable', 'boolean'],
+            'fell_at' => ['nullable', 'date'],
+            'round' => ['prohibited'],
+        ], [
+            'noted_at.before_or_equal' => 'A note cannot be dated in the future.',
+            'round.prohibited' => 'Observations are corrected on the chart: remove the round there and record it again.',
+        ]);
+        $kind = (string) $note->kind;
+        $details = $this->boxes($data, $kind);
+        $body = $data['body'] ?? null;
+        // A note that charted a round says something already: its figures, read from the chart.
+        $charted = $note->admission_vital_id !== null && DoseSlots::safely(fn () => AdmissionVital::query()->whereKey($note->admission_vital_id)->exists(), false);
+        if (! AdmissionNote::hasWords($body, $details) && ! $charted) {
+            throw ValidationException::withMessages(['body' => 'Write something in the note.']);
+        }
+        $fallSent = $request->has('fell') && $request->input('fell') !== null;
+        $before = $note->fell_at !== null ? CarbonImmutable::instance($note->fell_at) : null;
+        $after = $before;
+        if ($fallSent) {
+            $after = filter_var($data['fell'], FILTER_VALIDATE_BOOLEAN) ? $this->fallTime($data, $admission, $kind, $now) : null;
+        }
 
-        return response()->json($admission->notes()->with('author:id,name')->get());
+        $note->fill(['noted_at' => $data['noted_at'], 'body' => $body, 'details' => $details ?: null, 'updated_by' => $user->id]);
+        if ($fallSent) {
+            $note->forceFill(['fell_at' => $after]);
+        }
+        $note->save();
+        if ($before?->format('Y-m-d H:i') !== $after?->format('Y-m-d H:i')) {
+            AuditLog::record('ipd.note_fall_changed', $admission->patient_id, $admission, Handover::fallChangedWords($admission, $note, $before, $after));
+        }
+
+        return response()->json(Handover::present($admission, $user));
     }
 
-    public function destroyNote(Admission $admission, AdmissionNote $note): JsonResponse
+    /**
+     * DELETE …/notes/{note}: removed, by anyone who may write notes, as always. The record of it names the note's kind,
+     * time and author, the handover it was, the fall it recorded and the round it charted (which stays on the chart),
+     * never its text. A handover deleted puts the patient back on "to write".
+     */
+    public function destroyNote(Request $request, Admission $admission, AdmissionNote $note): JsonResponse
     {
-        abort_unless($note->admission_id === $admission->id, 404);
+        abort_unless((int) $note->admission_id === (int) $admission->id, 404);
+        $words = Handover::deletedWords($admission, $note);
         $note->delete();
+        AuditLog::record('ipd.note_deleted', $admission->patient_id, $admission, $words);
 
-        return response()->json($admission->notes()->with('author:id,name')->get());
+        return response()->json(Handover::present($admission, $request->user()));
     }
 
-    // ---- Nursing handovers (each answers "Not built yet" until its part of the nursing chart is built) ----
+    // ---- Nursing handovers: given by the outgoing nurse, taken by the incoming one ----
 
-    /** POST …/notes/{note}/handover: one's own nursing note marked as the handover. */
+    /** POST …/notes/{note}/handover {handover_kind?}: one's own nursing note given as the handover. */
     public function giveHandover(Request $request, Admission $admission, AdmissionNote $note): JsonResponse
     {
-        return response()->json(['message' => 'Not built yet.'], 501);
+        abort_unless((int) $note->admission_id === (int) $admission->id, 404);
+        $data = $request->validate(['handover_kind' => ['nullable', Rule::in(['shift', 'move'])]], ['handover_kind.in' => 'Choose the shift’s handover or the bed move.']);
+        Handover::give($admission, $note, $request->user(), $data['handover_kind'] ?? null, CarbonImmutable::instance(now()), NursingTimes::settings());
+
+        return response()->json(Handover::present($admission, $request->user()));
     }
 
     /** DELETE …/notes/{note}/handover: the mark taken back by the one who gave it, before it is taken. */
     public function takeBackHandover(Request $request, Admission $admission, AdmissionNote $note): JsonResponse
     {
-        return response()->json(['message' => 'Not built yet.'], 501);
+        abort_unless((int) $note->admission_id === (int) $admission->id, 404);
+        Handover::takeBack($note, $request->user());
+
+        return response()->json(Handover::present($admission, $request->user()));
     }
 
     /** POST …/notes/{note}/taken {mark}: the handover taken by the next nurse, as her screen showed it. */
     public function takeHandover(Request $request, Admission $admission, AdmissionNote $note): JsonResponse
     {
-        return response()->json(['message' => 'Not built yet.'], 501);
+        abort_unless((int) $note->admission_id === (int) $admission->id, 404);
+        $data = $request->validate(['mark' => ['required', 'string', 'size:64']], [
+            'mark.required' => 'Read the note again, then press Taken.', 'mark.size' => 'Read the note again, then press Taken.', 'mark.string' => 'Read the note again, then press Taken.',
+        ]);
+        Handover::take($admission, $note, $request->user(), $data['mark'], CarbonImmutable::instance(now()), NursingTimes::settings());
+
+        return response()->json(Handover::present($admission, $request->user()));
     }
 
     /** DELETE …/notes/{note}/taken: a Taken pressed by mistake taken back, by the one who pressed it. */
     public function untakeHandover(Request $request, Admission $admission, AdmissionNote $note): JsonResponse
     {
-        return response()->json(['message' => 'Not built yet.'], 501);
+        abort_unless((int) $note->admission_id === (int) $admission->id, 404);
+        Handover::untake($admission, $note, $request->user(), CarbonImmutable::instance(now()), NursingTimes::settings());
+
+        return response()->json(Handover::present($admission, $request->user()));
     }
 
     /**
-     * @return array<string, mixed>
+     * A new note's fields, checked: its kind, time, text and boxes as before, and on a nursing note the handover tick,
+     * the fall with its time and the round of figures. Every refusal is keyed as the form shows it, all at once.
+     *
+     * @return array{kind: string, at: CarbonImmutable, body: string|null, details: array<string, string>|null, round: array<string, mixed>|null, fell_at: CarbonImmutable|null, filing: array{kind: string, for: CarbonImmutable}|null}
      */
-    private function noteData(Request $request, ?string $kind = null): array
+    private function newNote(Request $request, Admission $admission, User $user, CarbonImmutable $now): array
     {
-        $kind ??= (string) $request->input('kind');
-        $data = $request->validate([
-            'kind' => [$kind && in_array($kind, AdmissionNote::KINDS, true) ? 'sometimes' : 'required', Rule::in(AdmissionNote::KINDS)],
-            'noted_at' => ['required', 'date', 'before_or_equal:'.now()->addMinutes(5)->format('Y-m-d H:i:s')],
+        $round = $request->input('round');
+        $withRound = is_array($round) && $round !== [];
+        // Observations keep the chart's rule for their time: not before the admission, not in the future.
+        $when = $withRound
+            ? array_values(array_diff(ChartRules::when($admission), ['required']))
+            : ['date', 'before_or_equal:'.$now->addMinutes(5)->format('Y-m-d H:i:s')];
+        $rules = [
+            'kind' => ['required', Rule::in(AdmissionNote::KINDS)],
+            'noted_at' => ['nullable', ...$when],
             'body' => ['nullable', 'string', 'max:20000'],
             'details' => ['nullable', 'array'],
             'details.*' => ['nullable', 'string', 'max:2000'],
-        ], ['noted_at.before_or_equal' => 'A note cannot be dated in the future.']);
+            'handover' => ['nullable', 'boolean'],
+            'handover_kind' => ['nullable', Rule::in(['shift', 'move'])],
+            'fell' => ['nullable', 'boolean'],
+            'fell_at' => ['nullable', 'date'],
+            'round' => ['nullable', 'array'],
+        ];
+        $messages = ['noted_at.before_or_equal' => 'A note cannot be dated in the future.', 'handover_kind.in' => 'Choose the shift’s handover or the bed move.'];
+        $attributes = [];
+        if ($withRound) {
+            $rules += ChartRound::rules($admission, 'round.');
+            $messages = ChartRules::whenMessages('noted_at') + $messages + ChartRound::messages('round.');
+            $attributes = ChartRound::attributes('round.');
+        }
+        $data = $request->validate($rules, $messages, $attributes);
 
-        $details = array_filter(array_intersect_key($data['details'] ?? [], array_flip(AdmissionNote::DETAILS[$kind] ?? [])), 'filled');
-        if (blank($data['body'] ?? null) && ! $details) {
-            throw ValidationException::withMessages(['body' => 'Write something in the note.']);
+        $kind = (string) $data['kind'];
+        $nursing = $kind === 'nursing';
+        $body = $data['body'] ?? null;
+        $details = $this->boxes($data, $kind);
+        $problems = [];
+        if ($withRound && ! $nursing) {
+            $problems['round'] = 'Observations go on a nursing note.';
+        } elseif ($withRound && ! $user->chartsIpd()) {
+            $problems['round'] = 'Only those who chart record observations: write them in the note instead.';
+        } elseif ($withRound && $admission->status !== 'admitted') {
+            $problems['round'] = 'This patient is no longer admitted, so the chart is closed: save the note without observations.';
+        }
+        if (! AdmissionNote::hasWords($body, $details) && ! $withRound) {
+            $problems['body'] = 'Write something in the note.';
+        }
+        $giving = filter_var($data['handover'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        if ($giving && ! $nursing) {
+            $problems['handover'] = 'Only a nursing note is given as a handover.';
+        } elseif ($giving && ! $user->onWard()) {
+            $problems['handover'] = 'Handovers are given and taken by the ward’s nurses: save it as a nursing note.';
+        } elseif ($giving && $admission->status !== 'admitted') {
+            $problems['handover'] = 'This patient is no longer admitted: a handover is given only while the patient is in.';
+        }
+        $fellAt = null;
+        if (filter_var($data['fell'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            try {
+                $fellAt = $this->fallTime($data, $admission, $kind, $now);
+            } catch (ValidationException $e) {
+                $problems += array_map(fn ($messages) => $messages[0], $e->errors());
+            }
+        }
+        if ($problems !== []) {
+            throw ValidationException::withMessages($problems);
+        }
+        // Asked last, so a nurse choosing between the shift and the bed move has nothing else left to correct.
+        $filing = $giving ? Handover::filing($admission, $now, NursingTimes::settings(), $data['handover_kind'] ?? null) : null;
+
+        return [
+            'kind' => $kind,
+            'at' => filled($data['noted_at'] ?? null) ? CarbonImmutable::parse($data['noted_at']) : $now,
+            'body' => $body,
+            'details' => $details ?: null,
+            'round' => $withRound && is_array($data['round'] ?? null) ? $data['round'] : null,
+            'fell_at' => $fellAt,
+            'filing' => $filing,
+        ];
+    }
+
+    /**
+     * The boxes kept for a kind of note: only its own, and only those filled in. A nursing note's seven boxes are
+     * still taken, as a page opened before they gave way to the chart's figures sends them.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, string>
+     */
+    private function boxes(array $data, string $kind): array
+    {
+        return array_filter(array_intersect_key($data['details'] ?? [], array_flip(AdmissionNote::DETAILS[$kind] ?? [])), 'filled');
+    }
+
+    /**
+     * The time a nursing note says the patient fell: asked of the nurse, never taken from the note's own time; not
+     * before the admission, not in the future, and not after the patient left.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function fallTime(array $data, Admission $admission, string $kind, CarbonImmutable $now): CarbonImmutable
+    {
+        if ($kind !== 'nursing') {
+            throw ValidationException::withMessages(['fell' => 'A fall is recorded on a nursing note.']);
+        }
+        if (blank($data['fell_at'] ?? null)) {
+            throw ValidationException::withMessages(['fell_at' => 'Enter the time of the fall.']);
+        }
+        $at = CarbonImmutable::parse($data['fell_at'])->startOfMinute();
+        if ($at->gt($now->addMinutes(5))) {
+            throw ValidationException::withMessages(['fell_at' => 'The time of the fall cannot be in the future.']);
+        }
+        if ($at->lt($admission->admitted_at->copy()->startOfMinute())) {
+            throw ValidationException::withMessages(['fell_at' => 'The fall cannot be before the patient was admitted.']);
+        }
+        if ($admission->discharged_at !== null && $at->gt($admission->discharged_at)) {
+            throw ValidationException::withMessages(['fell_at' => 'The fall cannot be after the patient left.']);
         }
 
-        return ['kind' => $kind, 'noted_at' => $data['noted_at'], 'body' => $data['body'] ?? null, 'details' => $details ?: null];
+        return $at;
+    }
+
+    /** The pain scale a note's figures offer first: the one last used on this stay, else the one for the patient's age. */
+    private function painScaleOffered(Admission $admission, CarbonImmutable $now): ?string
+    {
+        $last = AdmissionVital::query()->where('admission_id', $admission->id)->whereIn('pain_scale', AdmissionVital::PAIN_SCALES)
+            ->orderByDesc('recorded_at')->orderByDesc('id')->value('pain_scale');
+
+        return is_string($last) ? $last : PainScale::forStay($admission, $now);
     }
 
     // ---- Discharge summary ----
