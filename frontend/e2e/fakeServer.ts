@@ -132,6 +132,24 @@ const labTests = [
 ]
 const labPackages = [{ id: 5, name: 'Sample Diabetes Check', price: 700, is_active: true, tests: [{ id: 62, name: 'HbA1c', price: 400 }] }]
 
+// A patient at a glance, where an appointment is given: someone within the free days of a consultation, asked back
+// today, with money due and an advance; and someone never seen (the walk-in).
+const briefOf = (patientId: number) =>
+  patientId === 4
+    ? { date: TODAY, days: 15, reviews: [], asked_back: null, on_day: [], last_visits: [], visits: 0, stay: null, outstanding: 0, deposit_balance: 0 }
+    : {
+        date: TODAY, days: 15,
+        reviews: [{ doctor: doctors[0], since: '2026-11-20', until: '2026-12-05' }],
+        asked_back: { doctor: doctors[0], on: TODAY, advised_on: '2026-11-20' },
+        on_day: [],
+        last_visits: [
+          { id: 9, at: '2026-11-20 11:15', doctor: doctors[0], service: 'OPD consultation', status: 'reviewed', is_follow_up: false },
+          { id: 8, at: '2026-11-02 11:15', doctor: doctors[0], service: 'OPD consultation', status: 'reviewed', is_follow_up: false },
+          { id: 7, at: '2026-09-14 10:00', doctor: doctors[1], service: null, status: 'reviewed', is_follow_up: true },
+        ],
+        visits: 6, stay: null, outstanding: 900, deposit_balance: 200,
+      }
+
 const answers: Record<string, unknown> = {
   '/api/front-desk/day-bills': dayBills,
   '/api/services': priceList,
@@ -159,6 +177,8 @@ export async function openWithFakeServer(page: Page) {
       const q = (new URL(route.request().url()).searchParams.get('q') ?? '').toLowerCase()
       return route.fulfill({ json: { data: q ? people.filter((p) => p.name.toLowerCase().includes(q)) : [] } })
     }
+    const brief = path.match(/^\/api\/patients\/(\d+)\/brief$/)
+    if (brief) return route.fulfill({ json: briefOf(Number(brief[1])) })
     return route.fulfill({ json: path in answers ? answers[path] : [] })
   })
   await page.addInitScript(() => localStorage.setItem('hms_token', 'visual-test'))

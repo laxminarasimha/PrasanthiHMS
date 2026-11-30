@@ -354,6 +354,32 @@ test.describe('the patient’s window at the front desk', () => {
     await expect(page.getByRole('dialog', { name: 'New patient' }).getByLabel(/^Name/)).toHaveValue('Sample Newcomer')
   })
 
+  for (const width of [1280, 660]) {
+    test(`a found patient is shown at a glance, and a review is booked in one press, at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      await open(page, '/front-desk', 'Sample Lakshmi Devi')
+      await page.getByRole('searchbox', { name: 'Find a patient by name, mobile or patient ID' }).fill('Sample V')
+      await page.locator('.topbar .picker').getByText('Sample Venkata Ramana Murthy').click()
+      const box = page.getByRole('dialog', { name: 'Appointment or bill' })
+      // Before a doctor is picked: a visit now is a free review with Dr Rao, who asked them back today; the last
+      // visits; the money due and the advance held.
+      await expect(box.getByText('Review (follow-up) with Dr Sample Rao: no charge.')).toBeVisible()
+      await expect(box.getByText('Last visits (6 in all)')).toBeVisible()
+      await expect(box.getByText('₹900 due')).toBeVisible()
+      expect(await cutOff(page)).toEqual([])
+      await page.mouse.move(0, 0)
+      await expect(page).toHaveScreenshot(`desk-brief-${width}.png`)
+
+      // The review is booked from its line: the form opens with that doctor chosen, and says so.
+      await box.getByRole('button', { name: 'Book with Dr Sample Rao' }).click()
+      const form = page.getByRole('dialog', { name: 'New appointment' })
+      await expect(form.getByLabel(/^Doctor/)).toHaveValue('2')
+      await expect(form.getByText('Chosen', { exact: true })).toBeVisible()
+      expect(await cutOff(page)).toEqual([])
+      if (width === 1280) await expect(page).toHaveScreenshot('book-review-1280.png')
+    })
+  }
+
   test('the lab tests link shows how far the lab has got, and the time opens the appointment', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await open(page, '/front-desk', 'Sample Lakshmi Devi')

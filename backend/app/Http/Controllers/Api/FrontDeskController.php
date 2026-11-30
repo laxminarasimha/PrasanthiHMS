@@ -16,6 +16,7 @@ use App\Models\Payment;
 use App\Models\PharmacySale;
 use App\Support\EarlierDay;
 use App\Support\FollowUps;
+use App\Support\FreeFollowUp;
 use App\Support\MoneyFigures;
 use App\Support\PatientPage;
 use Illuminate\Http\JsonResponse;
@@ -231,6 +232,62 @@ class FrontDeskController extends Controller
             'deposit_balance' => PatientDeposit::balance($patient->id),
             'deposits' => PatientDeposit::where('patient_id', $patient->id)->with('receiver:id,name')->latest('id')->limit(50)->get(),
         ] + PatientPage::sections($request->user(), $request, $patient->id, $visits, $admissions));
+    }
+
+    /**
+     * A patient at a glance, for the desk giving them an appointment: is a visit on this day a review (a free follow-up),
+     * and with which doctor; did a doctor ask them to come back; when they last came; whether they are already on the
+     * day's list; and the money that is due or held. Only what the desk needs to book the right visit: no clinical notes.
+     */
+    public function brief(Request $request, Patient $patient): JsonResponse
+    {
+        $day = Carbon::parse($request->validate(['date' => ['nullable', 'date']])['date'] ?? today())->startOfDay();
+        $at = fn (Appointment $a) => Carbon::parse($a->getRawOriginal('scheduled_at'));
+        $doctor = fn (Appointment $a) => ['id' => $a->doctor_id, 'name' => $a->doctor?->name];
+
+        // The patient's visits up to that day, newest first. One only booked earlier, or cancelled, was not a visit.
+        $visits = Appointment::where('patient_id', $patient->id)->where('status', '!=', 'cancelled')->whereDate('scheduled_at', '<=', $day)
+            ->with(['doctor:id,name', 'service:id,name', 'consultation:id,appointment_id,follow_up_on'])
+            ->latest('scheduled_at')->latest('id')->limit(40)->get();
+        $onDay = $visits->filter(fn (Appointment $a) => $at($a)->isSameDay($day))->values();
+        $came = $visits->filter(fn (Appointment $a) => in_array($a->status, ['arrived', 'ongoing', 'reviewed'], true) && $at($a)->lt($day))->values();
+
+        // With which doctors a visit on this day is a free follow-up: decided by the same rule that bills the visit.
+        $days = FreeFollowUp::days();
+        $reviews = $visits->filter(fn (Appointment $a) => $a->doctor_id && $at($a)->gte($day->copy()->subDays($days)))->unique('doctor_id')
+            ->map(function (Appointment $a) use ($patient, $day, $days, $doctor, $at) {
+                $first = FreeFollowUp::of($patient->id, (int) $a->doctor_id, $day);
+
+                return $first ? ['doctor' => $doctor($a), 'since' => $at($first)->toDateString(), 'until' => $at($first)->startOfDay()->addDays($days)->toDateString()] : null;
+            })->filter()->values();
+
+        // The doctor's "come back on": from the last visit the patient came for, so it is advice not yet acted on.
+        // Someone already seen on this day has come back: the advice is acted on.
+        $last = $came->first();
+        $here = $onDay->contains(fn (Appointment $a) => in_array($a->status, ['arrived', 'ongoing', 'reviewed'], true));
+        $asked = $here ? null : $last?->consultation?->follow_up_on;
+        // A stay in a bed since then counts too: its summary may give the date to come back.
+        $stay = Admission::where('patient_id', $patient->id)->with(['doctor:id,name', 'summary:id,admission_id,follow_up_on'])->latest('admitted_at')->first();
+        $stayAfter = $stay && (! $last || $stay->admitted_at->gt($at($last)));
+
+        $bills = Bill::where('patient_id', $patient->id)->whereNull('cancelled_at')->withIpdTransfers()->latest()->limit(50)->get();
+
+        return response()->json([
+            'date' => $day->toDateString(),
+            'days' => $days,
+            'reviews' => $reviews,
+            'asked_back' => $asked && ! $stayAfter ? ['doctor' => $doctor($last), 'on' => Carbon::parse($asked)->toDateString(), 'advised_on' => $at($last)->toDateString()] : null,
+            'on_day' => $onDay->map(fn (Appointment $a) => ['id' => $a->id, 'at' => $at($a)->format('Y-m-d H:i'), 'doctor' => $doctor($a), 'status' => $a->status, 'is_follow_up' => (bool) $a->is_follow_up])->all(),
+            'last_visits' => $came->take(3)->map(fn (Appointment $a) => ['id' => $a->id, 'at' => $at($a)->format('Y-m-d H:i'), 'doctor' => $doctor($a), 'service' => $a->service?->name, 'status' => $a->status, 'is_follow_up' => (bool) $a->is_follow_up])->values()->all(),
+            'visits' => Appointment::where('patient_id', $patient->id)->whereIn('status', ['arrived', 'ongoing', 'reviewed'])->whereDate('scheduled_at', '<', $day)->count(),
+            'stay' => $stayAfter ? [
+                'ipd_no' => $stay->ipd_no, 'doctor' => ['id' => $stay->doctor_id, 'name' => $stay->doctor?->name], 'status' => $stay->status,
+                'admitted_on' => $stay->admitted_at->toDateString(), 'discharged_on' => $stay->discharged_at?->toDateString(),
+                'follow_up_on' => $stay->summary?->follow_up_on?->format('Y-m-d'),
+            ] : null,
+            'outstanding' => round((float) $bills->sum('due'), 2),
+            'deposit_balance' => PatientDeposit::balance($patient->id),
+        ]);
     }
 
     // ---- Attachments (reports and papers the patient brings) ----

@@ -279,6 +279,7 @@ Route::middleware(['auth:sanctum', 'actor:staff', 'limits', 'activity', 'money']
         Route::get('/front-desk/follow-ups', 'followUps');
         Route::get('/front-desk/not-returned', 'notReturned');
         Route::get('/patients/{patient}/overview', 'overview');
+        Route::get('/patients/{patient}/brief', 'brief');
         Route::get('/patients/{patient}/attachments', 'attachments');
         Route::get('/attachments/{attachment}/download', 'download');
 
