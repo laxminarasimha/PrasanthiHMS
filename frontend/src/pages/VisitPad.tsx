@@ -325,19 +325,6 @@ export function VisitPad() {
     }
   }
 
-  // The two ways out of an open visit, at the top of the pad and again at the bottom.
-  const padEnd = !completed && (
-    <>
-      {!(visit.appointment.status === 'ongoing' && visit.appointment.awaiting_reports) && (
-        <button type="button" className="btn ghost" disabled={saving} onClick={() => save('waiting')} title="Save, and show the patient as gone for lab reports">
-          Waiting for lab reports
-        </button>
-      )}
-      <button type="button" className="btn primary" disabled={saving} onClick={() => save('end')} title="Finish the visit, even if nothing is written">
-        End consultation
-      </button>
-    </>
-  )
 
   saveNow.current = () => {
     if (canWrite && !saving) void save('draft')
@@ -372,6 +359,77 @@ export function VisitPad() {
   const padOrder = library?.pad_section_order ?? PAD_ORDER
   const jump = padOrder.filter((key) => PAD_LABELS[key] && (!library?.pad_hidden_sections.includes(key) || written[key]))
   const jumpTo = (key: string) => document.getElementById(`pad-${key}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+
+  /**
+   * Ending a visit is the step that cannot be taken back while the patient is still in the room, so it is asked about
+   * last, naming the patient: what is not written yet, tests whose results have not come, results not typed in, and
+   * what the prescription check found. Nothing here stops the doctor; it only puts it in front of them once.
+   */
+  const endVisit = async () => {
+    const hiddenHere = library?.pad_hidden_sections ?? []
+    const notWritten = ['complaints', 'diagnosis', 'prescription', 'advice', 'follow_up'].filter((key) => !written[key] && !hiddenHere.includes(key)).map((key) => PAD_LABELS[key])
+    // Tests ordered in the week up to this visit whose results have not come: those of this visit, and those the
+    // patient may have come back to show.
+    const day = visit.appointment.scheduled_at.slice(0, 10)
+    const weekBefore = new Date(`${day}T00:00:00`)
+    weekBefore.setDate(weekBefore.getDate() - 7)
+    const from = `${weekBefore.getFullYear()}-${String(weekBefore.getMonth() + 1).padStart(2, '0')}-${String(weekBefore.getDate()).padStart(2, '0')}`
+    const awaited = labOrders
+      .filter((o) => o.ordered_at.slice(0, 10) >= from && o.ordered_at.slice(0, 10) <= day)
+      .flatMap((o) => o.items.filter((item) => !item.reported_at).map((item) => `${testLabel(item)}${o.ordered_at.slice(0, 10) === day ? '' : ` (${longDate(o.ordered_at).slice(0, 6)})`}`))
+    const untyped = investigations.filter((row) => row.name.trim() && !row.result.trim()).map((row) => row.name.trim())
+    const nothingOpen = notWritten.length + awaited.length + untyped.length + warnings.length === 0
+    const yes = await ask({
+      title: `End the consultation for ${visit.patient.name}?`,
+      sub: `${visit.patient.age_label} / ${visit.patient.gender.charAt(0).toUpperCase()} · ${visit.patient.uhid} · ${visit.doctor.name}`,
+      body: (
+        <div className="ready-check">
+          {nothingOpen && <p>Everything on the pad is written and no test is waiting for its result.</p>}
+          {notWritten.length > 0 && (
+            <p>
+              <strong>Not written yet:</strong> {notWritten.join(', ')}.
+            </p>
+          )}
+          {awaited.length > 0 && (
+            <p>
+              <strong>Lab results not in yet:</strong> {awaited.join(', ')}. If the patient will come back with them, choose “Waiting for lab reports” instead.
+            </p>
+          )}
+          {untyped.length > 0 && (
+            <p>
+              <strong>Results with nothing typed in:</strong> {untyped.join(', ')}.
+            </p>
+          )}
+          {warnings.length > 0 && (
+            <p className="due">
+              <strong>Prescription check:</strong> {warnings.map((w) => w.message).join(' ')}
+            </p>
+          )}
+          <p className="muted">What is typed now is saved with it, and the prescription can then be printed.</p>
+        </div>
+      ),
+      yes: 'End consultation',
+      no: 'Go back to the pad',
+      // A warning about the prescription starts the keyboard on going back, as any step that should be read first.
+      danger: warnings.length > 0,
+    })
+    if (yes) void save('end')
+  }
+
+  // The ways out of an open visit, at the top of the pad and again at the bottom: waiting for reports looks like a
+  // pause (amber), ending is the main step and stands apart from the rest.
+  const padEnd = !completed && (
+    <>
+      {!(visit.appointment.status === 'ongoing' && visit.appointment.awaiting_reports) && (
+        <button type="button" className="btn wait" disabled={saving} onClick={() => save('waiting')} title="Save, and show the patient as gone for lab reports: the visit stays open">
+          Waiting for lab reports
+        </button>
+      )}
+      <button type="button" className="btn primary end-visit" disabled={saving} onClick={() => void endVisit()} title="Finish the visit: a last look at what is written comes first">
+        End consultation
+      </button>
+    </>
+  )
 
   const height = Number(form.height_cm) / 100
   const bmi = height > 0 && Number(form.weight_kg) > 0 ? (Number(form.weight_kg) / (height * height)).toFixed(1) : null
