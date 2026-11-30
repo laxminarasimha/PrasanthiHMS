@@ -608,7 +608,7 @@ class IpdInfusionTest extends TestCase
             'dose_id' => $this->bottleOf($tds)->id, 'order_id' => $tds, 'title' => 'IVF Sample NS 500 ml', 'started_at' => '2026-11-29 06:05',
             'rate' => '60 ml/hr', 'stopped_at' => '2026-11-29 11:30', 'stopped_by' => 'Dr Sample Doctor',
         ]], $bed['bottles_stopped']);
-        $this->assertSame(['failed', 'bottles_stopped', 'to_confirm'], array_slice(array_keys($bed), -3));
+        $this->assertSame(['failed', 'bottles_stopped', 'to_confirm', 'nursing'], array_slice(array_keys($bed), -4));
         $this->postJson("{$this->url}/doses/{$this->bottleOf($tds)->id}/end", ['volume_ml' => 300])->assertOk();
         $this->postJson("{$this->url}/doses/{$this->bottleOf($drip)->id}/end")->assertOk();
         $bed = $this->getJson('/api/ipd/ward')->json('beds.0');

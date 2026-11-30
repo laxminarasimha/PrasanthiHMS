@@ -196,14 +196,14 @@ export function IpdMorse({ admissionId, url, write, fromLink, onFallRisk }: Mors
   const other = errors._ ?? errors.admission ?? errors.scored_at
 
   return (
-    <section className="chart-part morse-part" aria-label="Fall risk (Morse)">
+    <section className="chart-part fallrisk-part" aria-label="Fall risk (Morse)">
       <h3>Fall risk (Morse)</h3>
       <FreshnessNote fresh={fresh} what="the fall-risk scores" onRetry={() => void read()} />
       {!scores ? (
         !fresh.failed && <p className="loading">Loading the fall-risk scores…</p>
       ) : (
         <>
-          <div className="morse-latest" ref={place}>
+          <div className="fallrisk-latest" ref={place}>
             {latest ? (
               <p>
                 <span className={`pill ${bandPill(latest.band)}`}>
@@ -215,7 +215,7 @@ export function IpdMorse({ admissionId, url, write, fromLink, onFallRisk }: Mors
             ) : (
               <p className="muted">No fall-risk score yet this stay.</p>
             )}
-            {scores.due && <p className="notice warn morse-due">{scores.due.why}</p>}
+            {scores.due && <p className="notice warn fallrisk-due">{scores.due.why}</p>}
             {canAssess && (
               <button type="button" className="btn primary" onClick={begin} disabled={busy}>
                 Assess now
@@ -229,7 +229,7 @@ export function IpdMorse({ admissionId, url, write, fromLink, onFallRisk }: Mors
             </p>
           )}
           <div ref={listBox} className={`table-wrap ${cards ? 'as-cards' : 'sticky-head'}`}>
-            <table className="fit-table morse-table">
+            <table className="fit-table fallrisk-table">
               <thead>
                 <tr>
                   <th>When</th>
@@ -288,9 +288,9 @@ export function IpdMorse({ admissionId, url, write, fromLink, onFallRisk }: Mors
           // Opened at its first question: its only box to type in, the remarks, is at its foot.
           focus="window"
         >
-          <div className="morse-window">
+          <div className="fallrisk-window">
             {scores.scale.items.map((item) => (
-              <div key={item.key} className="morse-item">
+              <div key={item.key} className="fallrisk-item">
                 <ChoiceChips
                   label={item.label}
                   required
@@ -301,7 +301,7 @@ export function IpdMorse({ admissionId, url, write, fromLink, onFallRisk }: Mors
                   error={errors[`answers.${item.key}`]}
                   disabled={busy}
                 />
-                {scores.hints[item.key] && <small className="muted morse-hint">{scores.hints[item.key]}</small>}
+                {scores.hints[item.key] && <small className="muted fallrisk-hint">{scores.hints[item.key]}</small>}
               </div>
             ))}
             <TextField label="Remarks" maxLength={255} value={draft.remarks} onChange={(remarks) => setDraft((d) => ({ ...d, remarks }))} error={errors.remarks} disabled={busy} />
@@ -311,7 +311,7 @@ export function IpdMorse({ admissionId, url, write, fromLink, onFallRisk }: Mors
                 {other}
               </p>
             )}
-            <div className="morse-foot">
+            <div className="fallrisk-foot">
               <button type="button" className="btn ghost" onClick={() => setAssessing(false)} disabled={busy}>
                 Cancel
               </button>
