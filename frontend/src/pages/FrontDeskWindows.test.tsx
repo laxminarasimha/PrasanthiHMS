@@ -69,6 +69,9 @@ describe('the front desk’s day list', () => {
     escape()
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
+    // A bill prints from its own printer on the row.
+    expect(screen.getByRole('link', { name: 'Print bill B000032' }).getAttribute('href')).toBe('/bills/32/print')
+
     // The lab tests: each with its price and how far the lab has got.
     fireEvent.click(screen.getByRole('button', { name: '2 lab tests' }))
     const lab = await screen.findByRole('dialog', { name: 'Lab tests for Sample Mother' })
@@ -79,11 +82,8 @@ describe('the front desk’s day list', () => {
   })
 })
 
-describe('the front desk’s New appointment and New bill windows', () => {
-  it.each([
-    ['+ New appointment', 'New appointment'],
-    ['+ New bill', 'New bill'],
-  ])('%s: the page behind is out of reach and still, Escape closes it, the keyboard goes back, the filters stay', async (button, title) => {
+describe('the front desk’s New window', () => {
+  it('the page behind is out of reach and still, Escape closes it, the keyboard goes back, the filters stay', async () => {
     render(
       <MemoryRouter initialEntries={['/front-desk?status=arrived&q=Sample']}>
         <FrontDesk />
@@ -96,11 +96,14 @@ describe('the front desk’s New appointment and New bill windows', () => {
     expect(before).toContain('status=arrived')
     expect(before).toContain('q=Sample')
 
-    const opener = screen.getByRole('button', { name: button })
+    const opener = screen.getByRole('button', { name: 'New' })
     opener.focus()
     fireEvent.click(opener)
-    const box = await screen.findByRole('dialog', { name: title })
+    const box = await screen.findByRole('dialog', { name: 'New' })
     expect(box.getAttribute('aria-modal')).toBe('true')
+    // One window for whoever walks up: the patient is found or added, then an appointment or a bill, neither before.
+    expect((within(box).getByRole('button', { name: 'Book an appointment' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((within(box).getByRole('button', { name: 'Make a bill' }) as HTMLButtonElement).disabled).toBe(true)
     // Drawn over the page, not inside it, and the page is inert, hidden from screen readers and does not scroll.
     expect(root.contains(box)).toBe(false)
     expect(root.hasAttribute('inert')).toBe(true)
@@ -110,10 +113,10 @@ describe('the front desk’s New appointment and New bill windows', () => {
     await waitFor(() => expect(box.contains(document.activeElement)).toBe(true))
 
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: title })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New' })).toBeNull())
     expect(root.hasAttribute('inert')).toBe(false)
     expect(document.documentElement.classList.contains('window-open')).toBe(false)
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: button }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New' }))
     // The day list's address, its filters and search, are as they were.
     expect(where()).toBe(before)
   })

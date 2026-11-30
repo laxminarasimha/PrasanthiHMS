@@ -14,7 +14,7 @@ type Props = {
   onChange: (balance: number, history: PatientDeposit[]) => void
 }
 
-const LABEL = { deposit: 'Deposit', used: 'Used', refund: 'Refund' } as const
+const LABEL = { deposit: 'Advance taken', used: 'Used on a bill', refund: 'Given back' } as const
 
 /** A patient's deposit: what is held, and taking more or handing some back. */
 export function DepositBox({ patientId, balance, history, onChange }: Props) {
@@ -43,20 +43,20 @@ export function DepositBox({ patientId, balance, history, onChange }: Props) {
     <div className="deposit-box">
       <div className="row">
         <span className="grow">
-          On deposit <strong className={balance > 0 ? 'settled' : ''}>{rupees(balance)}</strong>
+          Advance held <strong className={balance > 0 ? 'settled' : ''}>{rupees(balance)}</strong>
         </span>
         <button type="button" className="link" onClick={() => setType(type === 'deposit' ? null : 'deposit')}>
-          + Add deposit
+          + Add advance
         </button>
         {balance > 0 && (
           <button type="button" className="link" onClick={() => setType(type === 'refund' ? null : 'refund')}>
-            Refund deposit
+            Give advance back
           </button>
         )}
       </div>
       {type && (
         <form className="row gap-top" onSubmit={save}>
-          <input type="number" min={0} step="0.01" max={type === 'refund' ? balance : undefined} placeholder={type === 'refund' ? 'Amount to hand back ₹' : 'Deposit amount ₹'} value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Amount" autoFocus />
+          <input type="number" min={0} step="0.01" max={type === 'refund' ? balance : undefined} placeholder={type === 'refund' ? 'Amount to hand back ₹' : 'Advance amount ₹'} value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Amount" autoFocus />
           <select value={mode} onChange={(e) => setMode(e.target.value)} aria-label="Mode">
             {PAYMENT_MODES.map((m) => (
               <option key={m.value} value={m.value}>
@@ -65,7 +65,7 @@ export function DepositBox({ patientId, balance, history, onChange }: Props) {
             ))}
           </select>
           <button className="btn primary" disabled={!amount || Number(amount) <= 0}>
-            {type === 'refund' ? 'Refund' : 'Take deposit'}
+            {type === 'refund' ? 'Give back' : 'Take advance'}
           </button>
           {type === 'deposit' && <EarlierDate what="money" value={paidOn} onChange={setPaidOn} />}
         </form>

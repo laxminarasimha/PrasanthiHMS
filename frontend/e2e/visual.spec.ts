@@ -39,6 +39,8 @@ async function cutOff(page: Page): Promise<string[]> {
     if (whole.scrollWidth > whole.clientWidth + 1) problems.push(`the page is ${whole.scrollWidth}px wide in a ${whole.clientWidth}px window`)
 
     for (const el of Array.from(document.querySelectorAll('h1, h2, .btn, .tabs button, input[type=date], input[type=time]'))) {
+      // (A heading kept only for screen readers is one pixel wide on purpose.)
+      if (el.classList.contains('sr-only')) continue
       if (shown(el) && el.scrollWidth > el.clientWidth + 1) problems.push(`cut off: ${name(el)} needs ${el.scrollWidth}px, has ${el.clientWidth}px`)
     }
 
@@ -121,40 +123,36 @@ test.describe('at 660px wide', () => {
     await expect(page).toHaveScreenshot('inventory-660.png')
   })
 
-  for (const [button, title] of [
-    ['+ New appointment', 'New appointment'],
-    ['+ New bill', 'New bill'],
-  ]) {
-    test(`${title}: the page behind is out of reach, the keyboard stays in, Escape closes and the filters stay`, async ({ page }) => {
-      await open(page, '/front-desk?status=arrived', 'Sample Venkata Ramana Murthy')
-      const address = page.url()
-      const opener = page.getByRole('button', { name: button })
-      await opener.click()
-      const box = page.getByRole('dialog', { name: title })
-      await expect(box).toBeVisible()
-      await expect(page.locator('#root')).toHaveAttribute('inert', '')
-      await expect(page).toHaveScreenshot(`${title.toLowerCase().replace(' ', '-')}-660.png`)
+  test('New: the page behind is out of reach, the keyboard stays in, Escape closes and the filters stay', async ({ page }) => {
+    await open(page, '/front-desk?status=arrived', 'Sample Venkata Ramana Murthy')
+    const address = page.url()
+    const opener = page.getByRole('button', { name: 'New', exact: true })
+    await opener.click()
+    const box = page.getByRole('dialog', { name: 'New', exact: true })
+    await expect(box).toBeVisible()
+    await expect(box.getByRole('button', { name: 'Book an appointment' })).toBeDisabled()
+    await expect(page.locator('#root')).toHaveAttribute('inert', '')
+    await expect(page).toHaveScreenshot('new-660.png')
 
-      // Round and round with Tab: the keyboard never leaves the window.
-      for (let i = 0; i < 25; i++) {
-        await page.keyboard.press('Tab')
-        expect(await box.evaluate((el) => el.contains(document.activeElement))).toBe(true)
-      }
-      // A click beside the window, where the filters are behind it, lands on the dark cover: it closes the window and
-      // nothing on the page behind changes.
-      await page.locator('.modal-back').click({ position: { x: 3, y: 300 } })
-      await expect(box).toBeHidden()
-      expect(page.url()).toBe(address)
+    // Round and round with Tab: the keyboard never leaves the window.
+    for (let i = 0; i < 25; i++) {
+      await page.keyboard.press('Tab')
+      expect(await box.evaluate((el) => el.contains(document.activeElement))).toBe(true)
+    }
+    // A click beside the window, where the filters are behind it, lands on the dark cover: it closes the window and
+    // nothing on the page behind changes.
+    await page.locator('.modal-back').click({ position: { x: 3, y: 300 } })
+    await expect(box).toBeHidden()
+    expect(page.url()).toBe(address)
 
-      await opener.click()
-      await expect(box).toBeVisible()
-      await page.keyboard.press('Escape')
-      await expect(box).toBeHidden()
-      await expect(page.locator('#root')).not.toHaveAttribute('inert', '')
-      await expect(opener).toBeFocused()
-      expect(page.url()).toBe(address)
-    })
-  }
+    await opener.click()
+    await expect(box).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(box).toBeHidden()
+    await expect(page.locator('#root')).not.toHaveAttribute('inert', '')
+    await expect(opener).toBeFocused()
+    expect(page.url()).toBe(address)
+  })
 })
 
 test.describe('the patient’s window at the front desk', () => {
@@ -163,12 +161,16 @@ test.describe('the patient’s window at the front desk', () => {
   test('opens from the name on a laptop: the bill beside the day’s bills, and a tab for each of the patient’s lists', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await open(page, '/front-desk', 'Sample Lakshmi Devi')
-    await page.getByRole('button', { name: 'Sample Lakshmi Devi' }).click()
+    // The day list itself on a laptop: one bar, a printer on each bill, More in the middle with its dot.
+    await expect(page.getByRole('link', { name: 'Print bill B000031' })).toBeVisible()
+    await expect(page).toHaveScreenshot('front-desk-1280.png')
+    await page.getByRole('button', { name: 'Sample Lakshmi Devi', exact: true }).click()
     const box = page.getByRole('dialog', { name: 'Sample Lakshmi Devi' })
-    await expect(box.getByText('B000033', { exact: true })).toBeVisible()
-    await expect(box.getByRole('button', { name: 'Collect payment' })).toBeVisible()
-    // Adding to the bill and the day's bills sit side by side.
-    const [left, right] = [await box.locator('.work-part').boundingBox(), await box.locator('.day-part').boundingBox()]
+    await expect(box.getByText('B000033', { exact: true }).first()).toBeVisible()
+    await expect(box.getByRole('button', { name: 'Collect ₹900' })).toBeVisible()
+    await expect(box.getByRole('button', { name: 'Use ₹200 of the advance' })).toBeVisible()
+    // The day's lines with the box that adds to them, and their summary, sit side by side.
+    const [left, right] = [await box.locator('.work-side').boundingBox(), await box.locator('.day-part').boundingBox()]
     expect((right?.x ?? 0) - (left?.x ?? 0)).toBeGreaterThan(300)
     expect(await cutOff(page)).toEqual([])
     await expect(page).toHaveScreenshot('patient-window-1280.png')
@@ -178,11 +180,14 @@ test.describe('the patient’s window at the front desk', () => {
     await tabOf(page, 'Payments').click()
     await expect(box.getByText('UPI 1234')).toBeVisible()
     await tabOf(page, 'Visits').click()
+    await expect(box.getByText('Dr Sample Rao').first()).toBeVisible()
+    await box.getByRole('button', { name: /^All/ }).click()
     await expect(box.getByText('Sample viral fever')).toBeVisible()
     await tabOf(page, 'Lab').click()
     await expect(box.getByText('L000041')).toBeVisible()
     await tabOf(page, 'Profile').click()
-    await expect(box.getByText('Penicillin')).toBeVisible()
+    await expect(box.getByRole('button', { name: /^Save/ })).toBeVisible()
+    await expect(box.getByLabel(/^Mobile/).first()).toHaveValue('9000000001')
     expect(await cutOff(page)).toEqual([])
     await page.keyboard.press('Escape')
     await expect(box).toBeHidden()
@@ -191,14 +196,14 @@ test.describe('the patient’s window at the front desk', () => {
   test('fits a 660px window: the tabs stay in reach and the two parts stack', async ({ page }) => {
     await page.setViewportSize(NARROW)
     await open(page, '/front-desk', 'Sample Lakshmi Devi')
-    await page.getByRole('button', { name: 'Sample Lakshmi Devi' }).click()
+    await page.getByRole('button', { name: 'Sample Lakshmi Devi', exact: true }).click()
     const box = page.getByRole('dialog', { name: 'Sample Lakshmi Devi' })
-    await expect(box.getByText('B000033', { exact: true })).toBeVisible()
-    const [left, right] = [await box.locator('.work-part').boundingBox(), await box.locator('.day-part').boundingBox()]
+    await expect(box.getByText('B000033', { exact: true }).first()).toBeVisible()
+    const [left, right] = [await box.locator('.work-side').boundingBox(), await box.locator('.day-part').boundingBox()]
     expect(right?.y ?? 0).toBeGreaterThan((left?.y ?? 0) + 40)
     expect(await cutOff(page)).toEqual([])
-    await tabOf(page, 'Profile').click()
-    await expect(box.getByText('Penicillin')).toBeVisible()
+    await tabOf(page, 'Visits').click()
+    await expect(box.getByText('Dr Sample Rao').first()).toBeVisible()
     await expect(page).toHaveScreenshot('patient-window-660.png')
   })
 

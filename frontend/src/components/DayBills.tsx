@@ -1,254 +1,262 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { api, fieldErrors } from '../api'
+import { useAuth } from '../auth'
 import { PAYMENT_MODES, longDate, modeLabel, rupees, settlement, stampTime, today } from '../format'
+import { askText } from '../questions'
+import { useSendOnce } from '../sendOnce'
 import type { BillKind } from '../types'
+import type { Day, DayBill } from './dayBillsData'
 import { SelectField, TextField } from './Field'
-import { PatientLink } from './PatientLink'
+import { Icon } from './Icon'
 import { useBillingPreferences } from './useBillingPreferences'
 import { EarlierDate } from './EarlierDate'
 import { earlier } from '../earlierDay'
-import { Popup } from './Popup'
-
-type DayBill = {
-  id: number
-  bill_no: string
-  kind: BillKind
-  order_no: string | null
-  created_at: string
-  appointment_id: number | null
-  doctor: string | null
-  subtotal: number
-  discount: number
-  tax: number
-  total: number
-  paid: number
-  due: number
-  moved_to_ipd: number
-  cancelled_at: string | null
-  cancel_reason: string | null
-  items: { id: number; description: string; quantity: number; unit_price: number; discount: number; amount: number }[]
-  payments: { type: 'payment' | 'refund'; mode: string; amount: number }[]
-}
-type Day = { date: string; patient: { id: number; uhid: string; title: string | null; name: string; gender: string; age_label: string; mobile: string }; bills: DayBill[]; total: number; paid: number; due: number }
-
-type Props = {
-  patient: { id: number; name: string; uhid: string }
-  date: string
-  onClose: () => void
-  /** Called after money is taken, so the day list behind can refresh its amounts. */
-  onChange: () => void
-  /** Opens one bill by itself: to discount it, refund it or change its lines. */
-  onOpenBill: (billId: number) => void
-  /** Goes on to add services or lab tests for this patient. Not needed as a part: the adding is beside it. */
-  onAdd?: () => void
-  /**
-   * "part" draws the bills alone, with no window around them: in the patient's window they sit beside the box that
-   * adds services and tests, as the day's summary with its one payment.
-   */
-  as?: 'popup' | 'part'
-  /** A number that changes when something was added beside this, so the bills are read again. */
-  refresh?: number
-}
 
 const KIND: Record<BillKind, string> = { appointment: 'Consultation and services', lab: 'Lab tests', other: 'Other services' }
 
 /**
- * Everything billed to one patient on one day, in one window: the consultation, each lot of lab tests and any
- * other services, with what each came to and what is still owed. One payment settles all of it.
+ * The bills given to the patient on the day, line by line under each bill's number: what the desk reads back to the
+ * patient. A bill made by mistake is cancelled here by someone allowed to; "Open" is for a discount, a refund or a
+ * change to its lines.
  */
-export function DayBills({ patient, date, onClose, onChange, onOpenBill, onAdd, as = 'popup', refresh = 0 }: Props) {
+export function DayLines({ day, patientName, onOpenBill, onChange }: { day: Day; patientName: string; onOpenBill: (billId: number) => void; onChange: () => void }) {
+  const { user } = useAuth()
+  const [busy, once] = useSendOnce()
+  const [error, setError] = useState('')
+
+  const cancel = async (b: DayBill) => {
+    // The money already paid goes back the way it came, said in the question; another way is chosen on the bill itself.
+    const paidBy = b.payments.find((p) => p.type === 'payment' && p.mode !== 'deposit' && p.mode !== 'insurance')?.mode ?? 'cash'
+    const refund = b.paid > 0 ? ` The ${rupees(b.paid)} already paid is given back by ${modeLabel(paidBy)}.` : ''
+    const reason = await askText({
+      title: `Cancel bill ${b.bill_no}?`,
+      sub: `${patientName} · ${KIND[b.kind]} · ${rupees(b.total)}`,
+      body: `It stays on record as cancelled and counts for nothing.${refund}${b.kind === 'lab' ? ' Its lab order goes with it.' : ''} This cannot be undone.`,
+      label: 'Why is it cancelled?',
+      min: 3,
+      yes: b.paid > 0 ? `Cancel bill and refund ${rupees(b.paid)}` : 'Cancel bill',
+      no: 'Keep the bill',
+      danger: true,
+    })
+    if (!reason) return
+    setError('')
+    await once(() =>
+      api
+        .post(`/bills/${b.id}/cancel`, { reason, ...(b.paid > 0 ? { refund_mode: paidBy } : {}) })
+        .then(onChange)
+        .catch((err) => setError(Object.values(fieldErrors(err))[0] ?? 'The bill was not cancelled. Open it and try there.')),
+    )
+  }
+
+  if (day.bills.length === 0) return <p className="muted day-lines-none">Nothing has been billed on {longDate(day.date)} yet. Add the first service or lab test below.</p>
+  // The number each bill's first line carries, counting on from the live bills before it.
+  const starts = day.bills.map((_, at) => day.bills.slice(0, at).reduce((sum, b) => sum + (b.cancelled_at ? 0 : b.items.length), 0))
+  return (
+    <div className="table-wrap day-lines">
+      {error && <div className="form-error">{error}</div>}
+      <table className="compact">
+        <thead>
+          <tr>
+            <th className="num">#</th>
+            <th>Service or test</th>
+            <th className="num">Qty</th>
+            <th className="num">Price</th>
+            <th className="num">Disc.</th>
+            <th className="num">Amount</th>
+          </tr>
+        </thead>
+        {day.bills.map((b, at) => (
+          <tbody key={b.id} className={b.cancelled_at ? 'cancelled' : ''}>
+            <tr className="static day-lines-bill">
+              <td colSpan={6}>
+                <span className="day-lines-head">
+                  <strong>{KIND[b.kind]}</strong>
+                  <small className="muted">
+                    <span className="mono">{b.bill_no}</span>
+                    {b.order_no ? ` · ${b.order_no}` : ''} · {stampTime(b.created_at)}
+                  </small>
+                  <span className={`pill ${b.cancelled_at ? 'status-cancelled' : b.due > 0 ? 'owed' : 'ok'}`}>{b.cancelled_at ? 'Cancelled' : settlement(b.due, b.moved_to_ipd, b.total)}</span>
+                  <span className="day-lines-acts">
+                    <a className="icon-btn" href={`/bills/${b.id}/print`} target="_blank" rel="noreferrer" title={`Print bill ${b.bill_no}`} aria-label={`Print bill ${b.bill_no}`}>
+                      <Icon name="print" />
+                    </a>
+                    <button type="button" className="link" onClick={() => onOpenBill(b.id)} title="Open this bill by itself: a discount, a refund, or a change to its lines">
+                      Open
+                    </button>
+                    {!b.cancelled_at && user?.can_delete_bills && (
+                      <button type="button" className="link danger" disabled={busy} onClick={() => void cancel(b)} title={`Cancel bill ${b.bill_no}: for a bill made by mistake`}>
+                        Cancel bill
+                      </button>
+                    )}
+                  </span>
+                </span>
+                {b.cancelled_at && <small className="muted block">Cancelled: {b.cancel_reason}</small>}
+              </td>
+            </tr>
+            {!b.cancelled_at &&
+              b.items.map((i, line) => (
+                <tr key={i.id} className="static">
+                  <td className="num muted">{starts[at] + line + 1}</td>
+                  <td className="wrap">{i.description}</td>
+                  <td className="num">{i.quantity}</td>
+                  <td className="num">{rupees(i.unit_price)}</td>
+                  <td className="num">{i.discount > 0 ? rupees(i.discount) : ''}</td>
+                  <td className="num">{rupees(i.amount)}</td>
+                </tr>
+              ))}
+          </tbody>
+        ))}
+      </table>
+    </div>
+  )
+}
+
+type SummaryProps = {
+  day: Day
+  patient: { id: number; name: string }
+  /** Called after money is taken or the advance is used, so both halves and the list behind are read again. */
+  onChange: () => void
+}
+
+/**
+ * The day's bills in sum, beside their lines: each bill's amount, what they come to, what is paid and what is due,
+ * one payment for all that is due (or the patient's advance put against it), and one sheet with all of them.
+ */
+export function DaySummary({ day, patient, onChange }: SummaryProps) {
   const prefs = useBillingPreferences()
-  const [day, setDay] = useState<Day | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [amount, setAmount] = useState('')
+  const [busy, once] = useSendOnce()
+  const [typed, setTyped] = useState<string | null>(null)
+  const amount = typed ?? (day.due > 0 ? String(day.due) : '')
   const [chosenMode, setMode] = useState<string | null>(null)
   const mode = chosenMode ?? prefs.default_payment_mode
   const [reference, setReference] = useState('')
   // Money for an old bill is today's unless the desk says it was taken on an earlier day.
   const [paidOn, setPaidOn] = useState(today)
 
-  const load = useCallback(
-    () =>
-      api
-        .get<Day>('/front-desk/day-bills', { params: { patient_id: patient.id, date } })
-        .then((res) => {
-          setDay(res.data)
-          setAmount(res.data.due > 0 ? String(res.data.due) : '')
-        })
-        .catch((err) => setError(Object.values(fieldErrors(err))[0] ?? 'Could not load the bills. Close this and try again.')),
-    [patient.id, date],
-  )
-  useEffect(() => {
-    void load()
-  }, [load, refresh])
+  const live = day.bills.filter((b) => !b.cancelled_at)
+  const owing = live.filter((b) => b.due > 0)
+  const sum = (pick: (b: DayBill) => number) => Math.round(live.reduce((s, b) => s + pick(b), 0) * 100) / 100
+  const refunded = sum((b) => b.payments.filter((p) => p.type === 'refund').reduce((s, p) => s + p.amount, 0))
+  const fromAdvance = Math.min(day.deposit_balance, day.due)
 
-  const owing = day?.bills.filter((b) => b.due > 0) ?? []
-  const live = day?.bills.filter((b) => !b.cancelled_at) ?? []
-  const collect = async (e: FormEvent) => {
+  const done = (words: string) => {
+    setNotice(words)
+    setTyped(null)
+    setReference('')
+    onChange()
+  }
+  const failed = (err: unknown) => setError(Object.values(fieldErrors(err))[0] ?? 'The payment was not saved. Check the bills and try again.')
+  const collect = (e: FormEvent) => {
     e.preventDefault()
-    setBusy(true)
     setError('')
     setNotice('')
-    try {
-      await api.post('/front-desk/collect', { patient_id: patient.id, bill_ids: owing.map((b) => b.id), amount, mode, reference: reference || null, paid_on: earlier(paidOn) })
-      setPaidOn(today())
-      setNotice(`${rupees(Number(amount))} received by ${modeLabel(mode)}${owing.length > 1 ? `, shared over ${owing.length} bills` : ''}.`)
-      setReference('')
-      await load()
-      onChange()
-    } catch (err) {
-      setError(Object.values(fieldErrors(err))[0] ?? 'The payment was not saved. Check the bills and try again.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const printAll = live.length > 0 && (
-    <a className="btn" href={`/front-desk/patients/${patient.id}/bills/${date}/print`} target="_blank" rel="noreferrer" title="One sheet with all of today's bills for this patient">
-      {live.length === 1 ? 'Print this bill' : `Print all ${live.length} bills`}
-    </a>
-  )
-  const body = (
-    <>
-      {!day && !error && <p className="loading">Loading the bills…</p>}
-      {day && (
-        <>
-          <div className="tiles small">
-            <div className="tile">
-              <span>Billed</span>
-              <strong>{rupees(day.total)}</strong>
-            </div>
-            <div className="tile">
-              <span>Paid</span>
-              <strong className="settled">{rupees(day.paid)}</strong>
-            </div>
-            <div className="tile">
-              <span>Still due</span>
-              <strong className={day.due > 0 ? 'due' : ''}>{rupees(day.due)}</strong>
-            </div>
-          </div>
-
-          {day.bills.length === 0 && <p className="muted">Nothing has been billed to this patient on this day yet.</p>}
-          {day.bills.map((b) => (
-            <section key={b.id} className={`day-bill ${b.cancelled_at ? 'cancelled' : ''}`}>
-              <header>
-                <div>
-                  <strong>{KIND[b.kind]}</strong>
-                  <small className="muted block">
-                    <span className="mono">{b.bill_no}</span>
-                    {b.order_no ? ` · ${b.order_no}` : ''} · {stampTime(b.created_at)}
-                    {b.doctor ? ` · ${b.doctor}` : ''}
-                  </small>
-                </div>
-                <span className={`pill ${b.cancelled_at ? 'status-cancelled' : b.due > 0 ? 'owed' : 'ok'}`}>{b.cancelled_at ? 'Cancelled' : settlement(b.due, b.moved_to_ipd, b.total)}</span>
-                <span className="row">
-                  <button type="button" className="link" onClick={() => onOpenBill(b.id)} title="Open this bill by itself: discount, refund, or change its lines">
-                    Open
-                  </button>
-                  <a className="link" href={`/bills/${b.id}/print`} target="_blank" rel="noreferrer" title={`Prints bill ${b.bill_no} on its own`}>
-                    Print {b.bill_no}
-                  </a>
-                </span>
-              </header>
-              <table className="compact">
-                <tbody>
-                  {b.items.map((i) => (
-                    <tr key={i.id} className="static">
-                      <td className="wrap">{i.description}</td>
-                      <td className="num muted">{i.quantity !== 1 ? `${i.quantity} × ${rupees(i.unit_price)}` : ''}</td>
-                      <td className="num">{rupees(i.amount)}</td>
-                    </tr>
-                  ))}
-                  {b.items.length === 0 && (
-                    <tr className="empty">
-                      <td colSpan={3}>Nothing on this bill yet.</td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-              {b.cancelled_at && <p className="day-bill-foot">Cancelled: {b.cancel_reason}</p>}
-              <p className="day-bill-foot" hidden={Boolean(b.cancelled_at)}>
-                {b.discount > 0 && <span>Discount {rupees(b.discount)}</span>}
-                <span>
-                  Total <b>{rupees(b.total)}</b>
-                </span>
-                <span>
-                  Paid {rupees(b.paid)}
-                  {b.payments.length > 0 ? ` (${[...new Set(b.payments.filter((p) => p.type === 'payment').map((p) => modeLabel(p.mode)))].join(', ')})` : ''}
-                </span>
-                {b.due > 0 && <span className="due">Due {rupees(b.due)}</span>}
-              </p>
-            </section>
-          ))}
-
-          {notice && <p className="notice">{notice}</p>}
-          {error && <div className="form-error">{error}</div>}
-
-          {owing.length > 0 && (
-            <form onSubmit={collect} className="day-collect">
-              <h3>
-                Collect {rupees(day.due)} for {owing.length === 1 ? 'the unpaid bill' : `all ${owing.length} unpaid bills`}
-              </h3>
-              <div className="grid three">
-                <TextField label="Amount (₹)" required type="number" value={amount} onChange={setAmount} />
-                <SelectField label="Mode" required value={mode} onChange={setMode} options={PAYMENT_MODES} />
-                <TextField label="Reference" value={reference} onChange={setReference} placeholder="optional" />
-              </div>
-              <EarlierDate what="money" value={paidOn} onChange={setPaidOn} />
-              <div className="panel-foot">
-                <span className="muted small grow">A part payment is put against the bills in the order shown. Each bill keeps its own receipt.</span>
-                <button className="btn primary" disabled={busy || !(Number(amount) > 0)}>
-                  {busy ? 'Saving…' : 'Collect payment'}
-                </button>
-              </div>
-            </form>
-          )}
-        </>
-      )}
-      {!day && error && <div className="form-error">{error}</div>}
-    </>
-  )
-
-  if (as === 'part') {
-    return (
-      <div className="day-part">
-        <div className="day-part-head">
-          <h3>Bills of {longDate(date)}</h3>
-          {printAll}
-        </div>
-        {body}
-      </div>
+    void once(() =>
+      api
+        .post('/front-desk/collect', { patient_id: patient.id, bill_ids: owing.map((b) => b.id), amount, mode, reference: reference || null, paid_on: earlier(paidOn) })
+        .then(() => {
+          setPaidOn(today())
+          done(`${rupees(Number(amount))} received by ${modeLabel(mode)}${owing.length > 1 ? `, shared over ${owing.length} bills` : ''}.`)
+        })
+        .catch(failed),
     )
   }
-  return (
-    // Read from the top: the payment box at the foot does not take the keyboard on opening.
-    <Popup
-      size="wide"
-      focus="window"
-      onClose={onClose}
-      title={
-        <>
-          Bills for{' '}
-          <PatientLink id={patient.id} bills>
-            {patient.name}
-          </PatientLink>
-        </>
+  /** The advance the patient left is put against the unpaid bills, in the order shown, as far as it goes. */
+  const useAdvance = () => {
+    setError('')
+    setNotice('')
+    void once(async () => {
+      let left = fromAdvance
+      try {
+        for (const b of owing) {
+          const part = Math.min(left, b.due)
+          if (part <= 0) break
+          await api.post(`/bills/${b.id}/use-deposit`, { amount: part })
+          left = Math.round((left - part) * 100) / 100
+        }
+        done(`${rupees(fromAdvance)} of the advance was put against ${owing.length === 1 ? 'the bill' : 'the bills'}.`)
+      } catch (err) {
+        failed(err)
+        onChange()
       }
-      sub={`${patient.uhid} · ${longDate(date)}${day ? ` · ${live.length} ${live.length === 1 ? 'bill' : 'bills'}` : ''}`}
-      actions={
-        <>
-          {onAdd && (
-            <button type="button" className="btn primary" onClick={onAdd}>
-              + Add services or lab tests
+    })
+  }
+
+  return (
+    <div className="day-part">
+      <div className="day-part-head">
+        <h3>Summary · {longDate(day.date)}</h3>
+        {live.length > 0 && (
+          <a className="btn" href={`/front-desk/patients/${patient.id}/bills/${day.date}/print`} target="_blank" rel="noreferrer" title="One sheet with all of this day's bills for this patient">
+            <Icon name="print" /> {live.length === 1 ? 'Print' : `Print all ${live.length}`}
+          </a>
+        )}
+      </div>
+
+      <ul className="day-sum-bills">
+        {live.map((b) => (
+          <li key={b.id}>
+            <span>
+              {KIND[b.kind]} <small className="muted mono">{b.bill_no}</small>
+            </span>
+            <strong className={b.due > 0 ? 'due' : 'settled'}>{rupees(b.total)}</strong>
+            <a className="icon-btn" href={`/bills/${b.id}/print`} target="_blank" rel="noreferrer" title={`Print bill ${b.bill_no}`} aria-label={`Print bill ${b.bill_no} from the summary`}>
+              <Icon name="print" />
+            </a>
+          </li>
+        ))}
+        {live.length === 0 && <li className="muted">No bills on this day.</li>}
+      </ul>
+      <dl className="day-sum">
+        <div>
+          <dt>Billed</dt>
+          <dd>{rupees(sum((b) => b.total))}</dd>
+        </div>
+        {sum((b) => b.discount) > 0 && (
+          <div>
+            <dt>Discount in it</dt>
+            <dd>− {rupees(sum((b) => b.discount))}</dd>
+          </div>
+        )}
+        <div>
+          <dt>Paid</dt>
+          <dd className="settled">{rupees(sum((b) => b.paid))}</dd>
+        </div>
+        {refunded > 0 && (
+          <div>
+            <dt>Refunded</dt>
+            <dd>{rupees(refunded)}</dd>
+          </div>
+        )}
+        <div className="total">
+          <dt>Due</dt>
+          <dd className={day.due > 0 ? 'due' : 'settled'}>{rupees(day.due)}</dd>
+        </div>
+      </dl>
+
+      {notice && <p className="notice">{notice}</p>}
+      {error && <div className="form-error">{error}</div>}
+
+      {owing.length > 0 && (
+        <form onSubmit={collect} className="day-collect">
+          <div className="grid three">
+            <TextField label="Amount (₹)" required type="number" value={amount} onChange={setTyped} />
+            <SelectField label="Mode" required value={mode} onChange={setMode} options={PAYMENT_MODES} />
+            <TextField label="Reference" value={reference} onChange={setReference} placeholder="optional" />
+          </div>
+          <EarlierDate what="money" value={paidOn} onChange={setPaidOn} />
+          <button className="btn primary wide-btn" disabled={busy || !(Number(amount) > 0)}>
+            {busy ? 'Saving…' : `Collect ${Number(amount) > 0 ? rupees(Number(amount)) : 'payment'}`}
+          </button>
+          {fromAdvance > 0 && (
+            <button type="button" className="btn ghost wide-btn" disabled={busy} onClick={useAdvance} title="Put the advance the patient left against these bills">
+              Use {rupees(fromAdvance)} of the advance
             </button>
           )}
-          {printAll}
-        </>
-      }
-    >
-      {body}
-    </Popup>
+          {owing.length > 1 && <small className="muted block">One payment, shared over the {owing.length} unpaid bills in the order shown.</small>}
+        </form>
+      )}
+    </div>
   )
 }
