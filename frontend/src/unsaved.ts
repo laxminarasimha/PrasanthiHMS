@@ -62,19 +62,6 @@ export function leaveThen(action: () => void) {
   })
 }
 
-/**
- * The same question answered at once, in the browser's own box, for a screen that still needs a yes or no on the spot
- * (the IPD notes' Cancel, until it moves to leaveThen). True if there is nothing to lose, or the person agrees to lose it.
- */
-export function canLeave(): boolean {
-  if (!warning) return true
-  if (window.confirm(warning)) {
-    warning = null
-    return true
-  }
-  return false
-}
-
 // Closing the tab or reloading the page: the browser shows its own "leave site?" question.
 window.addEventListener('beforeunload', (e) => {
   if (warning) e.preventDefault()

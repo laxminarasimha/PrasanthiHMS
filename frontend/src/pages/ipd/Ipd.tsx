@@ -16,6 +16,7 @@ import { ChoiceChips } from '../../components/ChoiceChips'
 import { ReferredBy } from '../../components/ReferredBy'
 import { useNotice } from '../../notices'
 import { AttendantFields, PaymentChoice } from './AdmissionFields'
+import { ask } from '../../questions'
 import {
   ADDRESS_NEEDED,
   LANGUAGES,
@@ -197,7 +198,7 @@ export function Ipd() {
   }
 
   const notComing = async (a: AdmitAdvice) => {
-    if (!window.confirm(`${a.patient.name} is not coming in for admission? This takes them off the list. The doctor's note stays on the visit.`)) return
+    if (!(await ask({ title: `${a.patient.name} is not coming in for admission?`, body: 'This takes them off the list of patients to admit. The doctor’s note stays on the visit.', yes: 'Take them off the list', no: 'Keep them on it', danger: true }))) return
     await api.put(`/ipd/advised/${a.id}/not-coming`)
     load()
   }

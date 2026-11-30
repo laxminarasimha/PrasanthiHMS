@@ -8,6 +8,7 @@ import type { Bed, IpdService } from '../../types'
 import { IpdBillTemplates } from './IpdBillTemplates'
 import { IpdBedCharging } from './IpdBedCharging'
 import { IpdMarTimes } from './IpdMarTimes'
+import { ask } from '../../questions'
 
 const blankBed = { ward: '', room: '', bed_no: '', daily_charge: '', day_care_charge: '', is_active: true }
 const blankService = { name: '', category: '', price: '', is_active: true }
@@ -60,7 +61,7 @@ export function IpdSetup() {
 
   // Only for a bed set up by mistake: the server refuses one that patients have stayed in.
   const deleteBed = async () => {
-    if (!editing?.id || !window.confirm(`Delete bed ${bed.ward} ${bed.bed_no}?\n\nThis removes it for good.`)) return
+    if (!editing?.id || !(await ask({ title: `Delete bed ${bed.ward} ${bed.bed_no}?`, body: 'This removes it for good. Only for a bed set up by mistake: one patients have stayed in cannot be deleted.', yes: 'Delete the bed', no: 'Keep it', danger: true }))) return
     try {
       await api.delete(`/ipd/beds/${editing.id}`)
       setNotice('Bed deleted.')

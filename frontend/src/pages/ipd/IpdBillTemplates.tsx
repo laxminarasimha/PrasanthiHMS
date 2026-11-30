@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, fieldErrors } from '../../api'
 import { rupees } from '../../format'
 import type { IpdBillTemplate, IpdService } from '../../types'
+import { ask } from '../../questions'
 
 type Row = { ipd_service_id: string; quantity: string }
 type Draft = { id: number | null; name: string; rows: Row[] }
@@ -38,7 +39,7 @@ export function IpdBillTemplates({ services }: { services: IpdService[] }) {
     }
   }
   const remove = async (t: IpdBillTemplate) => {
-    if (!window.confirm(`Delete the template "${t.name}"?`)) return
+    if (!(await ask({ title: `Delete the template “${t.name}”?`, body: 'Bills it was used on keep their lines.', yes: 'Delete the template', no: 'Keep it', danger: true }))) return
     await api.delete(`/ipd/templates/${t.id}`)
     load()
   }

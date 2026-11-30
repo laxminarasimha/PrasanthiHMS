@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { api } from '../../api'
 import { LabOrderForm } from '../../components/LabOrderForm'
 import { clock, longDate } from '../../format'
@@ -127,25 +126,21 @@ export function IpdInvestigations({ admission, canOrder, onOrdered }: Props) {
         <ResultsTable chart={chart} />
       )}
 
-      {ordering &&
-        choices &&
-        createPortal(
-          <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && setOrdering(false)}>
-            <LabOrderForm
-              tests={choices.tests}
-              packages={choices.packages}
-              admission={{ id: admission.id, ipdNo: admission.ipd_no, patient: admission.patient, doctor: admission.doctor.name }}
-              onClose={() => setOrdering(false)}
-              onCreated={(order) => {
-                setOrdering(false)
-                setNotice(`${order.order_no} sent to the lab and added to the IPD bill.`)
-                load()
-                onOrdered()
-              }}
-            />
-          </div>,
-          document.body,
-        )}
+      {/* The app's own window (components/Popup.tsx): Escape, a click outside, the keyboard kept inside it. */}
+      {ordering && choices && (
+        <LabOrderForm
+          tests={choices.tests}
+          packages={choices.packages}
+          admission={{ id: admission.id, ipdNo: admission.ipd_no, patient: admission.patient, doctor: admission.doctor.name }}
+          onClose={() => setOrdering(false)}
+          onCreated={(order) => {
+            setOrdering(false)
+            setNotice(`${order.order_no} sent to the lab and added to the IPD bill.`)
+            load()
+            onOrdered()
+          }}
+        />
+      )}
     </>
   )
 }

@@ -5,6 +5,7 @@ import { useUnsaved } from '../../unsaved'
 import { MedicineRows, emptyMedicine, filledMedicines } from '../../components/MedicineRows'
 import { clock, longDate, today } from '../../format'
 import type { DischargeSummary, PrescribedMedicine } from '../../types'
+import { ask } from '../../questions'
 
 export const SUMMARY_PARTS: { key: keyof DischargeSummary & string; label: string; hint?: string; rows?: number }[] = [
   { key: 'diagnosis', label: 'Final diagnosis', rows: 2 },
@@ -281,8 +282,9 @@ export function IpdSummary({ admissionId, canEdit, canApprove, dischargedOn, doc
             className={approved ? 'btn ghost' : 'btn primary'}
             disabled={saving || dirty}
             title={dirty ? 'Save the summary first' : ''}
-            onClick={() => {
-              if (!approved && missing.length > 0 && !window.confirm(`Still empty: ${missing.map((m) => m.label).join(', ')}.\n\nApprove the summary anyway?`)) return
+            onClick={async () => {
+              // Approving locks the summary: with parts still empty it is asked first, starting on going back.
+              if (!approved && missing.length > 0 && !(await ask({ title: 'Approve the discharge summary with parts still empty?', body: `Still empty: ${missing.map((m) => m.label).join(', ')}. Once approved, the summary is locked.`, yes: 'Approve with parts empty', no: 'Go back and fill them', danger: true }))) return
               run(api.post(`${url}/approve`, { approved: !approved }), approved ? 'Approval withdrawn; the summary can be changed again.' : 'Summary approved and locked.')
             }}
           >

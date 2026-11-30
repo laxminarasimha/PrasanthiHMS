@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { api, fieldErrors } from '../../api'
-import { canLeave, useUnsaved } from '../../unsaved'
+import { leaveThen, useUnsaved } from '../../unsaved'
 import { clock, longDate, nowLocal, today } from '../../format'
 import type { AdmissionNote, NoteKind } from '../../types'
 import { NOTE_DETAILS, NOTE_KINDS } from './noteWords'
+import { ask } from '../../questions'
 
 const TAG_CLASS: Record<NoteKind, string> = { clinical: 'status-ongoing', nursing: 'ok', ot: 'status-arrived' }
 const SOAP = 'S: \nO: \nA: \nP: '
@@ -64,7 +65,7 @@ export function IpdNotes({ admissionId, canEdit }: { admissionId: number; canEdi
     }
   }
   const remove = async (note: AdmissionNote) => {
-    if (!window.confirm('Delete this note?')) return
+    if (!(await ask({ title: 'Delete this note?', body: note.body ? (note.body.length > 120 ? `${note.body.slice(0, 120)}…` : note.body) : undefined, yes: 'Delete the note', no: 'Keep it', danger: true }))) return
     setNotes((await api.delete<AdmissionNote[]>(`${url}/${note.id}`)).data)
   }
   const start = (next: NoteKind) => {
@@ -129,7 +130,7 @@ export function IpdNotes({ admissionId, canEdit }: { admissionId: number; canEdi
           {error && <p className="form-error">{error}</p>}
           <div className="panel-foot row">
             <span className="muted small grow">Ctrl + Enter saves</span>
-            <button type="button" className="btn ghost" onClick={() => canLeave() && setDraft(null)}>
+            <button type="button" className="btn ghost" onClick={() => leaveThen(() => setDraft(null))}>
               Cancel
             </button>
             <button className="btn primary" disabled={saving}>
