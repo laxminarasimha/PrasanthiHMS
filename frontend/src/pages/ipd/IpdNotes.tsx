@@ -214,8 +214,9 @@ export function IpdNotes({
   const arrived = useLocation().key
   const namedNote = Number(params.get('note')) || null
   const namedWrite = params.get('write') === 'handover'
-  const [link, setLink] = useState(() => ({ at: arrived, note: namedNote, write: namedWrite, seq: namedNote || namedWrite ? 1 : 0 }))
-  if (link.at !== arrived && (namedNote || namedWrite)) setLink({ at: arrived, note: namedNote, write: namedWrite, seq: link.seq + 1 })
+  // `late`: the link came while the tab was open, after the list was first asked for.
+  const [link, setLink] = useState(() => ({ at: arrived, note: namedNote, write: namedWrite, seq: namedNote || namedWrite ? 1 : 0, late: false }))
+  if (link.at !== arrived && (namedNote || namedWrite)) setLink({ at: arrived, note: namedNote, write: namedWrite, seq: link.seq + 1, late: true })
   useEffect(() => {
     if (!params.has('note') && !params.has('write')) return
     setParams(
@@ -249,7 +250,7 @@ export function IpdNotes({
     handled.current = link.seq
     if (link.write && canEdit) leaveThen(() => openHandover(true))
     // A note named after the list was read (given a moment ago on another phone) is read for.
-    if (link.note && link.seq > 1) void read()
+    if (link.note && link.late) void read()
   }, [link, canEdit, openHandover, read])
   // The named note brought into the middle of the screen once it is there, once for each link.
   const landed = useRef(0)

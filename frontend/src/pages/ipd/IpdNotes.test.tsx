@@ -153,6 +153,18 @@ describe('links from To do and the Ward view', () => {
     await waitFor(() => expect(screen.getByTestId('address').textContent).toBe('?tab=notes'))
   })
 
+  it('reads the list again for a note named by the first link that comes while the tab is open', async () => {
+    window.HTMLElement.prototype.scrollIntoView = vi.fn()
+    get.mockResolvedValue(look([note({ id: 1 })]))
+    show()
+    expect(await screen.findByText('Sample: settled, comfortable.')).toBeTruthy()
+    const reads = get.mock.calls.length
+    get.mockResolvedValue(look([given({ id: 3, noted_at: '2026-11-30 19:39' }), note({ id: 1 })]))
+    act(() => goTo?.('/ipd/5?tab=notes&note=3'))
+    await waitFor(() => expect(card(3)?.className).toContain('asked'))
+    expect(get.mock.calls.length).toBeGreaterThan(reads)
+  })
+
   it('opens the handover form from ?write=handover with its text first and the cursor in it, and saves no time of its own', async () => {
     window.HTMLElement.prototype.scrollIntoView = vi.fn()
     get.mockResolvedValue(look([]))
