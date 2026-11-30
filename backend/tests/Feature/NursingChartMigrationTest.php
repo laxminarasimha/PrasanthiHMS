@@ -49,7 +49,7 @@ class NursingChartMigrationTest extends TestCase
         'admission_fluids' => ['admission_vital_id', 'admission_dose_id'],
         'admission_orders' => ['infusion', 'insulin'],
         'admission_doses' => ['rate', 'ended_at', 'ended_by', 'ended_entered_at', 'volume_ml', 'admission_vital_id'],
-        'admission_notes' => ['handover_for', 'handover_kind', 'handover_at', 'taken_by', 'taken_at', 'taken_mark', 'admission_vital_id', 'fell_at'],
+        'admission_notes' => ['handover_for', 'handover_kind', 'handover_at', 'taken_by', 'taken_at', 'taken_mark', 'admission_vital_id', 'fell_at', 'fell_noted_at'],
         'admissions' => ['reopened_at', 'dm_item_id'],
     ];
 

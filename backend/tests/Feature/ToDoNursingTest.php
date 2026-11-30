@@ -490,6 +490,60 @@ class ToDoNursingTest extends TestCase
         $this->assertNull($this->rowOf($this->line('fall_risk', at: '2026-12-01 08:59'), $night));
     }
 
+    public function test_a_fall_ticked_on_an_earlier_note_after_the_last_score_makes_the_score_due_from_when_it_was_ticked(): void
+    {
+        $stay = $this->stay($this->bed('General Ward', '5'), 'Sample Late Tick');
+        $notes = "/api/ipd/admissions/{$stay->id}/notes";
+        $scores = "/api/ipd/admissions/{$stay->id}/chart/scores";
+        $answers = fn (string $falls) => ['falls' => $falls, 'secondary' => 'no', 'aid' => 'none', 'iv' => 'no', 'gait' => 'normal', 'mental' => 'oriented'];
+        Sanctum::actingAs($this->nurse);
+        // 7:15 AM: the night nurse's note, nothing about a fall yet; 7:30 AM: the daily score, History of falls No.
+        $this->travelTo('2026-11-30 07:15');
+        $this->postJson($notes, ['kind' => 'nursing', 'noted_at' => '2026-11-30 07:15', 'body' => 'Sample: quiet night.'])->assertCreated();
+        $note = AdmissionNote::query()->latest('id')->firstOrFail();
+        $this->travelTo('2026-11-30 07:30');
+        $this->postJson($scores, ['answers' => $answers('no')])->assertCreated();
+        // 7:45 AM: her 7:15 note is changed to record that the patient fell at 2:40 AM.
+        $this->travelTo('2026-11-30 07:45');
+        $this->putJson("{$notes}/{$note->id}", ['noted_at' => '2026-11-30 07:15', 'body' => 'Sample: fell at 2:40 AM, no injury seen.', 'fell' => true, 'fell_at' => '2026-11-30 02:40'])->assertOk();
+
+        // Due again from when the fall was put on record, not when its note was first written, and pressing at once.
+        $line = $this->line('fall_risk', at: '2026-11-30 09:00');
+        $this->assertSame('Due again: fell at 2:40 AM (recorded 7:45 AM, after the last score)', $this->rowOf($line, $stay));
+        $this->assertTrue($line['urgent']);
+        Sanctum::actingAs($this->nurse);
+        $ward = collect($this->getJson('/api/ipd/ward')->assertOk()->json('beds'))->firstWhere('admission_id', $stay->id)['nursing']['fall_risk'];
+        $this->assertSame(['fall', '2026-11-30 07:45', '2026-11-30 07:45'], [$ward['occasion'], $ward['due_from'], $ward['urgent_from']]);
+        // The next score is filed under the fall, and the row goes.
+        $this->postJson($scores, ['answers' => $answers('yes')])->assertCreated();
+        $this->assertSame('fall', AdmissionScore::query()->where('admission_id', $stay->id)->latest('id')->value('occasion'));
+        $this->assertNull($this->rowOf($this->line('fall_risk'), $stay));
+    }
+
+    public function test_a_fall_recorded_again_on_a_later_note_is_one_fall_and_not_asked_again_once_a_score_counted_it(): void
+    {
+        $stay = $this->stay($this->bed('General Ward', '6'), 'Sample Fell Once');
+        $notes = "/api/ipd/admissions/{$stay->id}/notes";
+        $scores = "/api/ipd/admissions/{$stay->id}/chart/scores";
+        $fell = fn (string $at, string $words) => ['kind' => 'nursing', 'noted_at' => $at, 'body' => $words, 'fell' => true, 'fell_at' => '2026-11-30 02:40'];
+        Sanctum::actingAs($this->nurse);
+        // 3:00 AM: a note records that the patient fell at 2:40 AM; 7:30 AM: the score counts it, filed under the fall.
+        $this->travelTo('2026-11-30 03:00');
+        $this->postJson($notes, $fell('2026-11-30 03:00', 'Sample: found on the floor.'))->assertCreated();
+        $this->travelTo('2026-11-30 07:30');
+        $this->postJson($scores, ['answers' => ['falls' => 'yes', 'secondary' => 'no', 'aid' => 'none', 'iv' => 'no', 'gait' => 'normal', 'mental' => 'oriented']])->assertCreated();
+        $this->assertSame('fall', AdmissionScore::query()->where('admission_id', $stay->id)->latest('id')->value('occasion'));
+        // 7:45 AM: another note records the same fall.
+        $this->travelTo('2026-11-30 07:45');
+        $this->postJson($notes, $fell('2026-11-30 07:45', 'Sample: fell at 2:40 AM, no injury seen.'))->assertCreated();
+
+        // On record since 3:00 AM, and counted: nothing is due until the daily score.
+        $this->assertNull($this->rowOf($this->line('fall_risk', at: '2026-11-30 09:00'), $stay));
+        Sanctum::actingAs($this->nurse);
+        $this->assertNull($this->getJson($scores)->assertOk()->json('due'));
+        $this->assertSame('Due again: last scored yesterday at 7:30 AM (daily)', $this->rowOf($this->line('fall_risk', at: '2026-12-01 07:30'), $stay));
+    }
+
     public function test_the_doubled_bed_rows_from_before_29_november_are_no_move(): void
     {
         $bed = $this->bed('General Ward', '6');

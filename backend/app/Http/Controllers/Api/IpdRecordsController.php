@@ -85,7 +85,8 @@ class IpdRecordsController extends Controller
                 $marks['admission_vital_id'] = $vital->id;
             }
             if ($new['fell_at'] !== null) {
-                $marks['fell_at'] = $new['fell_at'];
+                // The fall, and when it was put on record: now.
+                $marks += ['fell_at' => $new['fell_at'], 'fell_noted_at' => $now];
             }
             if ($new['filing'] !== null) {
                 $marks += ['handover_for' => $new['filing']['for'], 'handover_kind' => $new['filing']['kind'], 'handover_at' => $now];
@@ -151,6 +152,11 @@ class IpdRecordsController extends Controller
             $held->fill(['noted_at' => $data['noted_at'], 'body' => $body, 'details' => $details ?: null, 'updated_by' => $user->id]);
             if ($fallSent) {
                 $held->forceFill(['fell_at' => $after]);
+                // When the fall was put on record: now, for a fall this change records; kept when only its time is
+                // corrected; gone with the fall.
+                if ($after === null || $before === null) {
+                    $held->forceFill(['fell_noted_at' => $after === null ? null : $now]);
+                }
             }
             $held->save();
 

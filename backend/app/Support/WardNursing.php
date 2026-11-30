@@ -354,9 +354,10 @@ final class WardNursing
     }
 
     /**
-     * Each stay's recorded falls (a nursing note's "Patient fell", at the fall's own time, with when its note was
-     * written: a fall is often written up hours after it) and its operation notes (by the time each note gives), oldest
-     * first.
+     * Each stay's recorded falls (a nursing note's "Patient fell", at the fall's own time, with when it was put on
+     * record: a fall is often written up hours after it, or ticked later on a note written before) and its operation
+     * notes (by the time each note gives), oldest first. A fall recorded on more than one note (the same stay, the same
+     * minute) is one fall, on record from the first.
      *
      * @param  list<int>  $ids
      * @return array{falls: array<int, list<array{at: CarbonImmutable, written: CarbonImmutable|null}>>, operations: array<int, list<CarbonImmutable>>}
@@ -366,13 +367,22 @@ final class WardNursing
         $t = 'admission_notes';
         $rows = AdmissionNote::query()->whereIn("{$t}.admission_id", $ids)
             ->where(fn (Builder $q) => $q->whereNotNull("{$t}.fell_at")->orWhere("{$t}.kind", 'ot'))
-            ->get(["{$t}.id", "{$t}.admission_id", "{$t}.kind", "{$t}.noted_at", "{$t}.fell_at", "{$t}.created_at"]);
+            ->get(["{$t}.id", "{$t}.admission_id", "{$t}.kind", "{$t}.noted_at", "{$t}.fell_at", "{$t}.fell_noted_at", "{$t}.created_at"]);
         $falls = [];
         $operations = [];
         foreach ($rows as $note) {
             if ($note->fell_at !== null) {
-                // When the note was written, never when its words were last saved: mending a note does not record its fall again.
-                $falls[(int) $note->admission_id][] = ['at' => CarbonImmutable::instance($note->fell_at), 'written' => self::moment($note->created_at)];
+                $at = CarbonImmutable::instance($note->fell_at);
+                // When the fall was put on record, or, for one recorded before that was kept, when its note was written;
+                // never when the note's words were last saved: mending a note does not record its fall again.
+                $written = self::moment($note->fell_noted_at) ?? self::moment($note->created_at);
+                $stay = (int) $note->admission_id;
+                $first = $falls[$stay][self::minute($at)] ?? null;
+                // Recorded again on another note, it is the same fall, on record from the first record (one with no time
+                // counts as first: nothing says it came later).
+                if ($first === null || ($first['written'] !== null && ($written === null || $written->lt($first['written'])))) {
+                    $falls[$stay][self::minute($at)] = ['at' => $at, 'written' => $written];
+                }
             }
             if ($note->kind === 'ot' && $note->noted_at !== null) {
                 $operations[(int) $note->admission_id][] = CarbonImmutable::instance($note->noted_at);
@@ -547,8 +557,8 @@ final class WardNursing
             }
         }
         // A fall since the last score (or, with none, since the stay began) makes it due at once, and pressing. So does a
-        // fall timed before the last score but written up after that score was entered, which the score could not count:
-        // due, and pressing, from when it was written (the note's own entry, never a later change of its words).
+        // fall timed before the last score but put on record after that score was entered, which the score could not
+        // count: due, and pressing, from when it was put on record (never a later change of its note's words).
         $entered = $score instanceof AdmissionScore ? (self::moment($score->created_at) ?? $scoredAt) : null;
         foreach ($fall['falls'][$id] ?? [] as ['at' => $at, 'written' => $written]) {
             if (self::after($at, $anchor ?? $start, $now)) {

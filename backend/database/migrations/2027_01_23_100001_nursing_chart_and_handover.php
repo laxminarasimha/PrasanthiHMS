@@ -11,8 +11,8 @@ use Illuminate\Support\Facades\Schema;
  * fluid, or a medicine run in) and be marked insulin. A dose that is a bottle may carry its rate, when it finished and
  * who recorded that, the volume that went in, and, for insulin, the sugar reading it was decided on; a bottle's rate
  * changes are entries of their own. A nursing note may be marked as a handover and taken by the next nurse, may record
- * a fall, and may say which round it charted. A case keeps when it was last reopened, and which condition of the
- * health summary is the diabetes. A fall-risk score (Morse) is a record of its own.
+ * a fall and when that was put on record, and may say which round it charted. A case keeps when it was last reopened,
+ * and which condition of the health summary is the diabetes. A fall-risk score (Morse) is a record of its own.
  *
  * Structure only: every new column is empty for what was written before, and empty always means "from before the
  * nursing chart", never "no" or "nil". People are named by id with no foreign key on the old tables, as before.
@@ -64,7 +64,7 @@ return new class extends Migration
 
         // A handover: which one it is for (the 8 PM handover, or the minute a handover at another time was marked),
         // its kind (shift, other, move), when it was marked; who took it, when, and what the note said then. The
-        // round a note charted, and a fall it records.
+        // round a note charted, and a fall it records, with when the fall was put on record (the server's clock).
         $add('admission_notes', 'handover_for', fn (Blueprint $t) => $t->dateTime('handover_for')->nullable());
         $add('admission_notes', 'handover_kind', fn (Blueprint $t) => $t->string('handover_kind', 10)->nullable());
         $add('admission_notes', 'handover_at', fn (Blueprint $t) => $t->dateTime('handover_at')->nullable());
@@ -75,6 +75,7 @@ return new class extends Migration
         $add('admission_notes', 'admission_vital_id', fn (Blueprint $t) => $t->unsignedBigInteger('admission_vital_id')->nullable());
         $index('admission_notes', ['admission_vital_id']);
         $add('admission_notes', 'fell_at', fn (Blueprint $t) => $t->dateTime('fell_at')->nullable());
+        $add('admission_notes', 'fell_noted_at', fn (Blueprint $t) => $t->dateTime('fell_noted_at')->nullable());
         $index('admission_notes', ['admission_id', 'handover_for']);
 
         // When the case was last reopened (the server's clock), and the condition someone chose as the diabetes.
@@ -138,7 +139,7 @@ return new class extends Migration
         $dropIndex('admission_notes', ['admission_id', 'handover_for']);
         $dropIndex('admission_notes', ['admission_vital_id']);
         $dropIndex('admission_notes', ['taken_by']);
-        foreach (['fell_at', 'admission_vital_id', 'taken_mark', 'taken_at', 'taken_by', 'handover_at', 'handover_kind', 'handover_for'] as $column) {
+        foreach (['fell_noted_at', 'fell_at', 'admission_vital_id', 'taken_mark', 'taken_at', 'taken_by', 'handover_at', 'handover_kind', 'handover_for'] as $column) {
             $drop('admission_notes', $column);
         }
 
