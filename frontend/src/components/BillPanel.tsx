@@ -27,13 +27,16 @@ type Props = {
   onChange: () => void
   /** Lets the front desk open another bill for the same patient and visit. */
   onAnotherBill?: (bill: Bill) => void
-  /** A side panel beside a list (the usual), or a window over the page when it was opened from one. */
+  /**
+   * A window over the page, as every bill opens (the list behind waits, Escape and Close shut it, the keyboard goes
+   * back to the row): live test 2026-11-30. "panel" draws it beside a list instead; no screen asks for that now.
+   */
   as?: 'panel' | 'popup'
 }
 
 const KIND = { appointment: 'Appointment bill', lab: 'Lab bill', other: 'Other services bill' } as const
 
-export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, as = 'panel' }: Props) {
+export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, as = 'popup' }: Props) {
   const { user } = useAuth()
   const [bill, setBill] = useState<Bill | null>(null)
   const [error, setError] = useState('')

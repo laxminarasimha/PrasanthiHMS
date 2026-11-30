@@ -31,7 +31,10 @@ type Props = {
   onChange: () => void
   /** Opens one bill by itself: to print it, discount it or refund it. */
   onOpenBill: (billId: number) => void
-  /** A side panel beside a list (the usual), or a window over the page when it was opened from one. */
+  /**
+   * A window over the page, as every bill opens (the list behind waits, Escape and Close shut it, the keyboard goes
+   * back to the row): live test 2026-11-30. "panel" draws it beside a list instead; no screen asks for that now.
+   */
   as?: 'panel' | 'popup'
 }
 
@@ -50,7 +53,7 @@ const KIND = { appointment: 'Services', other: 'Services', lab: 'Lab' } as const
  * packages alike; everything chosen is saved together; then all that is due is collected at once.
  * Behind it the services become one bill and the lab tests a lab order with its own bill, as before.
  */
-export function ChargePanel({ patient, appointmentId, doctor, advised, date, services, tests, packages, onClose, onChange, onOpenBill, as = 'panel' }: Props) {
+export function ChargePanel({ patient, appointmentId, doctor, advised, date, services, tests, packages, onClose, onChange, onOpenBill, as = 'popup' }: Props) {
   const { user } = useAuth()
   const prefs = useBillingPreferences()
   const box = useRef<HTMLInputElement>(null)
