@@ -8,6 +8,7 @@ import type { Bed, IpdService } from '../../types'
 import { IpdBillTemplates } from './IpdBillTemplates'
 import { IpdBedCharging } from './IpdBedCharging'
 import { IpdMarTimes } from './IpdMarTimes'
+import { IpdNursingTimes } from './IpdNursingTimes'
 import { ask } from '../../questions'
 
 const blankBed = { ward: '', room: '', bed_no: '', daily_charge: '', day_care_charge: '', is_active: true }
@@ -176,6 +177,7 @@ export function IpdSetup() {
         <IpdBillTemplates services={services} />
         <IpdBedCharging />
         <IpdMarTimes />
+        <IpdNursingTimes />
       </div>
 
       {editing && (
