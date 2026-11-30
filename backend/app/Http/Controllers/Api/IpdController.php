@@ -38,6 +38,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -882,8 +883,10 @@ class IpdController extends Controller
             $bed = $admission->bed_id ? Bed::whereKey($admission->bed_id)->lockForUpdate()->first() : null;
             $taken = $bed && Admission::where('bed_id', $bed->id)->where('status', 'admitted')->exists();
             // When it was reopened is kept on the case (the nursing reminders count from it): with its bed taken it
-            // reopens with no bed row to say so.
-            $admission->update(['status' => 'admitted', 'discharged_at' => null, 'reopened_at' => now()] + ($taken ? ['bed_id' => null] : []));
+            // reopens with no bed row to say so. A database not yet given the column (code uploaded before the sync)
+            // reopens it as before.
+            $reopened = Schema::hasColumn('admissions', 'reopened_at') ? ['reopened_at' => now()] : [];
+            $admission->update(['status' => 'admitted', 'discharged_at' => null] + $reopened + ($taken ? ['bed_id' => null] : []));
             BedCharges::moveTo($admission, $admission->bed_id, now(), request()->user()->id);
 
             return [$admission, $was];

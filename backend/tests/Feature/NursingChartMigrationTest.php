@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Admission;
+use App\Models\AdmissionBed;
 use App\Models\AdmissionDose;
 use App\Models\AdmissionFluid;
 use App\Models\AdmissionOrder;
@@ -30,8 +31,8 @@ use Tests\TestCase;
  * patients and medicines throughout.
  *
  * Today's writes save on such a database too, as an older page's did: an order from the new form with no mark set,
- * a round with intake, output and a 0-10 pain score. What it cannot keep (an insulin or infusion mark, a FLACC score)
- * is refused with words, never dropped; on a database given the nursing chart each is kept.
+ * a round with intake, output and a 0-10 pain score, a case reopened. What it cannot keep (an insulin or infusion
+ * mark, a FLACC score) is refused with words, never dropped; on a database given the nursing chart each is kept.
  */
 class NursingChartMigrationTest extends TestCase
 {
@@ -266,6 +267,31 @@ class NursingChartMigrationTest extends TestCase
         $this->assertSame(0, AdmissionVital::count());
         $this->postJson($round, ['pain_scale' => 'nrs', 'pain_score' => 3])->assertCreated();
         $this->assertSame(['nrs', 3], [AdmissionVital::sole()->pain_scale, AdmissionVital::sole()->pain_score]);
+    }
+
+    public function test_a_closed_case_reopens_on_a_database_not_yet_given_the_time_of_reopening(): void
+    {
+        [$doctor, , $stay] = $this->ward();
+        $case = "/api/ipd/admissions/{$stay->id}";
+        $heldBed = fn () => AdmissionBed::where('admission_id', $stay->id)->whereNull('to_at')->value('bed_id');
+        Sanctum::actingAs($doctor);
+
+        // Given the column, the case keeps when it was reopened.
+        $this->postJson("{$case}/discharge", ['status' => 'discharged', 'discharged_at' => '2026-11-29 09:00'])->assertOk();
+        $this->travelTo('2026-11-29 09:40');
+        $this->postJson("{$case}/reopen", ['reason' => 'Closed by mistake'])->assertOk()->assertJsonPath('status', 'admitted')->assertJsonPath('reopened_at', '2026-11-29 09:40');
+        $this->assertSame('2026-11-29 09:40', $stay->fresh()->reopened_at->format('Y-m-d H:i'));
+
+        Exceptions::fake();
+        $this->migration()->down();
+
+        // Not given it yet: the case is closed and reopened as before, its bed held again.
+        $this->travelTo('2026-11-29 10:00');
+        $this->postJson("{$case}/discharge", ['status' => 'discharged', 'discharged_at' => '2026-11-29 09:55'])->assertOk();
+        $this->assertNull($heldBed());
+        $this->travelTo('2026-11-29 10:10');
+        $this->postJson("{$case}/reopen", ['reason' => 'Closed by mistake again'])->assertOk()->assertJsonPath('status', 'admitted');
+        $this->assertSame(['admitted', null, $stay->bed_id, $stay->bed_id], [$stay->fresh()->status, $stay->fresh()->discharged_at, $stay->fresh()->bed_id, $heldBed()]);
     }
 
     /**
