@@ -126,7 +126,8 @@ test.describe('at 660px wide', () => {
   test('New: the page behind is out of reach, the keyboard stays in, Escape closes and the filters stay', async ({ page }) => {
     await open(page, '/front-desk?status=arrived', 'Sample Venkata Ramana Murthy')
     const address = page.url()
-    const opener = page.getByRole('button', { name: 'New', exact: true })
+    // The small button beside the top bar's search, on every screen of someone who works the desk.
+    const opener = page.getByRole('button', { name: 'New: patient, appointment or bill' })
     await opener.click()
     const box = page.getByRole('dialog', { name: 'New', exact: true })
     await expect(box).toBeVisible()

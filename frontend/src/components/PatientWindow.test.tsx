@@ -15,7 +15,7 @@ vi.mock('../auth', () => ({ useAuth: () => ({ user }) }))
 const patient = { id: 7, uhid: 'PH000007', name: 'Sample Mother', gender: 'female', age_label: '56y', mobile: '9000000007' }
 const day = {
   date: '2026-11-30', patient, total: 500, paid: 200, due: 300, deposit_balance: 150,
-  bills: [{ id: 31, bill_no: 'B000031', kind: 'appointment', order_no: null, created_at: '2026-11-30 10:05', appointment_id: 11, doctor: 'Dr Sample Rao', subtotal: 500, discount: 0, tax: 0, total: 500, paid: 200, due: 300, moved_to_ipd: 0, cancelled_at: null, cancel_reason: null, items: [{ id: 1, description: 'Consultation', quantity: 1, unit_price: 500, discount: 0, amount: 500 }], payments: [{ type: 'payment', mode: 'cash', amount: 200 }], lab_order_id: null, tests: [] }],
+  bills: [{ id: 31, bill_no: 'B000031', kind: 'appointment', order_no: null, created_at: '2026-11-30 10:05', appointment_id: 11, doctor: 'Dr Sample Rao', subtotal: 500, discount: 0, tax: 0, total: 500, paid: 200, due: 300, moved_to_ipd: 0, cancelled_at: null, cancel_reason: null, items: [{ id: 1, description: 'Consultation', quantity: 1, unit_price: 300, discount: 0, amount: 300 }, { id: 2, description: 'ECG', quantity: 1, unit_price: 200, discount: 0, amount: 200 }], payments: [{ type: 'payment', mode: 'cash', amount: 200 }], lab_order_id: null, tests: [] }],
 }
 const overview = {
   patient: { ...patient, title: null, age: 56, date_of_birth: '1970-01-01', dob_estimated: true, mobile_alt: null, email: null, blood_group: 'B+', preferred_language: null, address: 'Sample Street', city: 'Sample Town', pincode: null, care_of: null, allergies: null },
@@ -30,7 +30,7 @@ const received = [{ id: 5, at: '2026-11-30 10:06', bill_id: 31, bill_no: 'B00003
 
 const asked = () => get.mock.calls.map((c) => c[0] as string)
 beforeEach(() => {
-  get.mockImplementation((url: string) => Promise.resolve({ data: url === '/front-desk/day-bills' ? day : url === '/patients/7/overview' ? overview : url === '/front-desk/payments' ? received : [] }))
+  get.mockImplementation((url: string) => Promise.resolve({ data: url === '/front-desk/day-bills' ? day : url === '/patients/7/overview' ? overview : url === '/front-desk/payments' ? received : url === '/patients' ? { data: [] } : [] }))
 })
 afterEach(() => {
   cleanup()
@@ -56,6 +56,8 @@ describe('the patient’s window at the front desk', () => {
     expect(await within(box).findByRole('button', { name: 'Collect ₹300' })).toBeTruthy()
     expect(within(box).getByRole('button', { name: 'Use ₹150 of the advance' })).toBeTruthy()
     expect(within(box).getByRole('link', { name: 'Print bill B000031' }).getAttribute('href')).toBe('/bills/31/print')
+    // Each line of a bill with more than one has its own remove button: a wrong entry comes off without the whole bill.
+    expect(within(box).getByRole('button', { name: 'Remove ECG from bill B000031' })).toBeTruthy()
     // Cancelling a bill is for those allowed to, and this person is not.
     expect(within(box).queryByRole('button', { name: 'Cancel bill' })).toBeNull()
     // The visit of the day opens in the doctor's pad from here.

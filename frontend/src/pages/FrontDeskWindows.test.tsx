@@ -83,24 +83,20 @@ describe('the front desk’s day list', () => {
 })
 
 describe('the front desk’s New window', () => {
-  it('the page behind is out of reach and still, Escape closes it, the keyboard goes back, the filters stay', async () => {
+  it('opens when the top bar’s New button asks for it; the page behind is out of reach, Escape closes it, the filters stay', async () => {
     render(
-      <MemoryRouter initialEntries={['/front-desk?status=arrived&q=Sample']}>
+      // As the top bar's button leaves it: the front desk's own address, with word that New was pressed.
+      <MemoryRouter initialEntries={[{ pathname: '/front-desk', search: '?status=arrived&q=Sample', state: { fresh: 1 } }]}>
         <FrontDesk />
         <Where />
       </MemoryRouter>,
       { container: root },
     )
-    await waitFor(() => expect(screen.getAllByText('Sample Mother').length).toBeGreaterThan(0))
+    const box = await screen.findByRole('dialog', { name: 'New' })
+    expect(box.getAttribute('aria-modal')).toBe('true')
     const before = where()
     expect(before).toContain('status=arrived')
     expect(before).toContain('q=Sample')
-
-    const opener = screen.getByRole('button', { name: 'New' })
-    opener.focus()
-    fireEvent.click(opener)
-    const box = await screen.findByRole('dialog', { name: 'New' })
-    expect(box.getAttribute('aria-modal')).toBe('true')
     // One window for whoever walks up: the patient is found or added, then an appointment or a bill, neither before.
     expect((within(box).getByRole('button', { name: 'Book an appointment' }) as HTMLButtonElement).disabled).toBe(true)
     expect((within(box).getByRole('button', { name: 'Make a bill' }) as HTMLButtonElement).disabled).toBe(true)
@@ -116,8 +112,11 @@ describe('the front desk’s New window', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New' })).toBeNull())
     expect(root.hasAttribute('inert')).toBe(false)
     expect(document.documentElement.classList.contains('window-open')).toBe(false)
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New' }))
-    // The day list's address, its filters and search, are as they were.
+    // The day list's address, its filters and search, are as they were; the desk has no button of its own for this.
     expect(where()).toBe(before)
+    expect(screen.queryByRole('button', { name: 'New' })).toBeNull()
+    // The list is not filtered by doctor or kind of bill any more: the desk sees the whole day.
+    expect(screen.queryByLabelText('Doctor')).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Kind of bill' })).toBeNull()
   })
 })

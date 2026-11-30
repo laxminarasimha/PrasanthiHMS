@@ -459,10 +459,22 @@ html.window-open { overflow: hidden; padding-right: var(--scroll-bar, 0px); }
 .desk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
 .desk-bar > .toolbar.desk-head { flex: 1 1 500px; margin: 0; gap: 8px; }
 .desk-bar > .desk-filters { flex: 0 1 auto; margin: 0; }
-.desk-head .search { flex: 1 1 150px; min-width: 130px; max-width: 300px; }
-.desk-head .desk-new { margin-left: auto; white-space: nowrap; }
-.tabs.kinds button { display: inline-flex; align-items: center; padding: 6px 9px; }
-.tabs.kinds .icon { vertical-align: 0; }
+.desk-head .search { flex: 1 1 150px; min-width: 130px; max-width: 340px; }
+.desk-bar > .toolbar.desk-head { flex-basis: 220px; }
+/* "New" beside the top bar's search: a small round button, on every screen of someone who works the front desk. */
+.top-new { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; margin-left: -4px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 50%; background: rgba(255, 255, 255, 0.16); color: #fff; cursor: pointer; }
+.top-new:hover, .top-new:focus-visible { background: #fff; color: var(--brand-dark); }
+.top-new:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+/* The day and the small tools at the right end of the row of tabs: the tools as drawings alone until the screen is
+   wide enough for their words too. */
+.strip-extra input[type="date"] { width: auto; min-height: 32px; padding: 3px 8px; }
+.strip-extra .toolbar.minor { gap: 4px; }
+.strip-extra .toolbar.minor > input[type="date"] { margin-right: 6px; }
+@media (max-width: 1439px) {
+  .strip-extra .tool-word { display: none; }
+  .strip-extra .btn > .icon { margin-right: 0; }
+  .strip-extra .btn.small-btn { padding: 6px 9px; }
+}
 /* The patient's window, the bill: its date and the advance, the day's lines with the box that adds to them, the summary. */
 .work-side { min-width: 0; }
 .pw-date { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
@@ -475,6 +487,10 @@ html.window-open { overflow: hidden; padding-right: var(--scroll-bar, 0px); }
 .day-lines-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .day-lines-acts { display: inline-flex; align-items: center; gap: 10px; margin-left: auto; }
 .day-lines tbody.cancelled { opacity: 0.65; }
+.day-lines td.line-act { width: 34px; padding: 2px 4px; text-align: right; }
+.icon-btn.danger { color: var(--danger); }
+.icon-btn.danger:hover, .icon-btn.danger:focus-visible { background: var(--danger-soft); border-color: var(--danger-line); }
+.day-lines .icon-btn { width: 28px; height: 28px; }
 .day-lines-none { margin: 4px 0 10px; }
 .day-sum-bills { list-style: none; margin: 0 0 8px; padding: 0; }
 .day-sum-bills li { display: flex; align-items: center; gap: 8px; padding: 3px 0; border-bottom: 1px dashed var(--border); }

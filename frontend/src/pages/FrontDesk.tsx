@@ -20,13 +20,12 @@ import { ask } from '../questions'
 import { PanelClose, SidePanel } from '../components/SidePanel'
 import { useListCards } from '../listCards'
 import { useScreen } from '../phone'
-import { Icon, type IconName } from '../components/Icon'
+import { Icon } from '../components/Icon'
 import { useFreshness } from '../freshness'
 import { FreshnessNote } from '../components/FreshnessNote'
 
 type PatientShort = { id: number; name: string; uhid: string; gender?: string; age_label?: string; mobile?: string }
 type DayList = { data: Appointment[]; counts: Partial<Record<AppointmentStatus, number>> }
-type Department = 'all' | 'appointment' | 'lab' | 'other'
 type Panel =
   | { kind: 'new'; preset?: { patient: Appointment['patient']; doctorId: string; date: string } }
   | { kind: 'followups' }
@@ -45,8 +44,6 @@ type Panel =
   | null
 
 const STATUSES = Object.keys(STATUS_LABELS) as AppointmentStatus[]
-const KIND_ICON: Record<string, IconName> = { all: 'list', appointment: 'doctor', lab: 'flask', other: 'services' }
-const DEPARTMENTS: [Department, string][] = [['all', 'All'], ['appointment', 'Appointments'], ['lab', 'Lab'], ['other', 'Others']]
 
 /**
  * A bill on the day list: its printer, then its amount, green when settled and red when money is owed. The printer
@@ -74,8 +71,6 @@ export function FrontDesk() {
   const [params] = useSearchParams()
   const [date, setDate] = useState(() => dayIn(params) ?? today())
   const [status, setStatus] = useState<AppointmentStatus | ''>(() => (STATUSES as string[]).indexOf(params.get('status') ?? '') >= 0 ? (params.get('status') as AppointmentStatus) : '')
-  const [department, setDepartment] = useState<Department>(() => DEPARTMENTS.find(([key]) => key === params.get('kind'))?.[0] ?? 'all')
-  const [doctorId, setDoctorId] = useState(() => params.get('doctor') ?? '')
   const [query, setQuery] = useState(() => params.get('q') ?? '')
   const [list, setList] = useState<DayList | null>(null)
   const [walkIns, setWalkIns] = useState<WalkInBill[]>([])
@@ -89,8 +84,8 @@ export function FrontDesk() {
   // Coming from a patient's page with "book" or "bill", the matching panel opens for that patient straight away.
   const location = useLocation()
   const navigate = useNavigate()
-  const asked = location.state as { book?: Appointment['patient']; bill?: { id: number; name: string; uhid: string } } | null
-  const [panel, setPanel] = useState<Panel>(() => (asked?.book ? { kind: 'new', preset: { patient: asked.book, doctorId: '', date: today() } } : asked?.bill ? { kind: 'patient', patient: asked.bill } : null))
+  const asked = location.state as { book?: Appointment['patient']; bill?: { id: number; name: string; uhid: string }; /** The top bar's New button was pressed: which press it was, so each one counts. */ fresh?: number } | null
+  const [panel, setPanel] = useState<Panel>(() => (asked?.book ? { kind: 'new', preset: { patient: asked.book, doctorId: '', date: today() } } : asked?.bill ? { kind: 'patient', patient: asked.bill } : asked?.fresh ? { kind: 'walkin' } : null))
   useEffect(() => {
     // Asked once: a refresh or coming back does not open the panel again.
     if (asked) navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null })
@@ -99,16 +94,24 @@ export function FrontDesk() {
   const [menuAt, setMenuAt] = useState({ top: 0, left: 0 })
   const [notice, setNotice] = useState('')
   const [walkInPatient, setWalkInPatient] = useState<Patient | null>(null)
+  // The top bar's New button, pressed while this screen is already open: the window opens for that press, once.
+  const [freshSeen, setFreshSeen] = useState(asked?.fresh)
+  if (asked?.fresh && asked.fresh !== freshSeen) {
+    setFreshSeen(asked.fresh)
+    setWalkInPatient(null)
+    setMenu(null)
+    setPanel({ kind: 'walkin' })
+  }
   // Show only the people who still owe money.
   const [duesOnly, setDuesOnly] = useState(() => params.get('dues') === '1')
   // On a phone the filters are folded away until asked for; how many are set shows on the button that opens them.
   const [folded, setFolded] = useState(true)
-  const filtersOn = [query, doctorId, department !== 'all', status].filter(Boolean).length
+  const filtersOn = [query, status].filter(Boolean).length
   const fold = folded ? 'phone-fold' : 'phone-fold open'
   // ?book=<patient> (from To do: "asked to come back, not come") opens the booking for that patient, once; the address
   // then lets it go, so a refresh does not open it again.
   const [bookFor] = useState(() => Number(params.get('book')) || null)
-  useKeptInAddress({ book: '', day: date === today() ? '' : date, doctor: doctorId, kind: department === 'all' ? '' : department, status, dues: duesOnly ? '1' : '', q: query })
+  useKeptInAddress({ book: '', day: date === today() ? '' : date, status, dues: duesOnly ? '1' : '', q: query })
   useEffect(() => {
     if (!bookFor) return
     api.get<Appointment['patient']>(`/patients/${bookFor}`).then((res) => setPanel({ kind: 'new', preset: { patient: res.data, doctorId: '', date: today() } })).catch(() => undefined)
@@ -118,12 +121,12 @@ export function FrontDesk() {
   const filterBox = useRef<HTMLInputElement>(null)
 
   // How current the day's list is, for the day, filters and search chosen: a failed load says so over the list.
-  const fresh = useFreshness(`${date}|${status}|${doctorId}|${query}`)
+  const fresh = useFreshness(`${date}|${status}|${query}`)
   const { track } = fresh
   const load = useCallback(() => {
     void track(
       Promise.all([
-        api.get<DayList>('/appointments', { params: { date, status: status || undefined, doctor_id: doctorId || undefined, q: query || undefined }, ...shownOnScreen }).then((res) => {
+        api.get<DayList>('/appointments', { params: { date, status: status || undefined, q: query || undefined }, ...shownOnScreen }).then((res) => {
           setList(res.data)
           setAsOf(Date.now())
         }),
@@ -132,7 +135,7 @@ export function FrontDesk() {
     )
     api.get<FollowUp[]>('/front-desk/follow-ups', { params: { date } }).then((res) => setFollowUps(res.data))
     api.get<NotReturned[]>('/front-desk/not-returned').then((res) => setNotReturned(res.data)).catch(() => undefined)
-  }, [date, status, doctorId, query, track])
+  }, [date, status, query, track])
 
   // At once when the screen opens; after a short pause when the day, a filter or the search changes.
   useLoadOnChange(load, 200)
@@ -222,16 +225,15 @@ export function FrontDesk() {
   const dayVisits = dayList?.data ?? []
   const joined = new Map<number, WalkInBill[]>()
   const loose = new Map<number, WalkInBill[]>()
-  const inDepartment = (b: { kind: string }) => department === 'all' || b.kind === department
   for (const bill of dayWalkIns) {
     const visit = dayVisits.find((a) => a.patient.id === bill.patient.id && a.status !== 'cancelled')
     if (visit) joined.set(visit.id, [...(joined.get(visit.id) ?? []), bill])
     // Someone with no visit today still gets one row for all their bills. Those have no visit status or doctor,
     // so they are hidden while a status tab or doctor filter is on.
-    else if (!status && !doctorId && inDepartment(bill)) loose.set(bill.patient.id, [...(loose.get(bill.patient.id) ?? []), bill])
+    else if (!status) loose.set(bill.patient.id, [...(loose.get(bill.patient.id) ?? []), bill])
   }
   const billsOf = (a: Appointment) => [...a.bills, ...(joined.get(a.id) ?? [])]
-  const visits = dayVisits.filter((a) => department === 'all' || billsOf(a).some(inDepartment) || (department === 'appointment' && a.bills.length === 0))
+  const visits = dayVisits
   const walkInRows = [...loose.values()]
 
   // Money still to collect on this day's list, and a way to see only those people.
@@ -322,30 +324,50 @@ export function FrontDesk() {
   // The follow-ups or a patient's papers sit beside the list and take part of its width. Every other step, a bill and
   // its charges included, opens in a window over the list, which keeps its full width behind it.
   const beside = panel !== null && ['followups', 'attachments'].indexOf(panel.kind) >= 0
-  // On a wide screen the small tools sit at the right end of the row of tabs above, which is empty there, so the list
-  // starts a row higher.
-  const roomy = useScreen('(min-width: 1180px)')
+  // On a wide screen the day and the small tools sit at the right end of the row of tabs above, which is empty there,
+  // so the card starts with the search and the statuses on one row and the list right under them.
+  const roomy = useScreen('(min-width: 1100px)')
   const topTools = roomy && !beside
+  const dayPicker = (
+    <>
+      <input type="date" className="date" value={date} onChange={(e) => setDate(e.target.value || today())} aria-label="Day" />
+      {date !== today() && (
+        <button className="btn ghost small-btn" onClick={() => setDate(today())}>
+          Today
+        </button>
+      )}
+    </>
+  )
   const tools = (
     <>
-      <button className="btn ghost small-btn" onClick={load} title="Read the day's list again">
-        <Icon name="refresh" /> Refresh
+      <button className="btn ghost small-btn" onClick={load} title="Refresh: read the day's list again" aria-label="Refresh">
+        <Icon name="refresh" /> <span className="tool-word">Refresh</span>
       </button>
-      <button className="btn ghost small-btn" onClick={() => open({ kind: 'summary' })} title="The day in numbers: money by department, appointments by doctor">
-        <Icon name="chart" /> Summary
+      <button className="btn ghost small-btn" onClick={() => open({ kind: 'summary' })} title="Summary: the day in numbers, money by department and appointments by doctor" aria-label="Summary">
+        <Icon name="chart" /> <span className="tool-word">Summary</span>
       </button>
-      <button className="btn ghost small-btn" onClick={() => open({ kind: 'followups' })} title="Patients asked by a doctor to come back on this day">
-        <Icon name="comeBack" /> Follow-ups{followUps.some((f) => !f.booked) && <span className="count">{followUps.filter((f) => !f.booked).length}</span>}
+      <button className="btn ghost small-btn" onClick={() => open({ kind: 'followups' })} title="Follow-ups: patients asked by a doctor to come back on this day" aria-label="Follow-ups">
+        <Icon name="comeBack" /> <span className="tool-word">Follow-ups</span>
+        {followUps.some((f) => !f.booked) && <span className="count">{followUps.filter((f) => !f.booked).length}</span>}
       </button>
-      <Link className="btn ghost small-btn" to="/queue" target="_blank" title="The waiting room's screen, in a new tab">
-        <Icon name="screen" /> Patient queue
+      <Link className="btn ghost small-btn" to="/queue" target="_blank" title="Patient queue: the waiting room's screen, in a new tab" aria-label="Patient queue">
+        <Icon name="screen" /> <span className="tool-word">Patient queue</span>
       </Link>
     </>
   )
 
   return (
     <>
-    <FrontDeskTabs extra={topTools ? <span className="toolbar minor">{tools}</span> : undefined} />
+    <FrontDeskTabs
+      extra={
+        topTools ? (
+          <span className="toolbar minor">
+            {dayPicker}
+            {tools}
+          </span>
+        ) : undefined
+      }
+    />
     <div className="split">
       <section className="card">
         {/* Beside a panel the heading goes (the menu and the tabs above already say where this is) and the small tools
@@ -355,40 +377,14 @@ export function FrontDesk() {
         <h1 className="sr-only">Front Desk</h1>
         <div className={`desk-bar${beside ? ' desk-beside' : ''}`}>
           <div className="toolbar desk-head">
-            <input type="date" className="date" value={date} onChange={(e) => setDate(e.target.value || today())} aria-label="Day" />
-            {date !== today() && (
-              <button className="btn ghost" onClick={() => setDate(today())}>
-                Today
-              </button>
-            )}
+            {!topTools && dayPicker}
             <button type="button" className={`btn ghost phone-only${folded ? '' : ' on'}`} onClick={() => setFolded(!folded)} aria-expanded={!folded}>
               Filters{filtersOn > 0 && <span className="count">{filtersOn}</span>}
             </button>
             <input ref={filterBox} className={`search ${fold}`} type="search" placeholder="Patient name, mobile or ID" title="Narrows the day's list. Press / to come back to this box." value={query} onChange={(e) => setQuery(e.target.value)} />
-            {doctors.length > 1 && (
-              <select className={`narrow ${fold}`} value={doctorId} onChange={(e) => setDoctorId(e.target.value)} aria-label="Doctor">
-                <option value="">All doctors</option>
-                {doctors.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-            )}
-            {/* One way in for someone who has just walked up: find them or add them, then an appointment or a bill. */}
-            <button className="btn primary desk-new" onClick={() => { setWalkInPatient(null); open({ kind: 'walkin' }) }} title="Find a patient or add a new one, then book an appointment or make a bill">
-              <Icon name="newPatient" /> New
-            </button>
             {beside && <span className="toolbar minor desk-tools">{tools}</span>}
           </div>
           <div className="desk-filters">
-            <div className={`tabs flush kinds ${fold}`} role="group" aria-label="Kind of bill">
-              {DEPARTMENTS.map(([key, label]) => (
-                <button key={key} className={department === key ? 'active' : ''} onClick={() => setDepartment(key)} title={key === 'all' ? 'Everyone on the day' : `Only ${label.toLowerCase()}`} aria-label={label}>
-                  <Icon name={KIND_ICON[key]} />
-                </button>
-              ))}
-            </div>
             <div className={`tabs flush ${fold}`} role="group" aria-label="Status of the visit">
               <button className={status === '' ? 'active' : ''} onClick={() => setStatus('')}>
                 All <span>{total}</span>
@@ -450,9 +446,7 @@ export function FrontDesk() {
                           Follow-up · free
                         </span>
                       )}
-                      {billsOf(a)
-                        .filter(inDepartment)
-                        .map((b) => (
+                      {billsOf(a).map((b) => (
                           <BillChip key={b.id} id={b.id} billNo={b.bill_no} lab={b.lab_order?.order_no} other={b.kind === 'other'} total={b.total} due={b.due} movedToIpd={b.moved_to_ipd} onOpen={() => charge(a)} />
                         ))}
                       {/* With a bill on the row its amount opens the patient's window, where more is added: no second button. */}
@@ -539,10 +533,10 @@ export function FrontDesk() {
               {list && !fresh.hideRows && shownVisits.length + shownWalkIns.length === 0 && (
                 <tr className="empty">
                   <td colSpan={6}>
-                    {query || status || doctorId || department !== 'all' ? (
+                    {query || status ? (
                       <>
                         Nobody matches this filter on {longDate(date)}.{' '}
-                        <button className="link" onClick={() => { setQuery(''); setStatus(''); setDoctorId(''); setDepartment('all') }}>
+                        <button className="link" onClick={() => { setQuery(''); setStatus('') }}>
                           Clear the filter
                         </button>
                       </>

@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useState } from 'react'
-import { Navigate, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { BottomBar } from './BottomBar'
 import { BrandMark } from './Brand'
 import { ErrorBoundary } from './ErrorBoundary'
@@ -9,6 +9,7 @@ import { useTodoCount } from '../todoCount'
 import { syncPush } from '../push'
 import { getsNotices, useOpenFromNotice } from '../notices'
 import { PatientSearch } from './PatientSearch'
+import { Icon } from './Icon'
 import { clearLoadTrouble, onLoadTrouble } from '../api'
 import { useAuth } from '../auth'
 import { keepPrintPrefsFresh } from '../printPaper'
@@ -36,11 +37,15 @@ function ScreenComing() {
   return <p className="loading">Loading…</p>
 }
 
+/** How many times the top bar's New button was pressed, so the front desk can tell one press from the next. */
+let newPresses = 0
+
 export function Layout() {
   const { user, signOut } = useAuth()
   const todoCount = useTodoCount(user)
   const [open, setOpen] = useState(false)
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
+  const navigate = useNavigate()
   // Since when something this screen asked for has not arrived (and the screen does not say so itself), if anything.
   const [trouble, setTrouble] = useState<number | null>(null)
   // Until a screen has everything it first asked for, its figures are greyed and "nothing here" messages held back.
@@ -160,6 +165,19 @@ export function Layout() {
           </div>
         </nav>
         {!ownOnly && <PatientSearch />}
+        {/* Beside the search, for someone it does not find: add them, or find them, then an appointment or a bill.
+            The window itself is the front desk's, so the button goes there, keeping its day and filters if already on it. */}
+        {!ownOnly && user.can_front_desk && (
+          <button
+            type="button"
+            className="top-new"
+            aria-label="New: patient, appointment or bill"
+            title="New: find a patient or add a new one, then book an appointment or make a bill"
+            onClick={() => leaveThen(() => navigate(pathname === '/front-desk' ? { pathname, search } : '/front-desk', { state: { fresh: ++newPresses } }))}
+          >
+            <Icon name="newPatient" size={18} />
+          </button>
+        )}
         <div className="whoami">
           <NavLink className="avatar" to="/account" title={`${user.name} · ${user.role_label}: my account`} aria-label="My account">
             {initials(user.name)}

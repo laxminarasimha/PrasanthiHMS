@@ -215,6 +215,35 @@ class FrontDeskChargesTest extends TestCase
         $this->assertNotSame($walkIn[0], $again[0]);
     }
 
+    public function test_one_line_is_removed_from_a_bill_and_a_lab_test_leaves_the_lab_order_with_it(): void
+    {
+        $patient = Patient::factory()->create();
+        $ecg = Service::create(['name' => 'ECG', 'type' => 'other', 'price' => 300, 'is_active' => true]);
+        $dressing = Service::create(['name' => 'Dressing', 'type' => 'other', 'price' => 150, 'is_active' => true]);
+        $cbp = LabTest::create(['name' => 'CBP', 'price' => 350]);
+        $cbp->parameters()->create(['name' => 'Haemoglobin']);
+        $fbs = LabTest::create(['name' => 'FBS', 'price' => 80]);
+        $fbs->parameters()->create(['name' => 'Fasting Blood Sugar']);
+
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+        [$servicesId, $labId] = $this->postJson('/api/front-desk/charges', ['patient_id' => $patient->id, 'services' => [['service_id' => $ecg->id], ['service_id' => $dressing->id]], 'test_ids' => [$cbp->id, $fbs->id], 'test_counts' => [$cbp->id => 2]])->assertCreated()->json('made');
+        [$services, $lab] = [Bill::find($servicesId), Bill::find($labId)];
+        $order = LabOrder::firstOrFail();
+        $this->assertSame(3, $order->items()->count());
+
+        // A service entered by mistake comes off its bill alone.
+        $this->deleteJson("/api/bills/{$services->id}/items/".$services->items->firstWhere('description', 'Dressing')->id)->assertOk()->assertJsonPath('total', 300);
+
+        // A test entered by mistake comes off the lab bill and off the lab's order, its result lines with it.
+        $this->deleteJson("/api/bills/{$lab->id}/items/".$lab->items->firstWhere('description', 'FBS')->id)->assertOk()->assertJsonPath('total', 700);
+        $this->assertSame(['CBP (1st)', 'CBP (2nd)'], $order->items()->orderBy('repeat_no')->get()->map(fn ($i) => $i->label())->all());
+
+        // Once the lab has the sample, the test stays: a refund is the way then. And the last line is not removed: the bill is cancelled instead.
+        $this->putJson("/api/lab/orders/{$order->id}/collect", ['all' => true])->assertOk();
+        $this->deleteJson("/api/bills/{$lab->id}/items/".$lab->items()->first()->id)->assertStatus(422)->assertJsonValidationErrors('item');
+        $this->assertSame(2, $order->items()->count());
+    }
+
     public function test_the_lab_takes_one_payment_for_several_lab_bills_but_not_for_other_bills(): void
     {
         $patient = Patient::factory()->create();
