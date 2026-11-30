@@ -119,9 +119,12 @@ class IpdCaseHeldFirstTest extends TestCase
 
     /**
      * Sends the request and checks every database step in it that changes the case: the case is the first thing the
-     * step reads, held, so whatever the step reads after it (the totals among them) is as of now.
+     * step reads, held, so whatever the step reads after it (the totals among them) is as of now. A step that changes two
+     * cases (a swap of beds) holds both before anything else, in the order given.
+     *
+     * @param  int|list<int>  $cases
      */
-    private function heldFirst(int $case, callable $send): TestResponse
+    private function heldFirst(int|array $cases, callable $send): TestResponse
     {
         $this->steps = [];
         $this->recording = true;
@@ -135,9 +138,11 @@ class IpdCaseHeldFirstTest extends TestCase
         $this->assertNotEmpty($changing, 'The request changed nothing on the case: '.$response->getContent());
         foreach ($changing as $step) {
             $this->assertTrue($step['in_step'], "The case was changed outside a database step:\n".$this->show($step));
-            [$sql, $bindings] = $step['statements'][0];
-            $this->assertMatchesRegularExpression(self::HOLD, $sql, "The step read something before holding the case:\n".$this->show($step));
-            $this->assertSame($case, (int) $bindings[0], "The step held another case:\n".$this->show($step));
+            foreach (array_values((array) $cases) as $i => $case) {
+                [$sql, $bindings] = $step['statements'][$i];
+                $this->assertMatchesRegularExpression(self::HOLD, $sql, "The step read something before holding the case:\n".$this->show($step));
+                $this->assertSame($case, (int) $bindings[0], "The step held another case:\n".$this->show($step));
+            }
         }
 
         return $response;
@@ -296,6 +301,32 @@ class IpdCaseHeldFirstTest extends TestCase
         $reopened = $this->heldFirst($case, fn () => $this->postJson("{$url}/reopen", ['reason' => 'Closed by mistake']))->assertOk()->assertJsonPath('status', 'admitted');
         $this->assertMatchesRegularExpression('#^select \* from "beds" where "beds"\."id" = \? limit 1 /\* for update \*/$#', $this->afterHold());
         $this->assertSame($icu->id, $reopened->json('bed_id'));
+    }
+
+    public function test_the_bed_boards_moves_hold_the_cases_first(): void
+    {
+        $this->putJson('/api/ipd/bed-charging', ['auto' => true])->assertOk();
+        $icu = Bed::create(['ward' => 'ICU', 'bed_no' => '1', 'daily_charge' => 3000]);
+        $spare = Bed::create(['ward' => 'General Ward', 'bed_no' => '2', 'daily_charge' => 800]);
+        $first = $this->admit();
+        $this->patient = Patient::factory()->create();
+        $second = $this->admit(['bed_id' => $icu->id]);
+        $this->travel(25)->hours();
+
+        // A move dropped on a free bed: the case first, then the bed, as on the case page.
+        $this->heldFirst($first, fn () => $this->putJson("/api/ipd/admissions/{$first}", ['bed_id' => $spare->id, 'bed_from' => $this->bed->id]))
+            ->assertOk()->assertJsonPath('total', 1600);
+        $this->assertMatchesRegularExpression('#^select \* from "beds" where "beds"\."id" = \? limit 1 /\* for update \*/$#', $this->afterHold());
+
+        // A swap holds both cases, the lower number first, before reading anything; the day begun in the old beds is
+        // charged before either moves.
+        $this->heldFirst([$first, $second], fn () => $this->postJson("/api/ipd/admissions/{$second}/swap-bed", ['with' => $first, 'bed_from' => $icu->id, 'with_bed_from' => $spare->id]))->assertOk();
+        $this->assertSame([$icu->id, $spare->id], [Admission::find($first)->bed_id, Admission::find($second)->bed_id]);
+        $this->assertEquals([1600, 6000], [Admission::find($first)->total, Admission::find($second)->total]);
+
+        // Dropped the other way round (the lower number dragged), the lower number is still held first.
+        $this->heldFirst([$first, $second], fn () => $this->postJson("/api/ipd/admissions/{$first}/swap-bed", ['with' => $second, 'bed_from' => $icu->id, 'with_bed_from' => $spare->id]))->assertOk();
+        $this->assertSame([$spare->id, $icu->id], [Admission::find($first)->bed_id, Admission::find($second)->bed_id]);
     }
 
     public function test_the_daily_bed_charge_holds_the_case_before_it_reads_its_settings(): void

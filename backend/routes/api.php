@@ -573,6 +573,8 @@ Route::middleware(['auth:sanctum', 'actor:staff', 'limits', 'activity', 'money']
             Route::post('/admissions', 'admit');
             Route::put('/advised/{consultation}/not-coming', 'adviceNotComing');
             Route::put('/admissions/{admission}', 'update');
+            // Two patients change beds with each other, dropped one on the other on the bed board.
+            Route::post('/admissions/{admission}/swap-bed', 'swapBed');
             Route::post('/admissions/{admission}/charges', 'addCharge');
             Route::put('/admissions/{admission}/charges/{charge}', 'updateCharge');
             Route::delete('/admissions/{admission}/charges/{charge}', 'removeCharge');

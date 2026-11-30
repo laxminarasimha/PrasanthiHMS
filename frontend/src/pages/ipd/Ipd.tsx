@@ -14,6 +14,8 @@ import { ADMISSION_STATUS, bedName, clock, longDate, nowLocal, rupees } from '..
 import { PatientLink } from '../../components/PatientLink'
 import type { AdminEntry, Admission, AdmitAdvice, Bed, ConsentWordingSet, Doctor, Patient, User } from '../../types'
 import { IpdWard } from './IpdWard'
+import { BedBoard } from './BedBoard'
+import { highFall, stayDays } from './stayWords'
 import { DoctorLink } from '../../components/DoctorLink'
 import { ChoiceChips } from '../../components/ChoiceChips'
 import { ReferredBy } from '../../components/ReferredBy'
@@ -40,16 +42,6 @@ const MLC_CHOICES = [
   { value: 'no', label: 'No' },
   { value: 'yes', label: 'Yes' },
 ]
-
-/** Days the bed has been used so far, counting part of a day as a full day. */
-const stayDays = (from: string, to?: string | null) =>
-  Math.max(1, Math.ceil(((to ? new Date(to.replace(' ', 'T')) : new Date()).getTime() - new Date(from.replace(' ', 'T')).getTime()) / 86400000))
-
-/** What is owed, or what is held in advance, in a few words. */
-const money = (due: number) => (due > 0 ? `${rupees(due)} due` : due < 0 ? `${rupees(-due)} advance` : 'Nothing due')
-
-/** The High fall-risk pill: while the patient is admitted and the stay's latest Morse score is High; never for no score. */
-const highFall = (c: Admission | undefined) => Boolean(c && c.status === 'admitted' && c.fall_risk?.band === 'high')
 
 type View = 'beds' | 'list' | 'ward'
 /** Where this login's choice of view is remembered: per login, so a computer shared by the desk and a nurse keeps each one's. */
@@ -284,7 +276,6 @@ export function Ipd() {
   // The board is the wards as they stand now, so it only goes with the list of people still admitted.
   const board = status === 'admitted' && view === 'beds' && query.trim() === ''
   const byId = new Map((cases ?? []).map((c) => [c.id, c]))
-  const wards = [...new Set(inUse.map((b) => b.ward))]
   const noBed = status === 'admitted' ? (cases ?? []).filter((c) => !c.bed) : []
 
   return (
@@ -400,73 +391,7 @@ export function Ipd() {
         {wardShown ? (
           <IpdWard />
         ) : board ? (
-          <div className="bed-board">
-            {wards.map((ward) => {
-              const wardBeds = inUse.filter((b) => b.ward === ward)
-              const taken = wardBeds.filter((b) => b.current_admission).length
-              return (
-                <section key={ward}>
-                  <h3>
-                    {ward} <small className="muted">{taken} of {wardBeds.length} occupied</small>
-                  </h3>
-                  <div className="beds">
-                    {wardBeds.map((b) => {
-                      const stay = b.current_admission
-                      const c = stay ? byId.get(stay.id) : undefined
-                      return stay ? (
-                        <button key={b.id} className="bed taken" onClick={() => navigate(`/ipd/${stay.id}`)} title={`Open ${stay.ipd_no}`}>
-                          <span className="bed-no">
-                            {bedName(b, false)} <small>Day {stayDays(stay.admitted_at)}</small>
-                          </span>
-                          <strong>{stay.patient.name}</strong>
-                          <small className="muted">
-                            {stay.ipd_no}
-                            {c ? ` · ${c.patient.age_label} / ${c.patient.gender.charAt(0).toUpperCase()}` : ''}
-                          </small>
-                          {c && <small className="muted">{c.doctor.name}</small>}
-                          {c?.is_mlc && <small className="pill warn">MLC</small>}
-                          {highFall(c) && <small className="pill off">High fall risk</small>}
-                          {c && <small className={c.due > 0 ? 'due' : 'settled'}>{money(c.due)}</small>}
-                        </button>
-                      ) : (
-                        <button key={b.id} className="bed free" onClick={() => startAdmitting(String(b.id))} title={`Admit a patient to bed ${b.bed_no}`}>
-                          <span className="bed-no">{bedName(b, false)}</span>
-                          <strong>Free</strong>
-                          {b.daily_charge > 0 && <small className="muted">{rupees(b.daily_charge)} a day</small>}
-                          <small className="admit-here">+ Admit here</small>
-                        </button>
-                      )
-                    })}
-                  </div>
-                </section>
-              )
-            })}
-            {noBed.length > 0 && (
-              <section>
-                <h3>
-                  No bed assigned <small className="muted">{noBed.length} admitted</small>
-                </h3>
-                <div className="beds">
-                  {noBed.map((c) => (
-                    <button key={c.id} className="bed taken" onClick={() => navigate(`/ipd/${c.id}`)}>
-                      <span className="bed-no">
-                        No bed <small>Day {stayDays(c.admitted_at)}</small>
-                      </span>
-                      <strong>{c.patient.name}</strong>
-                      <small className="muted">
-                        {c.ipd_no} · {c.patient.age_label} / {c.patient.gender.charAt(0).toUpperCase()}
-                      </small>
-                      <small className="muted">{c.doctor.name}</small>
-                      {c.is_mlc && <small className="pill warn">MLC</small>}
-                      {highFall(c) && <small className="pill off">High fall risk</small>}
-                      <small className={c.due > 0 ? 'due' : 'settled'}>{money(c.due)}</small>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-            {inUse.length === 0 && noBed.length === 0 && <p className="muted when-loaded">No beds are set up yet. Add them under Beds, services &amp; templates.</p>}
-          </div>
+          <BedBoard beds={inUse} cases={byId} noBed={noBed} canMove={Boolean(user?.can_ipd)} onOpen={(id) => navigate(`/ipd/${id}`)} onAdmit={(bedId) => startAdmitting(bedId)} onChanged={load} />
         ) : (
           <>
           <FreshnessNote fresh={fresh} what="the list of cases" onRetry={load} />
