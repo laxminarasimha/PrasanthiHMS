@@ -59,7 +59,9 @@ class IpdInfusionController extends Controller
 
     /**
      * POST …/chart/doses/{dose}/end: the bottle finished (or taken down), at the server's now unless a time is sent,
-     * with the volume that went in when it is known, and that volume added to the intake only when asked.
+     * with the volume that went in when it is known, and that volume added to the intake only when asked. Once the
+     * patient has gone home, up to the discharge; a bottle whose rate was changed after the discharge time waits for a
+     * doctor to correct that time, and is told so.
      */
     public function end(Request $request, Admission $admission, AdmissionDose $dose): JsonResponse
     {
@@ -82,26 +84,31 @@ class IpdInfusionController extends Controller
             throw ValidationException::withMessages(['volume_ml' => 'Enter the volume that went in, to add it to the intake.']);
         }
         $at = isset($data['ended_at']) ? Carbon::parse($data['ended_at']) : now()->startOfMinute();
-        if ($closed) {
-            // Gone home: only a bottle that was still running then, finished by the discharge.
-            if ($admission->discharged_at === null || $at->gt($admission->discharged_at)) {
-                $home = $admission->discharged_at ? ' at '.$admission->discharged_at->format('j M g:i A') : '';
-                throw ValidationException::withMessages(['ended_at' => "The patient went home{$home}: enter the time the bottle finished, up to then."]);
-            }
-        }
         $user = $request->user();
 
         try {
-            DB::transaction(function () use ($order, $dose, $at, $data, $toIntake, $user, $admission) {
+            DB::transaction(function () use ($order, $dose, $at, $data, $toIntake, $user, $admission, $closed) {
                 $locked = $this->hold($dose);
                 if ($locked->ended_at !== null) {
                     throw ValidationException::withMessages(['ended_at' => 'This bottle’s end was already recorded at '.$locked->ended_at->format('g:i A').($locked->ender ? " by {$locked->ender->name}" : '').'.']);
+                }
+                $last = AdmissionDoseRate::where('admission_dose_id', $locked->id)->orderByDesc('changed_at')->orderByDesc('id')->first();
+                if ($closed) {
+                    // Gone home: only a bottle that was still running then, finished by the discharge. One whose rate was
+                    // changed after the discharge time has no such time, whatever is entered: the way out is said.
+                    $home = $admission->discharged_at;
+                    if ($home !== null && $last && $last->changed_at->gt($home)) {
+                        throw ValidationException::withMessages(['ended_at' => 'The rate was changed at '.$last->changed_at->format('g:i A').', after the discharge time ('.$home->format('g:i A').'): a doctor corrects the discharge time first, then record Finished.']);
+                    }
+                    if ($home === null || $at->gt($home)) {
+                        $went = $home ? ' at '.$home->format('j M g:i A') : '';
+                        throw ValidationException::withMessages(['ended_at' => "The patient went home{$went}: enter the time the bottle finished, up to then."]);
+                    }
                 }
                 if ($at->lt($locked->given_at)) {
                     throw ValidationException::withMessages(['ended_at' => 'It cannot have finished before it was started at '.$locked->given_at->format('g:i A').'.']);
                 }
                 // Nor before a rate change already recorded on it: the IV sheet would show a rate after the end.
-                $last = AdmissionDoseRate::where('admission_dose_id', $locked->id)->orderByDesc('changed_at')->orderByDesc('id')->first();
                 if ($last && $at->lt($last->changed_at)) {
                     throw ValidationException::withMessages(['ended_at' => 'The rate was changed at '.$last->changed_at->format('g:i A').': it cannot have finished before that.']);
                 }
