@@ -346,9 +346,10 @@ export const sugarBetween = (rows: SugarRow[], from: string, to: string) => rows
 
 /**
  * The bottles and runs that went in on any of the chosen days: started by the last day, and not ended before the
- * first. One with no end recorded is kept for every day after its start.
+ * first. One with no end recorded is kept for every day after its start. Days asked back to front hold nothing.
  */
-export const ivBetween = (rows: InfusionRow[], from: string, to: string) => rows.filter((row) => row.started_at.slice(0, 10) <= to && !(row.ended_at && row.ended_at.slice(0, 10) < from))
+export const ivBetween = (rows: InfusionRow[], from: string, to: string) =>
+  from > to ? [] : rows.filter((row) => row.started_at.slice(0, 10) <= to && !(row.ended_at && row.ended_at.slice(0, 10) < from))
 
 /** The nursing notes written on the chosen days: the nurse notes and handover sheet. */
 export const nursingBetween = (notes: AdmissionNote[], from: string, to: string) => notesBetween(notes, from, to).filter((note) => note.kind === 'nursing')

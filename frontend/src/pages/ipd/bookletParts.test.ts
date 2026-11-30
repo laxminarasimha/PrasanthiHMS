@@ -386,6 +386,8 @@ describe('keeping the nursing pages to some days of the stay', () => {
     })
     const rows = [bottle(1, '2026-11-23 20:00', '2026-11-24 02:00'), bottle(2, '2026-11-23 06:00', '2026-11-23 12:00'), bottle(3, '2026-11-22 09:00', null), bottle(4, '2026-11-27 09:00', null)]
     expect(ivBetween(rows, '2026-11-24', '2026-11-26').map((row) => row.dose_id)).toEqual([1, 3])
+    // Days asked back to front hold nothing, a bottle still running included, as on every other part.
+    expect(ivBetween(rows, '2026-11-26', '2026-11-24')).toEqual([])
   })
 
   it('keeps on the chart both fluid days of one date, and the entries those days add up, by the same rule', () => {

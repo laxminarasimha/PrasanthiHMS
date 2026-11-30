@@ -94,6 +94,11 @@ describe('the chart’s own print beside the nursing pages', () => {
     // On days chosen after the oldest reading sent, nothing of them was left out; on or before it, some may have been.
     expect(cappedOf(chart(30, 5, { vitals: 412, fluids: 9 }), '2026-11-28').vitals).toBeNull()
     expect(cappedOf(chart(30, 5, { vitals: 412, fluids: 9 }), '2026-11-27')).toEqual({ vitals: { shown: 30, of: 412 }, fluids: { shown: 5, of: 9 } })
+    // The 29th chosen, with the 28th's fluid day printed whole from 8 AM on the 28th for its early hours: the oldest entry
+    // read is 10:00 on the 28th, so entries of that day may be missing, and the line says so.
+    expect(cappedOf(chart(30, 5, { vitals: 412, fluids: 9 }), '2026-11-29', '2026-11-28 08:00').fluids).toEqual({ shown: 5, of: 9 })
+    expect(cappedOf(chart(30, 5, { vitals: 412, fluids: 9 }), '2026-11-29').fluids).toBeNull()
+    expect(cappedOf(chart(30, 5, { vitals: 412, fluids: 9 }), '2026-11-29', '2026-11-28 10:30').fluids).toBeNull()
     expect(cappedWords('observations', { shown: 300, of: 412 }, 'the case sheet’s TPR and intake / output chart prints')).toBe('The latest 300 of the stay’s 412 observations were read for this chart: the case sheet’s TPR and intake / output chart prints them all.')
   })
 })

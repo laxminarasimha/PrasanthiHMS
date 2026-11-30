@@ -531,6 +531,26 @@ describe('the diabetic part around the round', () => {
     expect(within(window).getByRole('button', { name: 'Record Finished' })).toBeTruthy()
   })
 
+  it('reads the whole chart before the rate window of a drip whose rate the log’s look brought: the window says the line’s rate', async () => {
+    let answer: SugarSheet = { ...sheet(), running: [running()] }
+    show(chartOf(), () => Promise.resolve({ data: answer }))
+    expect(await screen.findByText('Insulin infusion running · 5 ml/hr since yesterday 10:00 PM, Sample Nurse A')).toBeTruthy()
+    answer = { ...sheet(), now: '2026-11-29 06:02', running: [running({ rate: '2 ml/hr', since: '2026-11-29 05:50', by: B })] }
+    look()
+    expect(await screen.findByText('Insulin infusion running · 2 ml/hr since 5:50 AM, Sample Nurse B')).toBeTruthy()
+    // The server now: the rate changed to 2 ml/hr at 5:50 on Nurse B's phone; the chart on screen was read before it.
+    const rates = [{ id: 1, admission_dose_id: 80, changed_at: '2026-11-29 05:50', rate: '2 ml/hr', changed_by: 12, changer: B }]
+    const now = chartOf(mar('2026-11-29 06:02'))
+    now.orders = now.orders.map((o) => (o.id === 6 ? { ...o, doses: [{ ...dripDose, rates }] } : o))
+    serve(now, answer)
+    get.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Change the drip’s rate…' }))
+    await waitFor(() => expect(get).toHaveBeenCalledWith(URL, { shownOnScreen: true }))
+    const window = await screen.findByRole('dialog')
+    expect(await within(window).findByText(/2 ml\/hr since 5:50 AM/)).toBeTruthy()
+    expect(within(window).queryByText(/5 ml\/hr since yesterday/)).toBeNull()
+  })
+
   it('reads the chart before opening a drip the log shows and the chart does not hold yet, so its window finds it (W2)', async () => {
     const without = chartOf()
     without.orders = without.orders.map((o) => (o.id === 6 ? { ...o, doses: [] } : o))

@@ -152,23 +152,29 @@ export const startWords = (starts: string) => clock(`0000-00-00 ${starts}`).repl
 /**
  * What the chart's latest readings leave out of the stay, by the server's own counts: the chart sends the latest 300
  * observations and 500 entries. `from`: the first day printed, when days are chosen; those left out are older than the
- * oldest one sent, so on days after it nothing was left out. Nothing is said when the server sent no counts.
+ * oldest one sent, so on days after it nothing was left out. `fluidsFrom`: the first moment the intake and output print
+ * from, when it is earlier than that day (a fluid day holding the first day's early hours, printed whole from its 8 AM
+ * start the day before). Nothing is said when the server sent no counts.
  */
-export function cappedOf(chart: Pick<Chart, 'vitals' | 'fluids' | 'counts'>, from?: string): Capped {
-  const part = (times: string[], of: number | undefined) => {
+export function cappedOf(chart: Pick<Chart, 'vitals' | 'fluids' | 'counts'>, from?: string, fluidsFrom?: string): Capped {
+  const moment = (at?: string) => (at === undefined ? undefined : at.length === 10 ? `${at} 00:00` : at)
+  const part = (times: string[], of: number | undefined, first: string | undefined) => {
     if (of === undefined || of <= times.length) return null
     const oldest = times.reduce<string | null>((was, at) => (was === null || at < was ? at : was), null)
-    if (from && oldest && from > oldest.slice(0, 10)) return null
+    // Nothing printed is as old as the oldest one read: nothing of it was left out.
+    if (first && oldest && first > oldest) return null
     return { shown: times.length, of }
   }
   return {
     vitals: part(
       chart.vitals.map((v) => v.recorded_at),
       chart.counts?.vitals,
+      moment(from),
     ),
     fluids: part(
       chart.fluids.map((f) => f.recorded_at),
       chart.counts?.fluids,
+      moment(fluidsFrom ?? from),
     ),
   }
 }

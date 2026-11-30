@@ -358,12 +358,15 @@ export function IpdBookletPrint() {
     chart: () => {
       if (!loaded.chart) return
       const chart = chartBetween(loaded.chart, from, to)
+      // A fluid day holding the first day's early hours prints whole from its start the day before: the line about
+      // entries the chart did not read is judged from there.
+      const fluidsFrom = chart.fluid_days.reduce<string | undefined>((first, d) => (d.from && d.from < `${from} 00:00` && (first === undefined || d.from < first) ? d.from : first), undefined)
       const orders = marShown ? chart.orders.filter((o) => o.kind !== 'medicine') : chart.orders
       // What will print: the readings kept, the graphs (drawn from two readings on), the orders and, without the TPR
       // sheet, the intake and output.
       const readings = observationsKept(chart.vitals, observations, onTprSheet).length + (chart.vitals.length >= 2 ? 1 : 0)
       if (readings + orders.length + (tprShown ? 0 : chart.fluids.length) > 0)
-        sheets.push({ key: 'chart', title: 'Inpatient chart', className: 'chart-print', body: <ChartBody a={a} chart={chart} medicines={!marShown} observations={observations} fluids={!tprShown} capped={cappedOf(loaded.chart, from)} onTprSheet={onTprSheet} /> })
+        sheets.push({ key: 'chart', title: 'Inpatient chart', className: 'chart-print', body: <ChartBody a={a} chart={chart} medicines={!marShown} observations={observations} fluids={!tprShown} capped={cappedOf(loaded.chart, from, fluidsFrom)} onTprSheet={onTprSheet} /> })
       else nothing.push('chart')
     },
     diabetic: () => {

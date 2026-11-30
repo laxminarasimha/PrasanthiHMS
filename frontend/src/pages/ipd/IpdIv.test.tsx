@@ -271,6 +271,17 @@ describe('the IV part: each order given as an infusion, with its running bottle'
     expect((within(dialog()).getByLabelText(/Time it finished/) as HTMLInputElement).min).toBe('2026-11-29T09:02')
   })
 
+  it('says so when the log’s Add to intake meets a newer chart that has the end taken back: never a broken "Ended" line', async () => {
+    // The log, read at 9:00, has the bottle ended at 8:58 and offers Add to intake; the chart, read at 9:05, has that end
+    // taken back (the bottle runs again).
+    show({ ...chartOf(null, [chartOrder(tds, [chartDose()]), chartOrder(rl, [])]), now: '2026-11-29 09:05' }, sheet([row({ ended_at: '2026-11-29 08:58', ended_by: A, volume_ml: 500, intake_addable: true })]))
+    const log = await screen.findByRole('table')
+    fireEvent.click(within(log).getByRole('button', { name: 'Add to intake…' }))
+    expect(within(dialog()).getByText('This bottle is recorded as running again: record Finished first, then add it to the intake.')).toBeTruthy()
+    expect(within(dialog()).queryByText(/^Ended/)).toBeNull()
+    expect(within(dialog()).queryByRole('button', { name: 'Add to intake' })).toBeNull()
+  })
+
   it('names an order the chart does not hold yet in its bottle’s window from the log’s row, never "Medicine" (W5)', async () => {
     const dns = row({ dose_id: 76, order_id: 3, title: 'IVF Sample DNS 500 ml', started_at: '2026-11-29 10:50', started_by: B, rate: '80 ml/hr' })
     show(running(), looks([row(), dns]))

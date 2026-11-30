@@ -1002,10 +1002,20 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
           </>
         )}
 
-        {step.name === 'intake' && stepBottle && (
+        {/* A list read before the chart offered it: the chart, newer, has the end taken back, or the volume added already. */}
+        {step.name === 'intake' && stepBottle && (!stepBottle.ended_at || stepBottle.intake_id !== null) && (
+          <>
+            <p className="notice">
+              {!stepBottle.ended_at ? 'This bottle is recorded as running again: record Finished first, then add it to the intake.' : 'This bottle’s volume is already on the intake.'}
+            </p>
+            <div className="mar-actions">{back}</div>
+          </>
+        )}
+
+        {step.name === 'intake' && stepBottle && stepBottle.ended_at && stepBottle.intake_id === null && (
           <>
             <p className="bottle-line">
-              Ended {whenAt(stepBottle.ended_at ?? '', today)}
+              Ended {whenAt(stepBottle.ended_at, today)}
               {stepBottle.ender ? ` by ${stepBottle.ender.name}` : ''}
             </p>
             {stepBottle.volume_ml !== null ? (

@@ -334,13 +334,14 @@ export function bottleFrom(orders: ChartOrder[], mar: Mar | null | undefined, do
   }
   if (!row) return own
   // The chart is newer than the log (its list is the chart's): the bottle as the chart has it, its start, rates and end,
-  // so the window says what the list says; what may be done with it (removals, intake) as the log's row says (W5).
+  // so the window says what the list says; what may be done with it (removals, intake) as the log's row says, but only
+  // while the row and the chart agree on its end and its intake: never Nurse A's take-back offered on Nurse B's newer
+  // end, nor "Add to intake" on a volume the chart has added already (W5).
+  const same = row.ended_at === own.ended_at && (row.intake_id ?? null) === own.intake_id
   return {
     ...own,
     rates: own.rates.map((r) => ({ ...r, removable: row.rates.find((x) => x.id === r.id)?.removable ?? false })),
-    end_removable: row.end_removable,
-    end_takes_intake: Boolean(row.end_removable && row.end_takes_intake),
-    intake_addable: row.intake_addable,
+    ...(same ? { end_removable: row.end_removable, end_takes_intake: Boolean(row.end_removable && row.end_takes_intake), intake_addable: row.intake_addable } : {}),
   }
 }
 

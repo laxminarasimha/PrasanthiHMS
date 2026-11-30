@@ -11,7 +11,7 @@ import { useSendOnce } from '../../sendOnce'
 import { useUnsaved } from '../../unsaved'
 import { inputValue, serverMs, serverStamp, stamp, whenAt } from './chartClock'
 import { DoseWindow, type BottleStep } from './DoseWindow'
-import { logTime, openBottles, stoppedLine } from './ivRows'
+import { logTime, stoppedLine } from './ivRows'
 import { orderLine, serverDay, type BedsideChart, type DoseTarget, type Sent } from './marGrid'
 import { URINE_KETONES, URINE_SUGAR, type ChartPartProps, type SugarMark, type SugarRow, type SugarRunning, type SugarSheet, type UrineKetones, type UrineSugar } from './nursingTypes'
 import {
@@ -27,6 +27,7 @@ import {
   newestSugar,
   offeredInsulin,
   readingLine,
+  runningFromChart,
   sugarBody,
   sugarOut,
   sugarProblems,
@@ -226,15 +227,15 @@ export function IpdSugar({ chart, url, offset, write, canChart, send, reload, qu
   }
 
   /**
-   * A drip's own step (its rate, or Finished). What the log shows and the chart does not hold yet is first read with the
-   * whole chart (the host's read, in order with any write on its way): a bottle started on another screen since the
-   * chart was read, so the window finds it; or its order's stop, so the window says "Order stopped" and offers no next
-   * bottle (W4).
+   * A drip's own step (its rate, or Finished). When the drip as the line shows it is not the chart's own (a bottle
+   * started, a rate changed or an order stopped on another screen, brought by the log's look), the whole chart is read
+   * first (the host's read, in order with any write on its way), so the window says what the line says: the rate now
+   * and since when, and the earliest time a change may take; "Order stopped" with no next bottle (W4).
    */
   const openDrip = async (d: SugarRunning, step: 'rate' | 'finish') => {
     if (busy !== null) return
-    const held = chart.orders.find((o) => o.id === d.order_id)
-    if (!held || !openBottles(held).some((b) => b.id === d.dose_id) || (Boolean(d.stopped_at) && !held.stopped_at)) {
+    const held = runningFromChart(chart.orders).find((r) => r.dose_id === d.dose_id)
+    if (!held || held.rate !== d.rate || held.since !== d.since || (Boolean(d.stopped_at) && !held.stopped_at)) {
       setBusy(`drip-${d.dose_id}`)
       try {
         await reload()

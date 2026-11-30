@@ -298,9 +298,18 @@ describe('a bottle as the window shows it', () => {
     expect(bottle).toMatchObject({ id: 70, orderId: 1, ended_at: null, rates: [{ id: 3, rate: '60 ml/hr', removable: true }] })
   })
 
-  it('takes the IV sheet’s row when the chart’s two days do not hold it', () => {
-    const bottle = bottleFrom([order], null, 70, [row({ ended_at: '2026-11-29 10:30', volume_ml: 300, end_removable: true, intake_addable: true })])
-    expect(bottle).toMatchObject({ id: 70, orderId: 1, ended_at: '2026-11-29 10:30', volume_ml: 300, end_removable: true, intake_addable: true })
+  it('takes the bottle as the chart has it when the chart’s two days do not hold it, and what may be done from the IV sheet’s row only while the two agree', () => {
+    // The row says what the chart says (ended at 10:30, its 300 ml on the intake): its permissions stand.
+    const agreeing = bottleFrom([order], null, 70, [row({ ended_at: '2026-11-29 10:30', volume_ml: 300, intake_id: 12, end_removable: true, intake_addable: false })])
+    expect(agreeing).toMatchObject({ id: 70, orderId: 1, ended_at: '2026-11-29 10:30', volume_ml: 300, intake_id: 12, end_removable: true, intake_addable: false })
+    // An older row, before the volume was added: never "Add to intake" on a volume the chart has added, nor its take-back.
+    const older = bottleFrom([order], null, 70, [row({ ended_at: '2026-11-29 10:30', volume_ml: 300, end_removable: true, intake_addable: true })])
+    expect(older).toMatchObject({ id: 70, ended_at: '2026-11-29 10:30', intake_id: 12, end_removable: false, intake_addable: false })
+    // An older row that has the bottle ended, where the chart has the end taken back: the chart's running bottle.
+    const runningAgain = chartOrder({ doses: [chartDose()] })
+    expect(bottleFrom([runningAgain], null, 70, [row({ ended_at: '2026-11-29 10:30', volume_ml: 300, end_removable: true, intake_addable: true })])).toMatchObject({ ended_at: null, end_removable: false, intake_addable: false })
+    // An order the chart does not hold yet: the row as it is.
+    expect(bottleFrom([], null, 70, [row({ ended_at: '2026-11-29 10:30', volume_ml: 300, end_removable: true, intake_addable: true })])).toMatchObject({ ended_at: '2026-11-29 10:30', end_removable: true, intake_addable: true })
   })
 
   it('takes the IV sheet’s row first when its look is newer than the chart, as the IV part’s list then shows it (W5)', () => {
