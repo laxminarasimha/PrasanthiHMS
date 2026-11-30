@@ -112,6 +112,13 @@ class IpdScoresTest extends TestCase
         $stored = AdmissionScore::latest('id')->first();
         $this->assertSame([['key' => 'falls', 'answer' => 'yes', 'points' => 25], ['key' => 'secondary', 'answer' => 'yes', 'points' => 15]], array_slice($stored->items, 0, 2));
         $this->assertCount(6, $stored->items);
+        // Each score is one line in the record of changes, in the label's words, naming the case and never the remarks.
+        $lines = AuditLog::count();
+        $this->scoreNow(self::LOW, more: ['remarks' => 'Sample private remark']);
+        $this->assertSame(1, AuditLog::count() - $lines);
+        $line = AuditLog::latest('id')->first();
+        $this->assertSame('Scored the fall risk (Morse)', AuditLog::words($line)['action']);
+        $this->assertStringNotContainsString('private', (string) $line->summary);
     }
 
     public function test_the_band_edges_24_and_25_and_44_and_45(): void

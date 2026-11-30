@@ -4,15 +4,20 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Admission;
+use App\Models\AdmissionNote;
 use App\Models\AdmissionOrder;
 use App\Models\AuditLog;
 use App\Models\Setting;
+use App\Models\User;
 use App\Support\DoseSlots;
 use App\Support\NursingTimes;
 use App\Support\WardNursing;
+use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -56,7 +61,8 @@ class IpdWardController extends Controller
 
     /**
      * Every admitted patient, in bed order, with what is due now: the medicines (DoseSlots) and the nursing checks
-     * (WardNursing, the reader To do uses too). A patient with no bed comes last.
+     * (WardNursing, the reader To do uses too). A patient with no bed comes last. Each bed's handover notes still to be
+     * taken are those this person may take, by the rule of the Taken button and of To do's line.
      */
     public function show(Request $request): JsonResponse
     {
@@ -68,7 +74,9 @@ class IpdWardController extends Controller
             ->get();
         $due = DoseSlots::ward($cases, $now, $settings);
         // Each fact is guarded inside; should the reader itself fail, every bed says "check by hand".
-        $nursing = DoseSlots::safely(fn () => WardNursing::ward($cases, $now, NursingTimes::settings()), []);
+        $times = NursingTimes::settings();
+        $read = DoseSlots::safely(fn () => WardNursing::read($cases, $now, $times), null);
+        $nursing = $read === null ? [] : DoseSlots::safely(fn () => self::forViewer($read, $request->user(), $now, $times), []);
         $unknown = WardNursing::unknown($now);
         $toConfirm = $cases->isEmpty() ? collect() : AdmissionOrder::query()->whereIn('admission_id', $cases->pluck('id'))->where('kind', 'medicine')
             ->whereNotNull('telephone_doctor_id')->whereNull('confirmed_at')
@@ -96,6 +104,38 @@ class IpdWardController extends Controller
         ] + ($due[$a->id] ?? $empty) + ['to_confirm' => (int) ($toConfirm[$a->id] ?? 0), 'nursing' => $nursing[$a->id] ?? $unknown])->values();
 
         return response()->json(['now' => $now->format('Y-m-d H:i'), 'columns' => $settings['columns'], 'beds' => $beds]);
+    }
+
+    /**
+     * The beds' nursing facts as this person is to see them: a handover note is left among those still to be taken
+     * only if this person may take it, by NursingTimes::toTake() (the Taken button's own rule: a ward login, never the
+     * note's author, and once taken only its taker after a change), asked at the first moment the card lists it (the
+     * handover's time, or now), and not if this person gave any note for that shift handover (with no duty list, the
+     * nurse going off duty is not asked to take). When it is listed stays the screen's, moved by the clock as To do's
+     * row is. So the card and To do never disagree.
+     *
+     * @param  array{beds: array<int, array<string, mixed>>, notes: Collection<int, AdmissionNote>, gave: array<string, list<int>>, took: array<string, list<int>>}  $read
+     * @param  array<string, mixed>  $settings
+     * @return array<int, array<string, mixed>>
+     */
+    private static function forViewer(array $read, User $viewer, CarbonInterface $now, array $settings): array
+    {
+        $beds = $read['beds'];
+        $now = CarbonImmutable::instance($now);
+        foreach ($beds as $id => $facts) {
+            $beds[$id]['to_take'] = array_values(array_filter($facts['to_take'], function (array $n) use ($read, $viewer, $now, $settings) {
+                $note = $read['notes']->get($n['id']);
+                if (! $note instanceof AdmissionNote) {
+                    return false;
+                }
+                $for = CarbonImmutable::parse($n['for']);
+
+                return NursingTimes::toTake($note, $viewer, $for->gt($now) ? $for : $now, $settings)
+                    && ($n['kind'] !== 'shift' || ! in_array((int) $viewer->id, $read['gave'][$n['for']] ?? [], true));
+            }));
+        }
+
+        return $beds;
     }
 
     /** The times on the medicine chart: what each word follows, and a change waiting to take hold. Open to all staff. */

@@ -763,7 +763,7 @@ class ToDoList
             if ($facts['failed']['handover']) {
                 $rows[] = self::stayRow($a, $place, WardNursing::NOT_WORKED_OUT, $to, true);
             } elseif ($h !== null && $h['written'] === [] && $at >= $h['opens_at'] && $at < $h['write_until'] && ! in_array((int) $user->id, $read['took'][$h['for']] ?? [], true)) {
-                $rows[] = self::stayRow($a, $place, 'For the '.self::chartTimeAt($h['for'], $now->toDateString()).' handover', $to, $at >= $h['urgent_from']);
+                $rows[] = self::stayRow($a, $place, 'For '.self::handoverName($h['for'], $now->toDateString()), $to, $at >= $h['urgent_from']);
             }
         }
 
@@ -809,13 +809,29 @@ class ToDoList
                     $n['changed'] => 'Changed after you took it '.WardNursing::saidAt(Carbon::parse((string) $n['taken_at']), $today).': read it again',
                     $n['kind'] === 'other' => 'Handover '.WardNursing::saidAt(Carbon::parse($n['for']), $today).' · '.$given,
                     $n['kind'] === 'move' => 'Handover for a bed move '.WardNursing::saidAt(Carbon::parse($n['for']), $today).' · '.$given,
-                    default => 'For the '.self::chartTimeAt($n['for'], $today).' handover · '.$given.' '.WardNursing::saidAt(Carbon::parse($n['given_at']), $today),
+                    default => 'For '.self::handoverName($n['for'], $today).' · '.$given.' '.WardNursing::saidAt(Carbon::parse($n['given_at']), $today),
                 };
                 $rows[] = self::stayRow($a, $place, $detail, "/ipd/{$a->id}?tab=notes&note={$n['id']}", $at >= $n['urgent_from']);
             }
         }
 
         return $rows;
+    }
+
+    /**
+     * A shift handover by its time, as a row names it: "the 8 PM handover"; "yesterday’s 8 PM handover" after
+     * midnight; "the 27 Nov 8 PM handover" further back. The Ward card (wardDue.ts) says it the same way.
+     */
+    private static function handoverName(string $for, string $today): string
+    {
+        $at = Carbon::parse($for);
+        $day = $at->toDateString();
+        $time = self::chartTimeAt($for, $day);
+        if ($day === $today) {
+            return "the {$time} handover";
+        }
+
+        return $day === Carbon::parse($today)->subDay()->toDateString() ? "yesterday’s {$time} handover" : 'the '.$at->format('j M')." {$time} handover";
     }
 
     /**

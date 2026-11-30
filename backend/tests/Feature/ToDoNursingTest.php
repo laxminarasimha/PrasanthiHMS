@@ -244,7 +244,8 @@ class ToDoNursingTest extends TestCase
         $this->assertSame([['text' => 'General Ward · Bed 3 · Sample Patient', 'detail' => 'For the 8 PM handover · given by Sample Nurse A at 7:10 PM', 'to' => "/ipd/{$stay->id}?tab=notes&note={$note->id}"]], $line['rows']);
         $this->assertFalse($this->line('handover_take', $this->other, '2026-11-29 20:29')['urgent']);
         $this->assertTrue($this->line('handover_take', $this->other, '2026-11-29 20:30')['urgent']);
-        $this->assertNotNull($this->line('handover_take', $this->other, '2026-11-30 06:59'));
+        // After midnight the handover is named by its day.
+        $this->assertSame('For yesterday’s 8 PM handover · given by Sample Nurse A yesterday at 7:10 PM', $this->rowOf($this->line('handover_take', $this->other, '2026-11-30 06:59'), $stay));
         $this->assertNull($this->line('handover_take', $this->other, '2026-11-30 07:00'));
 
         // The giver is never asked to take her own note, nor is a doctor.

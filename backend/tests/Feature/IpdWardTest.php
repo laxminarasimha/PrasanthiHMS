@@ -210,16 +210,58 @@ class IpdWardTest extends TestCase
         $this->assertSame([['id' => $this->nurse->id, 'name' => 'Sample Nurse'], '2026-11-29 07:45', '2026-11-29 08:30', '2026-11-29 19:00'], [
             $nursing['handover']['written'][0]['given_by'], $nursing['handover']['written'][0]['take_from'], $nursing['handover']['written'][0]['urgent_from'], $nursing['handover']['written'][0]['until'],
         ]);
-        // Still to be taken: only the note changed after it was taken (by its taker, the screen decides).
-        $this->assertSame([true], array_column($nursing['to_take'], 'changed'));
+        // Still to be taken, as the Taken button and To do decide it for each login: the nurse who gave both notes has
+        // none of her own to take; the one who took them has the note changed since; anyone else, none (it was taken).
+        $this->assertSame([], $nursing['to_take']);
+        $toTake = function (User $who) {
+            Sanctum::actingAs($who);
 
-        // Outside every window: no handover, the notes still to take kept until 7 PM.
+            return $this->getJson('/api/ipd/ward')->assertOk()->json('beds.0.nursing.to_take');
+        };
+        $this->assertSame([true], array_column($toTake($other), 'changed'));
+        $this->assertSame([], $toTake(User::factory()->create(['role' => 'nurse'])));
+        // A doctor never takes a handover.
+        $this->assertSame([], $toTake($this->doctor));
+
+        // Outside every window: no handover, the note still to take kept until 7 PM.
         $this->travelTo('2026-11-29 13:00');
-        $nursing = $this->getJson('/api/ipd/ward')->assertOk()->json('beds.0.nursing');
-        $this->assertNull($nursing['handover']);
-        $this->assertCount(1, $nursing['to_take']);
+        $this->assertNull($this->getJson('/api/ipd/ward')->assertOk()->json('beds.0.nursing.handover'));
+        $this->assertCount(1, $toTake($other));
         $this->travelTo('2026-11-29 19:00');
-        $this->assertSame([], $this->getJson('/api/ipd/ward')->assertOk()->json('beds.0.nursing.to_take'));
+        $this->assertSame([], $toTake($other));
+    }
+
+    public function test_the_notes_to_take_on_a_card_follow_the_taken_buttons_rule_and_the_clock_is_left_to_the_screen(): void
+    {
+        $bed = Bed::create(['ward' => 'General Ward', 'bed_no' => '4', 'daily_charge' => 800]);
+        $two = Bed::create(['ward' => 'General Ward', 'bed_no' => '5', 'daily_charge' => 800]);
+        $stay = $this->stay($bed, 'Sample Patient');
+        $other = $this->stay($two, 'Sample Other');
+        $outgoing = User::factory()->create(['role' => 'nurse', 'name' => 'Sample Nurse Out']);
+        $incoming = User::factory()->create(['role' => 'nurse', 'name' => 'Sample Nurse In']);
+        $mark = function (Admission $on, User $by, string $at, string $for, string $kind = 'shift') {
+            $this->travelTo($at);
+            $note = AdmissionNote::create(['admission_id' => $on->id, 'kind' => 'nursing', 'noted_at' => $at, 'body' => 'Sample handover words.', 'created_by' => $by->id]);
+            $note->forceFill(['handover_for' => $for, 'handover_kind' => $kind, 'handover_at' => $at])->save();
+
+            return $note->id;
+        };
+        $first = $mark($stay, $outgoing, '2026-11-29 19:10', '2026-11-29 20:00');
+        $second = $mark($other, $this->nurse, '2026-11-29 19:10', '2026-11-29 20:00');
+        $ids = function (User $who) {
+            Sanctum::actingAs($who);
+
+            return collect($this->getJson('/api/ipd/ward')->assertOk()->json('beds'))->flatMap(fn (array $b) => array_column($b['nursing']['to_take'], 'id'))->all();
+        };
+
+        // Sent before the handover's time, for the card to list from 8 PM by the clock, as To do does.
+        $this->assertSame([$first, $second], $ids($incoming));
+        // The nurse going off duty (she gave a note for 8 PM) is not asked to take the other bed's 8 PM note.
+        $this->assertSame([], $ids($outgoing));
+        // A handover at another time (3:10 AM) is hers to take all the same, while the 8 PM notes stay out.
+        $late = $mark($stay, $this->nurse, '2026-11-30 03:10', '2026-11-30 03:10', 'other');
+        $this->assertSame([$late], $ids($outgoing));
+        $this->assertSame([$first, $late, $second], $ids($incoming));
     }
 
     public function test_a_nursing_fact_that_cannot_be_read_says_check_by_hand_and_the_ward_still_answers(): void
