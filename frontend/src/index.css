@@ -950,6 +950,24 @@ tr.added-line td { background: var(--ok-soft); }
   .bills-print .new-sheet { break-before: page; page-break-before: always; }
   .bills-print tr.bill-group { break-after: avoid; page-break-after: avoid; }
 }
+/* The final bill on one page, as the hospital's own final bill: who and when in two columns (the address across both),
+   the lines, the money and two signatures. On paper it is drawn smaller when it would not fit (--fit, set by the page). */
+.bills-print .final-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; margin-bottom: 10px; line-height: 1.4; }
+.bills-print .final-meta dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 10px; margin: 0; align-content: start; }
+.bills-print .final-meta dl.wide { grid-column: 1 / -1; }
+.bills-print .final-meta dt { color: var(--muted); }
+.bills-print .final-meta dd { margin: 0; overflow-wrap: anywhere; }
+.bills-print .final-lines th, .bills-print .final-lines td { padding: 4px 6px; }
+.bills-print .final-bill .totals { gap: 3px 16px; margin-top: 10px; }
+.bills-print .final-bill .receipt-payments { margin-top: 8px; }
+.bills-print .final-sign { display: flex; justify-content: space-between; gap: 24px; margin-top: 44px; }
+.bills-print .final-sign span { min-width: 170px; padding-top: 6px; border-top: 1px solid var(--print-line, #999); text-align: center; }
+@media screen and (max-width: 640px) {
+  .bills-print .final-meta { grid-template-columns: 1fr; }
+  .bills-print .final-meta dl.wide { grid-column: auto; }
+  .bills-print .final-sign span { min-width: 0; flex: 1; }
+}
+@media print { .bills-print .final-bill { zoom: var(--fit, 1); } }
 /* Bed history on an IPD case, and the plain-language rules under a setup switch. */
 .bed-history li { align-items: flex-start; gap: 12px; }
 .plain-rules { margin: 8px 0 0; padding-left: 18px; }
