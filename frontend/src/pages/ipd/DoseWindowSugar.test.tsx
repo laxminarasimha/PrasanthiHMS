@@ -210,6 +210,34 @@ describe('the sugar reading in the dose window goes only with a dose recorded no
   })
 })
 
+describe('a reading tapped in by its chips is asked about before it is lost (W10)', () => {
+  it('asks before closing once HI, LO or a strip is tapped in "Not given…"', async () => {
+    const onClose = open(TEN, dueNow(), '2026-11-29 09:30')
+    fireEvent.click(inDialog('Not given…'))
+    fireEvent.click(within(within(dialog()).getByRole('group', { name: 'Or the meter shows' })).getByRole('button', { name: 'LO (meter)' }))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    const question = await screen.findByRole('alertdialog', { name: 'Close without saving?' })
+    expect(onClose).not.toHaveBeenCalled()
+    // Answered, as the app's box holds a question until it is.
+    fireEvent.click(within(question).getByRole('button', { name: 'Keep typing' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('still asks on the choices after Back, the reading kept', async () => {
+    const onClose = open(TEN, dueNow(), '2026-11-29 09:30')
+    fireEvent.click(inDialog('Given now'))
+    fireEvent.click(within(within(dialog()).getByRole('group', { name: 'Urine ketones' })).getByRole('button', { name: '++' }))
+    fireEvent.click(inDialog('Back'))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Close without saving?' })).getByRole('button', { name: 'Keep typing' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.click(inDialog('Given now'))
+    expect(within(within(dialog()).getByRole('group', { name: 'Urine ketones' })).getByRole('button', { name: '++', pressed: true })).toBeTruthy()
+  })
+})
+
 describe('"Not needed (sugar in range)" only for an insulin (W9, T22)', () => {
   it('is not offered for a medicine decided at each time that the doctor marked not insulin, nor one as needed not marked insulin', () => {
     open(TEN, dueNow(glargine({ title: 'Inj Sample heparin', dose: null, dose_each_time: true, insulin: false })), '2026-11-29 09:30')

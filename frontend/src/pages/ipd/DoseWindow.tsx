@@ -688,8 +688,10 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
   const filled =
     !gone &&
     ((step.name !== 'choose' && time !== filledTime) ||
-      ((step.name === 'given' || (step.name === 'repeat' && !step.body)) && ((eachTime && (amount.trim() !== '' || unit !== '')) || (needsWhy && why.trim() !== '') || rateAmount.trim() !== '' || rateUnit !== '' || finishedAt !== '' || hasSugarReading(sugar))) ||
+      ((step.name === 'given' || (step.name === 'repeat' && !step.body)) && ((eachTime && (amount.trim() !== '' || unit !== '')) || (needsWhy && why.trim() !== '') || rateAmount.trim() !== '' || rateUnit !== '' || finishedAt !== '')) ||
       (step.name === 'not_given' && (reason !== '' || otherReason.trim() !== '')) ||
+      // A reading typed or only tapped in (HI, LO, a strip), in whatever step: it stays until the window closes (W10).
+      (offersReading && hasSugarReading(sugar)) ||
       ((step.name === 'finish' || step.name === 'intake') && (volume.trim() !== '' || toIntake || startNext)) ||
       (step.name === 'rate' && (rateAmount.trim() !== '' || rateUnit !== '')))
   const timeShown = (step.name === 'given' && (!step.now || slotless)) || (step.name === 'not_given' && (late || slotless)) || (step.name === 'repeat' && !step.body) || ((step.name === 'finish' || step.name === 'rate') && (!endNow || !chart.open))
