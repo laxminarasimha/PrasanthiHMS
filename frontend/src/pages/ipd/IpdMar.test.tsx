@@ -253,6 +253,7 @@ describe('recording a dose in a cell of the medicine chart', () => {
     fireEvent.click(close)
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     fireEvent.mouseDown(document.querySelector('.modal-back')!)
+    fireEvent.click(document.querySelector('.modal-back')!)
     await aMoment()
     expect(within(dialog()).getByText('Inj Sample 1 g')).toBeTruthy()
     expect(screen.queryByText('Close without saving?')).toBeNull()
@@ -567,6 +568,7 @@ describe('recording a dose in a cell of the medicine chart', () => {
     await waitFor(() => expect(screen.queryByText('Close without saving?')).toBeNull())
     expect(amount.value).toBe('8')
     fireEvent.mouseDown(document.querySelector('.modal-back')!)
+    fireEvent.click(document.querySelector('.modal-back')!)
     expect(dialog().className).toContain('nudge')
 
     // Back on the choices nothing is put in: Escape closes at once, and the chart is read again.
@@ -910,6 +912,7 @@ describe('writing an order', () => {
     fireEvent.click(inDialog('Close'))
     fireEvent.keyDown(field(/^Medicine/), { key: 'Escape' })
     fireEvent.mouseDown(document.querySelector('.modal-back')!)
+    fireEvent.click(document.querySelector('.modal-back')!)
     await new Promise((done) => setTimeout(done, 50))
     expect(screen.getByRole('dialog', { name: 'New order' })).toBeTruthy()
     expect(screen.queryByText('Close without saving?')).toBeNull()
@@ -1023,6 +1026,7 @@ describe('writing an order', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Keep typing' }))
     await waitFor(() => expect(screen.queryByText('Close without saving?')).toBeNull())
     fireEvent.mouseDown(document.querySelector('.modal-back')!)
+    fireEvent.click(document.querySelector('.modal-back')!)
     expect(dialog().className).toContain('nudge')
     expect([field(/^Medicine/).value, field(/^Note/).value]).toEqual(['Inj Ceftriaxone 1 g', 'After the test dose'])
     expect(post).toHaveBeenCalledTimes(1)
