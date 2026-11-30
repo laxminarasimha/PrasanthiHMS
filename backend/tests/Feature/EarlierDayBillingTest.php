@@ -69,7 +69,7 @@ class EarlierDayBillingTest extends TestCase
 
     public function test_front_desk_charges_and_their_money_count_on_the_day_they_belong_to(): void
     {
-        $service = Service::factory()->create(['price' => 200]);
+        $service = Service::factory()->create(['name' => 'Dressing', 'type' => 'other', 'price' => 200]);
         $test = LabTest::create(['name' => 'CBP', 'price' => 300]);
         $test->parameters()->create(['name' => 'Haemoglobin']);
 
@@ -114,7 +114,7 @@ class EarlierDayBillingTest extends TestCase
 
     public function test_an_entry_for_today_is_an_ordinary_one_and_money_of_an_old_bill_can_be_taken_today(): void
     {
-        $service = Service::factory()->create(['price' => 200]);
+        $service = Service::factory()->create(['name' => 'Dressing', 'type' => 'other', 'price' => 200]);
         $bill = $this->postJson('/api/bills', ['patient_id' => $this->patient->id, 'service_id' => $service->id, 'billed_on' => today()->toDateString()])->assertCreated()->json('id');
         $this->assertNull(Bill::find($bill)->entered_at);
         $this->assertSame(today()->toDateString(), Bill::find($bill)->created_at->toDateString());
@@ -129,7 +129,7 @@ class EarlierDayBillingTest extends TestCase
 
     public function test_the_date_cannot_be_ahead_too_far_back_or_put_money_before_its_bill(): void
     {
-        $service = Service::factory()->create(['price' => 200]);
+        $service = Service::factory()->create(['name' => 'Dressing', 'type' => 'other', 'price' => 200]);
         $ask = ['patient_id' => $this->patient->id, 'service_id' => $service->id];
 
         $this->postJson('/api/bills', $ask + ['billed_on' => today()->addDay()->toDateString()])->assertStatus(422)->assertJsonValidationErrors('billed_on');
@@ -148,7 +148,7 @@ class EarlierDayBillingTest extends TestCase
 
     public function test_a_closed_day_refuses_an_entry_dated_into_it_until_it_is_reopened(): void
     {
-        $service = Service::factory()->create(['price' => 200]);
+        $service = Service::factory()->create(['name' => 'Dressing', 'type' => 'other', 'price' => 200]);
         $close = $this->close($this->then);
 
         $this->postJson('/api/front-desk/charges', ['patient_id' => $this->patient->id, 'services' => [['service_id' => $service->id]], 'billed_on' => $this->then])->assertStatus(423);
@@ -260,7 +260,7 @@ class EarlierDayBillingTest extends TestCase
 
     public function test_only_those_given_it_may_enter_for_an_earlier_day(): void
     {
-        $service = Service::factory()->create(['price' => 200]);
+        $service = Service::factory()->create(['name' => 'Dressing', 'type' => 'other', 'price' => 200]);
         $batch = $this->stock();
         $desk = User::factory()->create(['role' => 'frontdesk']);
         Sanctum::actingAs($desk);

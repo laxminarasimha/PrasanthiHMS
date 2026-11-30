@@ -191,6 +191,10 @@ export function AppointmentForm({ patient: startPatient, date, time: startTime, 
           placeholder="Choose service"
           error={errors.service_id}
         />
+        {/* A doctor's fee comes with the doctor. Where none is set yet, the desk is told why it must choose. */}
+        {doctorId && !offered.some((s) => s.doctor_id) && (
+          <p className="muted small span-2 no-fee-note">This doctor has no consultation fee of their own yet, so the service is chosen from the hospital’s list. The fee is set on the doctor’s staff page.</p>
+        )}
         <SelectField label="Status" value={status} onChange={setStatus} options={STATUSES} />
         <SelectField label="Duration" value={duration} onChange={setDuration} options={DURATIONS} />
         <TextField

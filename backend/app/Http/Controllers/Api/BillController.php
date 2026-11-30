@@ -12,6 +12,7 @@ use App\Models\Payment;
 use App\Models\Service;
 use App\Support\BillOnIpd;
 use App\Support\DiscountWhy;
+use App\Support\DoctorFee;
 use App\Support\EarlierDay;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -213,6 +214,7 @@ class BillController extends Controller
             throw ValidationException::withMessages(['unit_price' => 'You are not allowed to change the price. It is ₹'.(float) $service->price.' on the price list.']);
         }
         $discount = (float) ($data['line_discount'] ?? 0);
+        DoctorFee::onVisit($service, $bill);
 
         if ($discount > $price * $quantity) {
             throw ValidationException::withMessages(['line_discount' => 'The discount cannot be more than the charge.']);

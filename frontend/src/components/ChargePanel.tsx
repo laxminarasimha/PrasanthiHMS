@@ -3,6 +3,7 @@ import { useAuth } from '../auth'
 import { api, fieldErrors } from '../api'
 import { PAYMENT_MODES, rupees, today } from '../format'
 import type { LabCatalogueTest, LabPackage, Service } from '../types'
+import { isConsultation, offeredTo, usualService } from '../doctorFee'
 import { matchAdvised, namesOf } from './LabOrderForm'
 import { ReferredBy } from './ReferredBy'
 import { DiscountWhy } from './DiscountWhy'
@@ -20,6 +21,12 @@ type Props = {
   appointmentId?: number
   /** The doctor of that visit, offered as who referred the lab tests. */
   doctor?: string
+  /** That doctor's id: the visit's own consultation may be added to its bill, and only what that doctor gives. */
+  doctorId?: number
+  /** The hospital's doctors, for whoever has no visit: a consultation with one of them is booked, not billed loose. */
+  doctors?: { id: number; name: string }[]
+  /** Opens the booking form for this patient with that doctor chosen. */
+  onBook?: (doctorId: string) => void
   /** Tests the doctor advised, as typed on the visit pad: those the lab offers are put in the list ready. */
   advised?: string
   /** The day whose list this was opened from. On the list of an earlier day, what is added belongs to that day unless the desk says today. */
@@ -45,13 +52,14 @@ type Props = {
 }
 
 type Line = { key: string; type: 'service' | 'test' | 'package' | 'typed'; id: number | null; name: string; price: string; quantity: string; discount: string }
-type Found = { key: string; type: 'service' | 'test' | 'package'; id: number; name: string; price: number; note?: string }
+/** "book" is a consultation with a doctor for someone with no visit: choosing it opens the booking form instead of adding a line. */
+type Found = { key: string; type: 'service' | 'test' | 'package' | 'book'; id: number; name: string; price?: number; note?: string; consultation?: boolean }
 type Due = { id: number; bill_no: string; kind: 'appointment' | 'lab' | 'other'; order_no: string | null; total: number; paid: number; due: number; items: string[] }
 
 /** The most times one test may be put on one lab order; the server holds the same limit. */
 const MOST_TIMES = 9
 
-const TAG = { service: 'Service', test: 'Lab test', package: 'Lab package', typed: 'Typed' } as const
+const TAG = { service: 'Service', test: 'Lab test', package: 'Lab package', typed: 'Typed', book: 'Consultation' } as const
 const KIND = { appointment: 'Services', other: 'Services', lab: 'Lab' } as const
 
 /**
@@ -59,7 +67,7 @@ const KIND = { appointment: 'Services', other: 'Services', lab: 'Lab' } as const
  * packages alike; everything chosen is saved together; then all that is due is collected at once.
  * Behind it the services become one bill and the lab tests a lab order with its own bill, as before.
  */
-export function ChargePanel({ patient, appointmentId, doctor, advised, date, services, tests, packages, onClose, onChange, onOpenBill, as = 'popup', collect: collects = true }: Props) {
+export function ChargePanel({ patient, appointmentId, doctor, doctorId, doctors, onBook, advised, date, services, tests, packages, onClose, onChange, onOpenBill, as = 'popup', collect: collects = true }: Props) {
   const { user } = useAuth()
   const prefs = useBillingPreferences()
   const box = useRef<HTMLInputElement>(null)
@@ -100,14 +108,22 @@ export function ChargePanel({ patient, appointmentId, doctor, advised, date, ser
     setAmount(sum > 0 ? String(Math.round(sum * 100) / 100) : '')
   }
 
-  // One list to search: every service, lab test and package, each under all the names it goes by.
+  // One list to search: every service, lab test and package, each under all the names it goes by. A consultation is
+  // not a loose service (the owner's rule of 2026-11-30): for a visit it is that visit's own, of its doctor; for someone
+  // with no visit it is "Consultation · the doctor", which opens the booking form, so the visit is on the day's list.
   const catalogue = useMemo(
     () => [
-      ...services.filter((s) => s.is_active !== false).map((s) => ({ found: { key: `service-${s.id}`, type: 'service' as const, id: s.id, name: s.name, price: s.price }, names: [s.name.toLowerCase(), (s.code ?? '').toLowerCase()] })),
+      ...(appointmentId && doctorId ? offeredTo(services, String(doctorId)) : []).map((s) => ({ found: { key: `service-${s.id}`, type: 'service' as const, id: s.id, name: s.name, price: s.price, consultation: true, note: doctor ? `For this visit to ${doctor}` : 'For this visit' }, names: [s.name.toLowerCase(), (s.code ?? '').toLowerCase(), 'consultation'] })),
+      ...(!appointmentId && onBook ? (doctors ?? []) : []).map((d) => ({
+        found: { key: `book-${d.id}`, type: 'book' as const, id: d.id, name: `Consultation · ${d.name}`, price: usualService(services, String(d.id))?.price, note: 'Opens a new appointment with this doctor, so the visit is on the day’s list and in the doctor’s queue' },
+        // Found by the doctor's name, by "consultation", and by the name of any consultation on the price list.
+        names: [d.name.toLowerCase(), 'consultation', 'opd', 'appointment', ...services.filter((s) => isConsultation(s) && s.is_active !== false).map((s) => s.name.toLowerCase())],
+      })),
+      ...services.filter((s) => s.is_active !== false && !isConsultation(s)).map((s) => ({ found: { key: `service-${s.id}`, type: 'service' as const, id: s.id, name: s.name, price: s.price }, names: [s.name.toLowerCase(), (s.code ?? '').toLowerCase()] })),
       ...packages.map((p) => ({ found: { key: `package-${p.id}`, type: 'package' as const, id: p.id, name: p.name, price: p.price, note: p.tests.map((t) => t.name).join(', ') }, names: [p.name.toLowerCase()] })),
       ...tests.map((t) => ({ found: { key: `test-${t.id}`, type: 'test' as const, id: t.id, name: t.name, price: t.price, note: t.sample_type ?? undefined }, names: [...namesOf(t), (t.code ?? '').toLowerCase()] })),
     ],
-    [services, tests, packages],
+    [services, tests, packages, appointmentId, doctorId, doctor, doctors, onBook],
   )
   const have = new Set(lines.map((l) => l.key))
   const words = term.trim().toLowerCase()
@@ -116,12 +132,18 @@ export function ChargePanel({ patient, appointmentId, doctor, advised, date, ser
         .filter((c) => !have.has(c.found.key) && c.names.some((n) => n && n.includes(words)))
         // A name that starts with what was typed comes before one that only contains it.
         .sort((a, b) => Number(b.names.some((n) => n.startsWith(words))) - Number(a.names.some((n) => n.startsWith(words))))
-        .slice(0, 8)
+        // Room for every doctor when "consultation" is typed.
+        .slice(0, 12)
         .map((c) => c.found)
     : []
 
   const add = (f: Found) => {
-    setLines((list) => [...list, { key: f.key, type: f.type, id: f.id, name: f.name, price: String(f.price), quantity: '1', discount: '' }])
+    if (f.type === 'book') {
+      // What is waiting in the list would be lost with the window: it is saved first.
+      if (lines.length > 0) return setError('Save the items in the list to the bill first, then book the consultation.')
+      return onBook?.(String(f.id))
+    }
+    setLines((list) => [...list, { key: f.key, type: f.type as Line['type'], id: f.id, name: f.name, price: String(f.price ?? ''), quantity: '1', discount: '' }])
     setTerm('')
     setAt(0)
     setSaved('')
@@ -255,15 +277,17 @@ export function ChargePanel({ patient, appointmentId, doctor, advised, date, ser
                 <button type="button" className={i === at ? 'on' : ''} onClick={() => add(f)} onMouseEnter={() => setAt(i)}>
                   <span className="charge-found">
                     <span>
-                      {f.name} <span className={`pill ${f.type === 'service' ? 'status-booked' : 'status-ongoing'}`}>{TAG[f.type]}</span>
+                      {f.name} <span className={`pill ${f.type === 'book' || f.consultation ? 'consult' : f.type === 'service' ? 'status-booked' : 'status-ongoing'}`}>{f.consultation ? 'Consultation' : TAG[f.type]}</span>
                     </span>
-                    <strong className="mono">{rupees(f.price)}</strong>
+                    <strong className="mono">{f.price === undefined ? 'Book' : rupees(f.price)}</strong>
                   </span>
                   {f.note && <small className="muted">{f.note}</small>}
                 </button>
               </li>
             ))}
             {found.length === 0 && <li className="none muted">Nothing on the price list or the lab’s list matches. Use “a charge not on the list” below.</li>}
+            {/* A consultation looked for on a visit's bill, where it is that visit's own or nothing. */}
+            {found.length === 0 && appointmentId && /consult|opd/.test(words) && <li className="none muted">A consultation for another doctor is a new appointment: book it from “New appointment”.</li>}
           </ul>
         )}
       </div>

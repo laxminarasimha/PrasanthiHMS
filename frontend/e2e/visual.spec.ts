@@ -313,7 +313,39 @@ test.describe('the patient’s window at the front desk', () => {
     await expect(box.getByRole('button', { name: 'Book an appointment' })).toBeEnabled()
     expect(await cutOff(page)).toEqual([])
     await box.getByRole('button', { name: 'Make a bill' }).click()
-    await expect(page.getByRole('dialog', { name: 'Sample Venkata Ramana Murthy' }).getByRole('tab', { name: 'Add bill' })).toBeVisible()
+    const visitBill = page.getByRole('dialog', { name: 'Sample Venkata Ramana Murthy' })
+    await expect(visitBill.getByRole('tab', { name: 'Add bill' })).toBeVisible()
+    // He has a visit today: the bill joins it, so a consultation here is that visit's own, of its doctor, and nothing else.
+    await visitBill.getByLabel('Find a service or lab test to add').fill('consult')
+    await expect(visitBill.locator('#charge-found').getByRole('option')).toHaveCount(1)
+    await expect(visitBill.getByRole('button', { name: /^OPD consultation/ })).toContainText('For this visit to Dr Sample Rao')
+    await visitBill.getByLabel('Find a service or lab test to add').fill('')
+    await page.keyboard.press('Escape')
+    await expect(visitBill).toBeHidden()
+
+    // Someone with no visit today. A consultation is not a loose service on a bill: it is a consultation with a doctor,
+    // at that doctor's fee, and choosing it opens the booking form with the doctor and the fee in place, so the visit is
+    // on the day's list and in the doctor's queue.
+    await find.fill('Sample Walk')
+    await results.getByText('Sample Walk In').click()
+    await page.getByRole('dialog', { name: 'Appointment or bill' }).getByRole('button', { name: 'Make a bill' }).click()
+    const bill = page.getByRole('dialog', { name: 'Sample Walk In' })
+    await bill.getByLabel('Find a service or lab test to add').fill('consult')
+    await expect(bill.getByRole('button', { name: /Consultation · Dr Sample Rao/ })).toContainText('₹500')
+    await expect(bill.getByRole('button', { name: /Consultation · Dr Sample Iyer/ })).toContainText('₹200')
+    await expect(bill.locator('#charge-found').getByRole('option')).toHaveCount(2)
+    expect(await cutOff(page)).toEqual([])
+    await expect(page).toHaveScreenshot('bill-consultation-1280.png')
+    await bill.getByRole('button', { name: /Consultation · Dr Sample Rao/ }).click()
+    const form = page.getByRole('dialog', { name: 'New appointment' })
+    await expect(form.getByText('Sample Walk In')).toBeVisible()
+    await expect(form.getByLabel(/^Doctor/)).toHaveValue('2')
+    // Only this doctor's own consultation is offered, already chosen with its price.
+    await expect(form.getByLabel('Service')).toHaveValue('10')
+    await expect(form.getByLabel('Service').locator('option')).toHaveCount(2)
+    await expect(form.getByLabel(/^Unit price/)).toHaveValue('500')
+    expect(await cutOff(page)).toEqual([])
+    await expect(page).toHaveScreenshot('book-consultation-1280.png')
     await page.keyboard.press('Escape')
 
     // Not found: what was typed starts the new patient's details.

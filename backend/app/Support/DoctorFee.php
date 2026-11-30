@@ -2,7 +2,9 @@
 
 namespace App\Support;
 
+use App\Models\Appointment;
 use App\Models\AuditLog;
+use App\Models\Bill;
 use App\Models\Service;
 use App\Models\User;
 use Illuminate\Validation\ValidationException;
@@ -58,6 +60,23 @@ class DoctorFee
     public static function only(Service $service): void
     {
         Service::where('doctor_id', $service->doctor_id)->whereKeyNot($service->id)->where('is_doctor_fee', true)->update(['is_doctor_fee' => false]);
+    }
+
+    /**
+     * A consultation is billed only as part of a visit to a doctor: never as a loose line on a bill of other services.
+     * Billed loose, the patient is on no doctor's list, the visit is counted for no one, and no follow-up days start
+     * (the owner's finding on the live site, 2026-11-30). On a visit's bill it must also be one that doctor gives.
+     */
+    public static function onVisit(?Service $service, Bill $bill): void
+    {
+        if ($service?->type !== 'appointment') {
+            return;
+        }
+        $doctorId = $bill->appointment_id ? Appointment::whereKey($bill->appointment_id)->value('doctor_id') : null;
+        if (! $doctorId) {
+            throw ValidationException::withMessages(['service_id' => "“{$service->name}” is a consultation, so it is given as an appointment with the doctor: the patient then shows on the day’s list and in the doctor’s queue, and the visit is counted. Book the appointment instead of adding it to this bill."]);
+        }
+        self::fits($service->id, (int) $doctorId);
     }
 
     /** A doctor's own service is billed only for that doctor's visits; one open to every doctor, for anyone's. */

@@ -4,6 +4,7 @@ import { BillDiscountBox } from './BillDiscountBox'
 import { BillSummary } from './BillSummary'
 import { discountRupees, noDiscount, type BillDiscount } from './billDiscount'
 import { noWhy, whyFields } from './discountFields'
+import { isConsultation, offeredTo } from '../doctorFee'
 import { useAuth } from '../auth'
 import { api, fieldErrors } from '../api'
 import { PAYMENT_MODES, modeLabel, rupees, stampDate, today } from '../format'
@@ -296,11 +297,14 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, 
         <form className="line-row bill-add" onSubmit={addLine}>
           <select className="line-what" value={line.service_id} onChange={(e) => pickService(e.target.value)} aria-label="Service to add">
             <option value="">Choose a service…</option>
-            {services.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name} — {rupees(s.price)}
-              </option>
-            ))}
+            {/* A consultation is added only to its own visit's bill, and only what that visit's doctor gives. */}
+            {services
+              .filter((s) => !isConsultation(s) || (bill.appointment?.doctor ? offeredTo(services, String(bill.appointment.doctor.id)).includes(s) : false))
+              .map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} — {rupees(s.price)}
+                </option>
+              ))}
           </select>
           <input className="line-what" placeholder="or type a charge" value={line.description} onChange={(e) => setLine((l) => ({ ...l, description: e.target.value }))} aria-label="Charge description" />
           <input type="number" min={0} step="0.01" placeholder="Price ₹" value={line.unit_price} disabled={Boolean(line.service_id) && !user?.can_change_price} onChange={(e) => setLine((l) => ({ ...l, unit_price: e.target.value }))} aria-label="Price" />
