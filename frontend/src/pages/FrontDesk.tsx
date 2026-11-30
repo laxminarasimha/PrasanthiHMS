@@ -20,6 +20,7 @@ import { ask } from '../questions'
 import { PanelClose, SidePanel } from '../components/SidePanel'
 import { useListCards } from '../listCards'
 import { useScreen } from '../phone'
+import { Icon, type IconName } from '../components/Icon'
 import { useFreshness } from '../freshness'
 import { FreshnessNote } from '../components/FreshnessNote'
 
@@ -44,15 +45,25 @@ type Panel =
   | null
 
 const STATUSES = Object.keys(STATUS_LABELS) as AppointmentStatus[]
+const KIND_ICON: Record<string, IconName> = { all: 'list', appointment: 'doctor', lab: 'flask', other: 'services' }
 const DEPARTMENTS: [Department, string][] = [['all', 'All'], ['appointment', 'Appointments'], ['lab', 'Lab'], ['other', 'Others']]
 
-/** A bill amount as the desk reads it at a glance: green when settled, red when money is owed. */
-function BillChip({ label, total, due, movedToIpd, onOpen }: { label?: string; total: number; due: number; movedToIpd?: number | null; onOpen: () => void }) {
+/**
+ * A bill on the day list: its printer, then its amount, green when settled and red when money is owed. The printer
+ * prints that bill straight away; the amount opens the patient's window at the day's bills.
+ */
+function BillChip({ id, billNo, lab, other, total, due, movedToIpd, onOpen }: { id: number; billNo: string; lab?: string; other?: boolean; total: number; due: number; movedToIpd?: number | null; onOpen: () => void }) {
   return (
-    <button className={`bill-chip ${due > 0 ? 'unpaid' : 'paid'}`} onClick={onOpen} title={settlement(due, movedToIpd, total)}>
-      {label && <span>{label}</span>}
-      {rupees(total)}
-    </button>
+    <span className={`bill-unit ${due > 0 ? 'unpaid' : 'paid'}`}>
+      <a className="bill-print" href={`/bills/${id}/print`} target="_blank" rel="noreferrer" title={`Print bill ${billNo}`} aria-label={`Print bill ${billNo}`}>
+        <Icon name="print" size={15} />
+      </a>
+      <button className={`bill-chip ${due > 0 ? 'unpaid' : 'paid'}`} onClick={onOpen} title={`${lab ? `Lab ${lab} · ` : other ? 'Other services · ' : ''}${settlement(due, movedToIpd, total)}`}>
+        {lab && <Icon name="flask" size={13} />}
+        {other && <span>Other</span>}
+        {rupees(total)}
+      </button>
+    </span>
   )
 }
 
@@ -155,8 +166,9 @@ export function FrontDesk() {
   const toggleMenu = (id: number, button: HTMLElement) => {
     if (menu === id) return setMenu(null)
     const box = button.getBoundingClientRect()
-    const height = 250
-    setMenuAt({ top: box.bottom + height > window.innerHeight ? Math.max(8, box.top - height) : box.bottom + 4, left: Math.max(8, box.right - 220) })
+    const height = 330
+    // In the middle of the row the list opens under the button, kept inside the screen.
+    setMenuAt({ top: box.bottom + height > window.innerHeight ? Math.max(8, box.top - height) : box.bottom + 4, left: Math.max(8, Math.min(box.left, window.innerWidth - 240)) })
     setMenu(id)
   }
 
@@ -190,7 +202,9 @@ export function FrontDesk() {
   }
 
   // Billing for a visit: services and lab tests chosen in one place. With `advised`, the doctor's tests are put in ready.
-  const charge = (a: Appointment, advised?: string) => open({ kind: 'patient', patient: a.patient, appointmentId: a.id, doctor: a.doctor.name, advised })
+  /** Tests the doctor advised that have no lab order yet: put ready in the bill whenever the patient is opened. */
+  const toBill = (a: Appointment) => (a.consultation?.tests_advised && !billsOf(a).some((b) => b.lab_order) ? a.consultation.tests_advised : undefined)
+  const charge = (a: Appointment, advised: string | undefined = toBill(a)) => open({ kind: 'patient', patient: a.patient, appointmentId: a.id, doctor: a.doctor.name, advised })
   /** How many lab tests are on these bills: the words of the link that shows how far the lab has got with them. */
   const testsWord = (bills: { lab_order: { items?: unknown[] } | null }[]) => {
     const orders = bills.filter((b) => b.lab_order)
@@ -229,7 +243,6 @@ export function FrontDesk() {
   const showDues = duesOnly && owing > 0
   const shownVisits = showDues ? owingVisits : visits
   const shownWalkIns = showDues ? owingWalkIns : walkInRows
-  const chipLabel = (b: { kind: string; lab_order: { order_no: string } | null }) => (b.lab_order ? `Lab ${b.lab_order.order_no}` : b.kind === 'other' ? 'Other' : undefined)
   const madeOf = (b: WalkInBill) => (b.lab_order ? `${b.lab_order.items.length} lab test${b.lab_order.items.length === 1 ? '' : 's'} · ${b.lab_order.order_no}` : b.items.map((i) => i.description).join(', ') || 'Other services')
   const isToday = date === today()
 
@@ -238,6 +251,72 @@ export function FrontDesk() {
     if (!arrivedAt || !asOf) return null
     const minutes = Math.max(0, Math.round((asOf - new Date(arrivedAt.replace(' ', 'T')).getTime()) / 60000))
     return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+  }
+
+  /**
+   * "More" for a visit, in the middle of the row: what the doctor advised comes first (tests to bill, the next visit to
+   * book, an admission), marked by a dot on the button, then the vitals, papers and the appointment itself.
+   */
+  const moreCell = (a: Appointment) => {
+    const c = a.consultation
+    const ordered = billsOf(a).some((b) => b.lab_order)
+    const advised = Boolean((c?.tests_advised && !ordered) || c?.follow_up_on || c?.admit_advised_at || c?.refer_to)
+    return (
+      <td className="menu-cell">
+        <button className={`icon-btn menu-button${advised ? ' has-advice' : ''}`} onClick={(e) => toggleMenu(a.id, e.currentTarget)} aria-haspopup="menu" aria-expanded={menu === a.id} aria-label={`More for ${a.patient.name}${advised ? ': the doctor advised something' : ''}`} title={advised ? 'More: the doctor advised something' : 'More'}>
+          <Icon name="more" size={18} />
+        </button>
+        {menu === a.id && (
+          <div className="menu" role="menu" style={{ top: menuAt.top, left: menuAt.left }}>
+            {c?.tests_advised && (
+              <button role="menuitem" className="advised" onClick={() => charge(a, c.tests_advised ?? undefined)} title={c.tests_advised}>
+                <Icon name="flask" /> {ordered ? 'Tests advised: lab order made ✓' : 'Tests advised: make the lab order'}
+              </button>
+            )}
+            {c?.follow_up_on && (
+              <button role="menuitem" className="advised" onClick={() => open({ kind: 'new', preset: { patient: a.patient, doctorId: String(a.doctor.id), date: c.follow_up_on! } })}>
+                <Icon name="comeBack" /> Book the next visit · {longDate(c.follow_up_on).slice(0, 6)}
+              </button>
+            )}
+            {c?.admit_advised_at && (
+              <Link role="menuitem" className="advised" to="/ipd" state={{ admit: a.patient }} title={c.admit_reason ?? undefined} onClick={() => setMenu(null)}>
+                <Icon name="bed" /> Admission advised: admit
+              </Link>
+            )}
+            {c?.refer_to && (
+              <button role="menuitem" className="advised" disabled>
+                Referred to {c.refer_to}
+              </button>
+            )}
+            <button role="menuitem" onClick={() => open({ kind: 'vitals', appointment: a })}>
+              <Icon name="pulse" /> Vitals
+            </button>
+            {/* This patient's lab orders only, under a banner naming them: never the whole lab's list. */}
+            <Link role="menuitem" to={`/lab?patient=${a.patient.id}`} onClick={() => setMenu(null)}>
+              <Icon name="flask" /> Lab tests and results
+            </Link>
+            {c ? (
+              <a role="menuitem" href={`/visits/${a.id}/print`} target="_blank" rel="noreferrer" onClick={() => setMenu(null)}>
+                <Icon name="paper" /> Prescription{c.medicines_count > 0 ? ` · ${c.medicines_count} medicines` : ''}
+              </a>
+            ) : (
+              <button role="menuitem" disabled title="The doctor has not written one yet">
+                <Icon name="paper" /> Prescription (not written yet)
+              </button>
+            )}
+            <button role="menuitem" onClick={() => open({ kind: 'attachments', appointment: a })}>
+              <Icon name="clip" /> Attachments
+            </button>
+            <button role="menuitem" onClick={() => open({ kind: 'edit', appointment: a })}>
+              <Icon name="edit" /> Edit appointment
+            </button>
+            <button role="menuitem" onClick={() => charge(a)}>
+              <Icon name="plus" /> Add services or lab tests
+            </button>
+          </div>
+        )}
+      </td>
+    )
   }
 
   // The follow-ups or a patient's papers sit beside the list and take part of its width. Every other step, a bill and
@@ -249,17 +328,17 @@ export function FrontDesk() {
   const topTools = roomy && !beside
   const tools = (
     <>
-      <button className="btn ghost small-btn" onClick={load} title="Refresh">
-        Refresh
+      <button className="btn ghost small-btn" onClick={load} title="Read the day's list again">
+        <Icon name="refresh" /> Refresh
       </button>
-      <button className="btn ghost small-btn" onClick={() => open({ kind: 'summary' })}>
-        Summary
+      <button className="btn ghost small-btn" onClick={() => open({ kind: 'summary' })} title="The day in numbers: money by department, appointments by doctor">
+        <Icon name="chart" /> Summary
       </button>
       <button className="btn ghost small-btn" onClick={() => open({ kind: 'followups' })} title="Patients asked by a doctor to come back on this day">
-        Follow-ups{followUps.some((f) => !f.booked) && <span className="count">{followUps.filter((f) => !f.booked).length}</span>}
+        <Icon name="comeBack" /> Follow-ups{followUps.some((f) => !f.booked) && <span className="count">{followUps.filter((f) => !f.booked).length}</span>}
       </button>
-      <Link className="btn ghost small-btn" to="/queue" target="_blank">
-        Patient queue
+      <Link className="btn ghost small-btn" to="/queue" target="_blank" title="The waiting room's screen, in a new tab">
+        <Icon name="screen" /> Patient queue
       </Link>
     </>
   )
@@ -273,63 +352,62 @@ export function FrontDesk() {
             join the buttons' row, so the list starts two rows higher instead of four. */}
         {/* On a phone only the day and the two ways to add stay in view; the search, the doctor, the chips and the small
             tools fold behind "Filters", so the day's patients start near the top of the screen. */}
-        <div className={`toolbar desk-head${beside ? ' desk-beside' : ''}`}>
-          {!beside && <h1>Front Desk</h1>}
-          <input type="date" className="date" value={date} onChange={(e) => setDate(e.target.value || today())} aria-label="Day" />
-          {date !== today() && (
-            <button className="btn ghost" onClick={() => setDate(today())}>
-              Today
+        <h1 className="sr-only">Front Desk</h1>
+        <div className={`desk-bar${beside ? ' desk-beside' : ''}`}>
+          <div className="toolbar desk-head">
+            <input type="date" className="date" value={date} onChange={(e) => setDate(e.target.value || today())} aria-label="Day" />
+            {date !== today() && (
+              <button className="btn ghost" onClick={() => setDate(today())}>
+                Today
+              </button>
+            )}
+            <button type="button" className={`btn ghost phone-only${folded ? '' : ' on'}`} onClick={() => setFolded(!folded)} aria-expanded={!folded}>
+              Filters{filtersOn > 0 && <span className="count">{filtersOn}</span>}
             </button>
-          )}
-          <button type="button" className={`btn ghost phone-only${folded ? '' : ' on'}`} onClick={() => setFolded(!folded)} aria-expanded={!folded}>
-            Filters{filtersOn > 0 && <span className="count">{filtersOn}</span>}
-          </button>
-          <input ref={filterBox} className={`search ${fold}`} type="search" placeholder="Patient name, mobile or ID" title="Narrows the day's list. Press / to come back to this box." value={query} onChange={(e) => setQuery(e.target.value)} />
-          {doctors.length > 1 && (
-            <select className={`narrow ${fold}`} value={doctorId} onChange={(e) => setDoctorId(e.target.value)} aria-label="Doctor">
-              <option value="">All doctors</option>
-              {doctors.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
+            <input ref={filterBox} className={`search ${fold}`} type="search" placeholder="Patient name, mobile or ID" title="Narrows the day's list. Press / to come back to this box." value={query} onChange={(e) => setQuery(e.target.value)} />
+            {doctors.length > 1 && (
+              <select className={`narrow ${fold}`} value={doctorId} onChange={(e) => setDoctorId(e.target.value)} aria-label="Doctor">
+                <option value="">All doctors</option>
+                {doctors.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            {/* One way in for someone who has just walked up: find them or add them, then an appointment or a bill. */}
+            <button className="btn primary desk-new" onClick={() => { setWalkInPatient(null); open({ kind: 'walkin' }) }} title="Find a patient or add a new one, then book an appointment or make a bill">
+              <Icon name="newPatient" /> New
+            </button>
+            {beside && <span className="toolbar minor desk-tools">{tools}</span>}
+          </div>
+          <div className="desk-filters">
+            <div className={`tabs flush kinds ${fold}`} role="group" aria-label="Kind of bill">
+              {DEPARTMENTS.map(([key, label]) => (
+                <button key={key} className={department === key ? 'active' : ''} onClick={() => setDepartment(key)} title={key === 'all' ? 'Everyone on the day' : `Only ${label.toLowerCase()}`} aria-label={label}>
+                  <Icon name={KIND_ICON[key]} />
+                </button>
               ))}
-            </select>
-          )}
-          <button className="btn primary" onClick={() => open({ kind: 'new' })}>
-            {beside ? '+ Appointment' : '+ New appointment'}
-          </button>
-          <button className="btn ghost" onClick={() => { setWalkInPatient(null); open({ kind: 'walkin' }) }} title="Bill a patient who has no appointment today: services, lab tests, or both">
-            + New bill
-          </button>
-          {beside && <span className="toolbar minor desk-tools">{tools}</span>}
+            </div>
+            <div className={`tabs flush ${fold}`} role="group" aria-label="Status of the visit">
+              <button className={status === '' ? 'active' : ''} onClick={() => setStatus('')}>
+                All <span>{total}</span>
+              </button>
+              {STATUSES.map((s) => (
+                <button key={s} className={status === s ? 'active' : ''} onClick={() => setStatus(s)}>
+                  {STATUS_LABELS[s]} <span>{dayList?.counts[s] ?? 0}</span>
+                </button>
+              ))}
+            </div>
+            {owing > 0 && (
+              <button className={`dues-toggle ${showDues ? 'on' : ''}`} onClick={() => setDuesOnly(!showDues)} aria-pressed={showDues} title={showDues ? 'Show everyone again' : 'Show only the people who still owe money'}>
+                {rupees(owed)} due · {owing}
+                {showDues ? ' · show all' : ''}
+              </button>
+            )}
+          </div>
         </div>
         {!beside && !topTools && <div className={`toolbar minor ${fold}`}>{tools}</div>}
-
-        <div className={`desk-filters${beside ? ' beside' : ''}`}>
-          <div className={`tabs flush ${fold}`} role="group" aria-label="Kind of bill">
-            {DEPARTMENTS.map(([key, label]) => (
-              <button key={key} className={department === key ? 'active' : ''} onClick={() => setDepartment(key)}>
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className={`tabs flush ${fold}`} role="group" aria-label="Status of the visit">
-            <button className={status === '' ? 'active' : ''} onClick={() => setStatus('')}>
-              All <span>{total}</span>
-            </button>
-            {STATUSES.map((s) => (
-              <button key={s} className={status === s ? 'active' : ''} onClick={() => setStatus(s)}>
-                {STATUS_LABELS[s]} <span>{dayList?.counts[s] ?? 0}</span>
-              </button>
-            ))}
-          </div>
-          {owing > 0 && (
-            <button className={`dues-toggle ${showDues ? 'on' : ''}`} onClick={() => setDuesOnly(!showDues)} aria-pressed={showDues} title={showDues ? 'Show everyone again' : 'Show only the people who still owe money'}>
-              {rupees(owed)} due from {owing} {owing === 1 ? 'patient' : 'patients'}
-              {showDues ? ' · show all' : ''}
-            </button>
-          )}
-        </div>
 
         {notice && <p className="notice">{notice}</p>}
 
@@ -343,11 +421,10 @@ export function FrontDesk() {
               <tr>
                 <th>Patient</th>
                 <th>Bills</th>
+                <th className="menu-cell" aria-label="More" />
                 <th>Time</th>
                 <th>Status</th>
                 <th className="doctor">Doctor and service</th>
-                <th className="advice">Doctor's advice</th>
-                <th className="menu-cell" />
               </tr>
             </thead>
             {/* A list loaded for another day or filter is dimmed while this one loads, and not shown if it fails. */}
@@ -376,24 +453,30 @@ export function FrontDesk() {
                       {billsOf(a)
                         .filter(inDepartment)
                         .map((b) => (
-                          <BillChip key={b.id} label={chipLabel(b)} total={b.total} due={b.due} movedToIpd={b.moved_to_ipd} onOpen={() => charge(a)} />
+                          <BillChip key={b.id} id={b.id} billNo={b.bill_no} lab={b.lab_order?.order_no} other={b.kind === 'other'} total={b.total} due={b.due} movedToIpd={b.moved_to_ipd} onOpen={() => charge(a)} />
                         ))}
-                      <button className="bill-add" onClick={() => charge(a)} title={`Add services or lab tests for ${a.patient.name}, and collect payment`}>
-                        + Bill
-                      </button>
+                      {/* With a bill on the row its amount opens the patient's window, where more is added: no second button. */}
+                      {billsOf(a).length === 0 && (
+                        <button className="bill-add" onClick={() => charge(a)} title={`Make a bill for ${a.patient.name}: services or lab tests, and the payment`}>
+                          + Bill
+                        </button>
+                      )}
                       {testsWord(billsOf(a)) && (
-                        <button type="button" className="link lab-link block" onClick={() => open({ kind: 'labtests', patient: a.patient, appointmentId: a.id, doctor: a.doctor.name })} title="The tests, and how far the lab has got with each">
+                        <button type="button" className="link lab-link" onClick={() => open({ kind: 'labtests', patient: a.patient, appointmentId: a.id, doctor: a.doctor.name })} title="The tests, and how far the lab has got with each">
                           {testsWord(billsOf(a))}
                         </button>
                       )}
                     </td>
+                    {moreCell(a)}
                     <td className="mono time">
                       <button type="button" className="time-link" onClick={() => open({ kind: 'edit', appointment: a })} title="Change this appointment: its time, day, doctor or service">
                         {clock(a.scheduled_at)}
                       </button>
-                      {a.token_no && <small className="muted block">Token {a.token_no}</small>}
-                      <FromApp via={a.booked_via} block />
-                      {isToday && a.status === 'arrived' && waited(a.arrived_at) && <small className="waiting block">Waiting {waited(a.arrived_at)}</small>}
+                      <FromApp via={a.booked_via} />
+                      <small className="muted block">
+                        {a.token_no ? `Token ${a.token_no}` : ''}
+                        {isToday && a.status === 'arrived' && waited(a.arrived_at) && <span className="waiting"> · waiting {waited(a.arrived_at)}</span>}
+                      </small>
                     </td>
                     <td className="status-cell">
                       {/* The commonest thing the desk does to a booked patient is mark them as here: one click. */}
@@ -414,75 +497,6 @@ export function FrontDesk() {
                     <td className="doctor">
                       <DoctorLink id={a.doctor.id}>{a.doctor.name}</DoctorLink>
                       {a.service?.name && <small className="muted block">{a.service.name}</small>}
-                    </td>
-                    <td className="advice">
-                      {a.consultation?.completed_at && (
-                        <a className="advice-chip rx" href={`/visits/${a.id}/print`} target="_blank" rel="noreferrer" title="Print the prescription">
-                          Rx{a.consultation.medicines_count > 0 ? ` · ${a.consultation.medicines_count}` : ''}
-                        </a>
-                      )}
-                      {a.consultation?.tests_advised && (
-                        <button
-                          className={`advice-chip tests ${billsOf(a).some((b) => b.lab_order) ? 'done' : ''}`}
-                          title={`Tests advised: ${a.consultation.tests_advised}. ${billsOf(a).some((b) => b.lab_order) ? 'A lab order has already been made for this patient today.' : 'Click to make the lab order.'}`}
-                          onClick={() => charge(a, a.consultation?.tests_advised ?? undefined)}
-                        >
-                          Tests{billsOf(a).some((b) => b.lab_order) ? ' ✓' : ''}
-                        </button>
-                      )}
-                      {a.consultation?.follow_up_on && (
-                        <button
-                          className="advice-chip next"
-                          title="Book the next visit"
-                          onClick={() => open({ kind: 'new', preset: { patient: a.patient, doctorId: String(a.doctor.id), date: a.consultation!.follow_up_on! } })}
-                        >
-                          Next {longDate(a.consultation.follow_up_on).slice(0, 6)}
-                        </button>
-                      )}
-                      {a.consultation?.refer_to && (
-                        <span className="advice-chip refer" title={`Referred to ${a.consultation.refer_to}`}>
-                          Refer
-                        </span>
-                      )}
-                      {a.consultation?.admit_advised_at && (
-                        <Link className="advice-chip admit" to="/ipd" state={{ admit: a.patient }} title={`The doctor advised admission${a.consultation.admit_reason ? `: ${a.consultation.admit_reason}` : ''}. Opens the admission for this patient.`}>
-                          Admit
-                        </Link>
-                      )}
-                    </td>
-                    <td className="num menu-cell">
-                      <button className="btn ghost small-btn menu-button" onClick={(e) => toggleMenu(a.id, e.currentTarget)} aria-haspopup="menu" aria-expanded={menu === a.id}>
-                        More ▾
-                      </button>
-                      {menu === a.id && (
-                        <div className="menu" role="menu" style={{ top: menuAt.top, left: menuAt.left }}>
-                          <button role="menuitem" onClick={() => open({ kind: 'vitals', appointment: a })}>
-                            Vitals
-                          </button>
-                          {/* This patient's lab orders only, under a banner naming them: never the whole lab's list. */}
-                          <Link role="menuitem" to={`/lab?patient=${a.patient.id}`} onClick={() => setMenu(null)}>
-                            Lab tests and results
-                          </Link>
-                          {a.consultation ? (
-                            <a role="menuitem" href={`/visits/${a.id}/print`} target="_blank" rel="noreferrer" onClick={() => setMenu(null)}>
-                              Prescription
-                            </a>
-                          ) : (
-                            <button role="menuitem" disabled title="The doctor has not written one yet">
-                              Prescription (not written yet)
-                            </button>
-                          )}
-                          <button role="menuitem" onClick={() => open({ kind: 'attachments', appointment: a })}>
-                            Attachments
-                          </button>
-                          <button role="menuitem" onClick={() => open({ kind: 'edit', appointment: a })}>
-                            Edit appointment
-                          </button>
-                          <button role="menuitem" onClick={() => charge(a)}>
-                            Add services or lab tests
-                          </button>
-                        </div>
-                      )}
                     </td>
                   </tr>
                 ))}
@@ -506,7 +520,7 @@ export function FrontDesk() {
                     </td>
                     <td className="bills">
                       {bills.map((b) => (
-                        <BillChip key={b.id} label={bills.length > 1 ? chipLabel(b) : undefined} total={b.total} due={b.due} movedToIpd={b.moved_to_ipd} onOpen={() => open({ kind: 'patient', patient })} />
+                        <BillChip key={b.id} id={b.id} billNo={b.bill_no} lab={b.lab_order?.order_no} other={b.kind === 'other' && bills.length > 1} total={b.total} due={b.due} movedToIpd={b.moved_to_ipd} onOpen={() => open({ kind: 'patient', patient })} />
                       ))}
                       {testsWord(bills) && (
                         <button type="button" className="link lab-link" onClick={() => open({ kind: 'labtests', patient })} title="The tests, and how far the lab has got with each">
@@ -515,17 +529,16 @@ export function FrontDesk() {
                       )}
                       <small className="muted block">{bills.map(madeOf).join(' · ')}</small>
                     </td>
+                    <td className="menu-cell" />
                     <td className="mono time">{stampTime(bills[0].created_at)}</td>
                     <td className="status-cell" />
                     <td className="doctor" />
-                    <td className="advice" />
-                    <td className="menu-cell" />
                   </tr>
                 )
               })}
               {list && !fresh.hideRows && shownVisits.length + shownWalkIns.length === 0 && (
                 <tr className="empty">
-                  <td colSpan={7}>
+                  <td colSpan={6}>
                     {query || status || doctorId || department !== 'all' ? (
                       <>
                         Nobody matches this filter on {longDate(date)}.{' '}
@@ -548,7 +561,7 @@ export function FrontDesk() {
           </table>
         </div>
         <p className="muted small legend">
-          <span className="bill-chip paid">₹</span> paid <span className="bill-chip unpaid">₹</span> money due. Click any amount to see all of that patient's bills for the day together.
+          <span className="bill-chip paid">₹</span> paid <span className="bill-chip unpaid">₹</span> money due. A name or an amount opens the patient: bills, payment, visits and lab. <Icon name="print" size={13} /> prints that bill. An orange dot on <Icon name="more" size={13} /> means the doctor advised something.
         </p>
       </section>
 
@@ -676,15 +689,20 @@ export function FrontDesk() {
         </SidePanel>
       )}
       {panel?.kind === 'walkin' && (
-        // One short step, choosing whose bill it is: a window over the list. The patient's window then opens at the bill.
+        // One way in for whoever walks up: find them or add them, then book the appointment or go straight to the bill.
         <Popup
-          title="New bill"
-          sub="For someone who has no appointment today: a dressing, an ECG, an injection, lab tests, or all of them on one visit to the desk."
+          title="New"
+          sub="Find the patient or add a new one. Then book an appointment, or make a bill for someone with no appointment: a dressing, an ECG, lab tests."
           onClose={() => setPanel(null)}
           foot={
-            <button className="btn primary" disabled={!walkInPatient} onClick={() => walkInPatient && open({ kind: 'patient', patient: walkInPatient })}>
-              Choose services and tests
-            </button>
+            <>
+              <button className="btn" disabled={!walkInPatient} onClick={() => walkInPatient && open({ kind: 'patient', patient: walkInPatient })}>
+                Make a bill
+              </button>
+              <button className="btn primary" disabled={!walkInPatient} onClick={() => walkInPatient && open({ kind: 'new', preset: { patient: walkInPatient, doctorId: '', date } })}>
+                Book an appointment
+              </button>
+            </>
           }
         >
           <PatientPicker patient={walkInPatient} onChange={setWalkInPatient} recent />

@@ -14,7 +14,7 @@ vi.mock('../auth', () => ({ useAuth: () => ({ user }) }))
 
 const patient = { id: 7, uhid: 'PH000007', name: 'Sample Mother', gender: 'female', age_label: '56y', mobile: '9000000007' }
 const day = {
-  date: '2026-11-30', patient, total: 500, paid: 200, due: 300,
+  date: '2026-11-30', patient, total: 500, paid: 200, due: 300, deposit_balance: 150,
   bills: [{ id: 31, bill_no: 'B000031', kind: 'appointment', order_no: null, created_at: '2026-11-30 10:05', appointment_id: 11, doctor: 'Dr Sample Rao', subtotal: 500, discount: 0, tax: 0, total: 500, paid: 200, due: 300, moved_to_ipd: 0, cancelled_at: null, cancel_reason: null, items: [{ id: 1, description: 'Consultation', quantity: 1, unit_price: 500, discount: 0, amount: 500 }], payments: [{ type: 'payment', mode: 'cash', amount: 200 }], lab_order_id: null, tests: [] }],
 }
 const overview = {
@@ -51,8 +51,13 @@ describe('the patient’s window at the front desk', () => {
     const box = await screen.findByRole('dialog', { name: 'Sample Mother' })
     expect(within(box).getByRole('tab', { name: 'Add bill' }).getAttribute('aria-selected')).toBe('true')
     expect(within(box).getByLabelText('Find a service or lab test to add')).toBeTruthy()
-    expect(await within(box).findByText('B000031')).toBeTruthy()
-    expect(within(box).getByRole('button', { name: 'Collect payment' })).toBeTruthy()
+    expect((await within(box).findAllByText('B000031')).length).toBeGreaterThan(0)
+    // The day's lines on the left, their summary and the one payment on the right; the advance can be used on them.
+    expect(await within(box).findByRole('button', { name: 'Collect ₹300' })).toBeTruthy()
+    expect(within(box).getByRole('button', { name: 'Use ₹150 of the advance' })).toBeTruthy()
+    expect(within(box).getByRole('link', { name: 'Print bill B000031' }).getAttribute('href')).toBe('/bills/31/print')
+    // Cancelling a bill is for those allowed to, and this person is not.
+    expect(within(box).queryByRole('button', { name: 'Cancel bill' })).toBeNull()
     // The visit of the day opens in the doctor's pad from here.
     expect(within(box).getByRole('link', { name: 'Visit pad' }).getAttribute('href')).toBe('/visits/11')
     expect(asked()).not.toContain('/patients/7/overview')
@@ -76,7 +81,9 @@ describe('the patient’s window at the front desk', () => {
 
     tab('Visits')
     expect(screen.getByText('Dr Sample Rao')).toBeTruthy()
-    expect(screen.getByRole('button', { name: '+ New appointment' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'New appointment' })).toBeTruthy()
+    // The day's appointments first; "All" has the earlier ones too.
+    expect(screen.getByRole('button', { name: /^All/ })).toBeTruthy()
 
     tab('Lab')
     expect(screen.getByText('L000041')).toBeTruthy()
@@ -84,9 +91,11 @@ describe('the patient’s window at the front desk', () => {
     // Someone who does not work in the lab is not sent to its screens.
     expect(screen.queryByRole('link', { name: 'Open in lab' })).toBeNull()
 
+    // The details are changed in place: the form itself, with its Save, and the patient's page one link away.
     tab('Profile')
-    expect(screen.getByText('B+')).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Open the patient’s page' }).getAttribute('href')).toBe('/patients/7')
+    expect((screen.getByLabelText(/^Mobile/) as HTMLInputElement).value).toBe('9000000007')
+    expect(screen.getByRole('button', { name: /^Save/ })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /the patient’s page/ }).getAttribute('href')).toBe('/patients/7')
     // The patient's past is read once, however many tabs are opened.
     await waitFor(() => expect(asked().filter((url) => url === '/patients/7/overview')).toHaveLength(1))
   })

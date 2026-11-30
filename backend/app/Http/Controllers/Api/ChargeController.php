@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Bill;
 use App\Models\Patient;
+use App\Models\PatientDeposit;
 use App\Models\Payment;
 use App\Support\DiscountWhy;
 use App\Support\EarlierDay;
@@ -48,14 +49,21 @@ class ChargeController extends Controller
             throw ValidationException::withMessages(['services' => 'Choose at least one service or lab test.']);
         }
 
+        // What the desk adds later in the day joins the bill already made that day for the same visit (or, with no visit,
+        // for the same patient): one bill number for the services and one for the lab, however many times it is added to,
+        // instead of a new bill each time (the owner's request of 2026-11-30).
+        $day = Carbon::parse($on['billed_on'] ?? today())->toDateString();
+        $visit = isset($data['appointment_id']) ? (int) $data['appointment_id'] : null;
+
         $made = [];
         if ($services) {
             $about = ['patient_id' => $data['patient_id'], 'appointment_id' => $data['appointment_id'] ?? null];
             // Why any discount on these lines is given, and who allowed it: asked once for the whole bill.
             $why = array_filter(['discount_reason' => $data['discount_reason'] ?? null, 'discount_allowed_by' => $data['discount_allowed_by'] ?? null]);
             $bills = app(BillController::class);
-            $billId = $bills->store($this->ask($request, $about + $on + $services[0] + $why))->getData(true)['id'];
-            foreach (array_slice($services, 1) as $line) {
+            $open = $this->billToAddTo((int) $data['patient_id'], $visit, ['appointment', 'other'], $day);
+            $billId = $open?->id ?? $bills->store($this->ask($request, $about + $on + $services[0] + $why))->getData(true)['id'];
+            foreach ($open ? $services : array_slice($services, 1) as $line) {
                 $bills->addItem($this->ask($request, $line + $why), Bill::findOrFail($billId));
             }
             $made[] = $billId;
@@ -65,11 +73,26 @@ class ChargeController extends Controller
                 'patient_id' => $data['patient_id'], 'appointment_id' => $data['appointment_id'] ?? null,
                 'test_ids' => $data['test_ids'] ?? [], 'package_ids' => $data['package_ids'] ?? [], 'referred_by' => $data['referred_by'] ?? null,
                 'test_counts' => $data['test_counts'] ?? [],
+                'into_order_id' => $this->billToAddTo((int) $data['patient_id'], $visit, ['lab'], $day)?->labOrder?->id,
             ] + $on))->getData(true);
             $made[] = $order['bill_id'];
         }
 
         return response()->json(['made' => $made, 'due' => $this->present($this->owed((int) $data['patient_id'], $data['appointment_id'] ?? null, $on['billed_on']))], 201);
+    }
+
+    /**
+     * The bill of this kind already made on that day for the same visit (or, with no visit, for the patient alone), which
+     * more can be added to: not a cancelled one, nor one that has gone onto an IPD bill or was ordered from a ward.
+     *
+     * @param  array<int, string>  $kinds
+     */
+    private function billToAddTo(int $patientId, ?int $appointmentId, array $kinds, string $day): ?Bill
+    {
+        return Bill::where('patient_id', $patientId)->whereIn('kind', $kinds)->whereNull('cancelled_at')->whereDate('created_at', $day)
+            ->when($appointmentId, fn ($q) => $q->where('appointment_id', $appointmentId), fn ($q) => $q->whereNull('appointment_id'))
+            ->with('labOrder:id,bill_id,admission_id')->withIpdTransfers()->oldest('id')->get()
+            ->first(fn (Bill $b) => (float) $b->moved_to_ipd <= 0 && ($b->kind !== 'lab' || ($b->labOrder && ! $b->labOrder->admission_id)));
     }
 
     /**
@@ -103,6 +126,8 @@ class ChargeController extends Controller
                 'tests' => $b->labOrder ? $b->labOrder->items->map(fn ($t) => ['id' => $t->id, 'name' => $t->label(), 'stage' => $t->stage, 'price' => (float) $t->price])->all() : [],
             ])->all(),
             'total' => round((float) $bills->sum('total'), 2), 'paid' => round((float) $bills->sum('paid'), 2), 'due' => round((float) $bills->sum('due'), 2),
+            // The advance the patient has left with the hospital, to take more or use on these bills.
+            'deposit_balance' => PatientDeposit::balance((int) $data['patient_id']),
         ]);
     }
 

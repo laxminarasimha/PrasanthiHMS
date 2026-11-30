@@ -12,6 +12,7 @@ import { usePartLoading } from '../loading'
 import { EarlierDate } from './EarlierDate'
 import { earlier, mayDateBack } from '../earlierDay'
 import { WorkFrame } from './WorkFrame'
+import { saved as savedIn } from '../layers'
 
 type Props = {
   patient: { id: number; name: string; uhid: string }
@@ -181,7 +182,8 @@ export function ChargePanel({ patient, appointmentId, doctor, advised, date, ser
       })
       // A bill that was missed on an earlier day: its money was most likely taken that day too.
       setPaidOn(day)
-      setSaved(res.data.made.length > 1 ? 'Saved: a services bill and a lab order were made.' : hasLab ? 'Saved: the lab order was made.' : 'Saved: the bill was made.')
+      setSaved(res.data.made.length > 1 ? 'Saved to the services bill and the lab order.' : hasLab ? 'Saved to the lab order.' : 'Saved to the bill.')
+      savedIn(box.current)
       setLines([])
       setWhy(noWhy)
       takeDue(res.data.due)
@@ -345,7 +347,8 @@ export function ChargePanel({ patient, appointmentId, doctor, advised, date, ser
 
       {discounted && <DiscountWhy id="charge-why" value={why} onChange={setWhy} />}
 
-      {(lines.length > 0 || earlier(day)) && <EarlierDate what="bill" value={day} onChange={setDay} />}
+      {/* In the patient's window the bill's date is chosen at the top, for the whole window. */}
+      {collects && (lines.length > 0 || earlier(day)) && <EarlierDate what="bill" value={day} onChange={setDay} />}
 
       {lines.length > 0 && (
         <div className="panel-foot between">
@@ -418,7 +421,7 @@ export function ChargePanel({ patient, appointmentId, doctor, advised, date, ser
           </form>
         </>
       )}
-      {!collects && lines.length === 0 && !saved && <p className="muted small gap-top">Type the name of a service, a lab test or a package. What is saved joins the day’s bills beside this, where the payment is taken.</p>}
+
       {collects && due.length === 0 && lines.length === 0 && !saved && (
         <p className="muted gap-top">{loading ? 'Checking what is due for this patient…' : 'Nothing is due for this patient right now. Search above to add a service or a lab test.'}</p>
       )}

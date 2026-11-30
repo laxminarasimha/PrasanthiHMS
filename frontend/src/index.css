@@ -434,6 +434,57 @@ html.window-open { overflow: hidden; padding-right: var(--scroll-bar, 0px); }
   .modal.popup.patient-window > .panel-head .popup-actions { order: 2; flex: 1 1 100%; justify-content: flex-start; }
   .pw-profile { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---- Drawings on buttons (components/Icon.tsx) and the buttons that show only one ---- */
+.icon { flex: none; vertical-align: -3px; }
+.btn > .icon, [role="menuitem"] > .icon { margin-right: 5px; }
+.btn > .icon { vertical-align: -3px; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--brand); cursor: pointer; text-decoration: none; }
+.icon-btn:hover, .icon-btn:focus-visible { background: var(--hover); border-color: var(--border); }
+.desk-table .menu { width: 266px; }
+.menu-button.has-advice { position: relative; }
+.menu-button.has-advice::after { content: ''; position: absolute; top: 2px; right: 2px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); }
+.menu [role="menuitem"].advised { font-weight: 700; color: var(--brand-dark); background: var(--accent-soft); }
+.menu [role="menuitem"].advised + [role="menuitem"]:not(.advised) { margin-top: 4px; }
+/* A bill on the day list: its printer, then its amount. */
+.bill-unit { display: inline-flex; align-items: stretch; margin: 2px 6px 2px 0; border: 1px solid transparent; border-radius: 6px; vertical-align: middle; }
+.bill-unit.paid { background: var(--ok-soft); border-color: var(--ok-line); }
+.bill-unit.unpaid { background: var(--danger-soft); border-color: var(--danger-line); }
+.bill-unit .bill-print { display: inline-flex; align-items: center; padding: 0 5px 0 7px; color: var(--brand); border-right: 1px solid rgba(31, 26, 36, 0.1); border-radius: 5px 0 0 5px; }
+.bill-unit .bill-print:hover, .bill-unit .bill-print:focus-visible { background: rgba(255, 255, 255, 0.7); color: var(--brand-dark); }
+.bill-unit .bill-chip { margin: 0; border: 0; background: none; padding: 2px 8px 2px 6px; }
+.as-cards .bill-unit .bill-print { padding: 0 10px; }
+/* The front desk's one bar: the day, the search, the doctor and New; then the kinds and the statuses, on the same line
+   where the screen has the room. */
+.desk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
+.desk-bar > .toolbar.desk-head { flex: 1 1 500px; margin: 0; gap: 8px; }
+.desk-bar > .desk-filters { flex: 0 1 auto; margin: 0; }
+.desk-head .search { flex: 1 1 150px; min-width: 130px; max-width: 300px; }
+.desk-head .desk-new { margin-left: auto; white-space: nowrap; }
+.tabs.kinds button { display: inline-flex; align-items: center; padding: 6px 9px; }
+.tabs.kinds .icon { vertical-align: 0; }
+/* The patient's window, the bill: its date and the advance, the day's lines with the box that adds to them, the summary. */
+.work-side { min-width: 0; }
+.pw-date { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.pw-date input { width: auto; min-height: 32px; padding: 3px 8px; }
+.pw-earlier { margin: 0 0 8px; padding: 6px 10px; border: 1px solid var(--accent-line); border-radius: 8px; background: var(--accent-soft); font-size: 0.86rem; }
+.work-side .deposit-box { margin: 0; padding: 4px 10px; flex: 0 1 auto; font-size: 0.9rem; }
+.day-lines { margin-bottom: 10px; }
+.day-lines table th, .day-lines table td { padding: 6px 8px; }
+.day-lines-bill > td { background: var(--surface-2); border-top: 1px solid var(--border); }
+.day-lines-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.day-lines-acts { display: inline-flex; align-items: center; gap: 10px; margin-left: auto; }
+.day-lines tbody.cancelled { opacity: 0.65; }
+.day-lines-none { margin: 4px 0 10px; }
+.day-sum-bills { list-style: none; margin: 0 0 8px; padding: 0; }
+.day-sum-bills li { display: flex; align-items: center; gap: 8px; padding: 3px 0; border-bottom: 1px dashed var(--border); }
+.day-sum-bills li > span:first-child { flex: 1; min-width: 0; }
+.day-sum { margin: 0 0 8px; }
+.day-sum > div { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
+.day-sum dt, .day-sum dd { margin: 0; }
+.day-sum .total { margin-top: 4px; padding-top: 6px; border-top: 2px solid var(--border); font-size: 1.05rem; font-weight: 700; }
+.wide-btn { display: flex; width: 100%; justify-content: center; margin-top: 8px; }
+.details-part > h3:first-child { margin-top: 0; }
 /* The day list's links into those windows: the time (changes the appointment) and the lab tests (how far the lab has got). */
 .time-link { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline dotted color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px; }
 .time-link:hover, .time-link:focus-visible { color: var(--brand); text-decoration-color: currentColor; }
@@ -2359,10 +2410,7 @@ th.sortable button:focus-visible { outline: 3px solid var(--ring); outline-offse
 .desk-table td.status-cell .btn { margin: 0 6px 4px 0; }
 .desk-table td.bills { min-width: 170px; }
 .desk-table td.advice { min-width: 110px; }
-.desk-table th.menu-cell, .desk-table td.menu-cell { position: sticky; right: 0; }
-.desk-table td.menu-cell { background: var(--surface); box-shadow: -10px 0 8px -8px rgba(31, 26, 36, 0.1); }
-.desk-table tbody tr.static:hover td.menu-cell { background: var(--surface-2); }
-.desk-table tr.walkin td.menu-cell { background: var(--surface-2); }
+.desk-table th.menu-cell, .desk-table td.menu-cell { width: 40px; padding-left: 0; padding-right: 0; text-align: center; }
 /* A pinned cell is its own layer; the one whose menu is open must lie above the pinned cells of the rows below it. */
 .desk-table td.menu-cell:has(.menu) { z-index: 5; }
 /* With a panel open beside the list there is room for less: the advice, then the doctor, give way until the panel
@@ -2370,7 +2418,7 @@ th.sortable button:focus-visible { outline: 3px solid var(--ring); outline-offse
 @media (max-width: 1540px) { .desk-table.beside-panel .advice { display: none; } }
 @media (max-width: 1420px) { .desk-table.beside-panel .doctor { display: none; } }
 /* As cards: who and the menu, then the time and the status, then the doctor, the bills and the doctor's advice. */
-.as-cards .desk-table tbody tr { grid-template-areas: "who menu" "time status" "doctor doctor" "bills bills" "advice advice"; }
+.as-cards .desk-table tbody tr { grid-template-areas: "who menu" "time status" "doctor doctor" "bills bills"; }
 .as-cards .desk-table td.who { grid-area: who; min-width: 0; }
 .as-cards .desk-table td.bills { grid-area: bills; min-width: 0; }
 .as-cards .desk-table td.time { grid-area: time; }
@@ -2379,7 +2427,8 @@ th.sortable button:focus-visible { outline: 3px solid var(--ring); outline-offse
 .as-cards .desk-table td.status-cell small.block { flex-basis: 100%; text-align: right; }
 .as-cards .desk-table td.doctor:not(:empty) { display: block; grid-area: doctor; min-width: 0; }
 .as-cards .desk-table td.advice:not(:empty) { display: flex; flex-wrap: wrap; gap: 6px; grid-area: advice; min-width: 0; }
-.as-cards .desk-table td.menu-cell { grid-area: menu; position: static; box-shadow: none; background: none; }
+.as-cards .desk-table td.menu-cell { grid-area: menu; width: auto; text-align: right; }
+.as-cards .desk-table td.menu-cell .icon-btn { width: 44px; height: 44px; border-color: var(--border); }
 /* The doctor's queue as a table: each column keeps room for its words, so on a narrower screen the list is cards
    rather than a squeezed table (useListCards). */
 .queue-table td.who { min-width: 170px; }

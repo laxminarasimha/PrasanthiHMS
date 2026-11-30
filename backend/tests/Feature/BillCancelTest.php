@@ -80,7 +80,8 @@ class BillCancelTest extends TestCase
     public function test_a_lab_bill_takes_its_untouched_order_with_it_but_not_one_the_lab_has_started(): void
     {
         $untouched = $this->bill(['test_ids' => [$this->cbp->id]]);
-        $started = $this->bill(['test_ids' => [$this->cbp->id]]);
+        // A second order of the same day, made in the lab itself: the front desk's own additions join the day's order.
+        $started = Bill::findOrFail($this->postJson('/api/lab/orders', ['patient_id' => $this->patient->id, 'test_ids' => [$this->cbp->id]])->assertCreated()->json('bill_id'));
         $order = LabOrder::where('bill_id', $started->id)->firstOrFail();
         $this->putJson("/api/lab/orders/{$order->id}/collect", ['all' => true])->assertOk();
 
@@ -102,7 +103,8 @@ class BillCancelTest extends TestCase
         $this->postJson("/api/bills/{$bill->id}/cancel", ['reason' => 'Wrong service', 'refund_mode' => 'cash'])->assertStatus(422)->assertJsonValidationErrors('reason');
 
         // The visit's list no longer carries a bill once it is cancelled, so another can be made for it.
-        $other = $this->bill(['appointment_id' => $visit->id, 'services' => [['service_id' => $this->ecg->id]]]);
+        // (Made as a bill of its own: what the desk adds from the day list joins the visit's bill of the day.)
+        $other = Bill::findOrFail($this->postJson('/api/bills', ['patient_id' => $this->patient->id, 'appointment_id' => $visit->id, 'service_id' => $this->ecg->id])->assertCreated()->json('id'));
         $this->postJson("/api/bills/{$other->id}/cancel", ['reason' => 'Entered twice'])->assertOk();
         $this->assertSame([$bill->id], collect($this->getJson('/api/appointments')->assertOk()->json('data.0.bills'))->pluck('id')->all());
 

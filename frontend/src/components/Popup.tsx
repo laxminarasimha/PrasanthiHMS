@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ask } from '../questions'
-import { isWork, keepTabIn, nextLayer, pageBehind, windows } from '../layers'
+import { SAVED, isWork, keepTabIn, nextLayer, pageBehind, windows } from '../layers'
 
 type Props = {
   title: ReactNode
@@ -102,8 +102,14 @@ export function Popup({ title, sub, onClose, onSubmit, size, kind, children, foo
       if (e.key === 'Escape') leaving.current()
     }
     window.addEventListener('keydown', key)
+    // A part inside the window (a bill's new lines, a payment) says when it has saved: nothing typed is at risk then.
+    const kept = () => {
+      typed.current = false
+    }
+    el?.addEventListener(SAVED, kept)
     return () => {
       window.removeEventListener('keydown', key)
+      el?.removeEventListener(SAVED, kept)
       windows.splice(windows.indexOf(me), 1)
       if (windows.length === 0) pageBehind(false)
       // The keyboard goes back where it was, unless it has already moved on somewhere else on the page.

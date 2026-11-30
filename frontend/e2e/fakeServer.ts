@@ -9,7 +9,7 @@ export const TODAY = '2026-11-30'
 const user = {
   id: 1, name: 'Sample Admin', email: 'admin@example.test', role: 'admin', role_label: 'Admin', can_manage_staff: true, can_consult: true,
   can_view_clinical: true, can_run_lab: true, can_approve_lab: true, can_run_pharmacy: true, can_view_pharmacy: true, can_manage_setup: true,
-  can_set_prices: true, can_export: true, abilities: {}, can_front_desk: true, can_file_past_records: true, can_ipd: true,
+  can_set_prices: true, can_export: true, abilities: { canEnterEarlierDays: true }, can_front_desk: true, can_file_past_records: true, can_ipd: true,
   can_chart_ipd: true, can_view_reports: true, can_approve_ipd: true, can_delete_bills: true, can_audit_pharmacy: true, can_change_price: true,
   can_record_expenses: true, backup_alert: null, notices: [], branch: null,
 }
@@ -32,7 +32,7 @@ const appointments = [
   {
     id: 11, scheduled_at: `${TODAY} 10:00`, duration_minutes: 15, status: 'ongoing', token_no: 1, arrived_at: `${TODAY} 09:52`, notes: null, booked_via: null,
     patient: people[0], doctor: doctors[0], service: { id: 1, name: 'Consultation' },
-    consultation: { id: 21, completed_at: null, tests_advised: null, follow_up_on: null, refer_to: null, medicines_count: 0 },
+    consultation: { id: 21, completed_at: null, tests_advised: null, follow_up_on: '2026-12-07', refer_to: null, medicines_count: 2 },
     bills: [
       { id: 31, bill_no: 'B000031', kind: 'appointment', total: 500, paid: 500, due: 0, moved_to_ipd: null, lab_order: null },
       { id: 33, bill_no: 'B000033', kind: 'lab', total: 900, paid: 0, due: 900, moved_to_ipd: null, lab_order: { id: 41, order_no: 'L000041', items: [{ id: 51 }, { id: 52 }, { id: 53 }] } },
@@ -86,7 +86,7 @@ const stock = Array.from({ length: 24 }, (_, i) => {
 
 // One patient's day and past, as the patient's window reads them (the same for whoever is opened).
 const dayBills = {
-  date: TODAY, patient: people[0], total: 1400, paid: 500, due: 900,
+  date: TODAY, patient: people[0], total: 1400, paid: 500, due: 900, deposit_balance: 200,
   bills: [
     { id: 31, bill_no: 'B000031', kind: 'appointment', order_no: null, lab_order_id: null, created_at: `${TODAY} 09:55`, appointment_id: 11, doctor: 'Dr Sample Rao', subtotal: 500, discount: 0, tax: 0, total: 500, paid: 500, due: 0, moved_to_ipd: 0, cancelled_at: null, cancel_reason: null, items: [{ id: 1, description: 'Consultation', quantity: 1, unit_price: 500, discount: 0, amount: 500 }], payments: [{ type: 'payment', mode: 'cash', amount: 500 }], tests: [] },
     {
@@ -120,6 +120,8 @@ const received = [
 const answers: Record<string, unknown> = {
   '/api/front-desk/day-bills': dayBills,
   '/api/front-desk/payments': received,
+  // Looked up while a patient's details are typed: whether the mobile number is on file already.
+  '/api/patients': { data: [] },
   '/api/patients/1/overview': overview,
   '/api/me': user,
   '/api/doctors': doctors,

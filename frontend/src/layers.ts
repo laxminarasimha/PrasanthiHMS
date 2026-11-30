@@ -68,3 +68,11 @@ export function pageBehind(covered: boolean) {
     whole.style.removeProperty('--scroll-bar')
   }
 }
+
+/** The event a part of a window sends up when it has saved what was typed in it: the window then closes without asking. */
+export const SAVED = 'hms:saved'
+
+/** Says, from inside a window, that what was typed there is saved (a bill's new lines, a payment, a patient's details). */
+export function saved(from: Element | null | undefined) {
+  from?.dispatchEvent(new CustomEvent(SAVED, { bubbles: true }))
+}

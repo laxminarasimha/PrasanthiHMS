@@ -48,8 +48,11 @@ type Props = {
   /**
    * "panel" beside the patient list, where registering is done while reading the list; "popup" over a patient's own
    * page, so changing their details does not take the person away from that page.
+   *
+   * "part" draws the form alone, with its Save button: inside the patient's window, where the details are changed in
+   * place under the Profile tab.
    */
-  as: 'panel' | 'popup'
+  as: 'panel' | 'popup' | 'part'
   onClose: () => void
   onSaved: (patient: Patient) => void
   /** While registering, the mobile number turns out to be on file already: open that patient instead. */
@@ -124,6 +127,14 @@ export function PatientDetailsForm({ patient, as, onClose, onSaved, onUseExistin
     </>
   )
 
+  if (as === 'part') {
+    return (
+      <form className="details-part" onSubmit={save} noValidate>
+        {fields}
+        <div className="panel-foot row end">{button}</div>
+      </form>
+    )
+  }
   if (as === 'popup') {
     return (
       <Popup title={title} sub={isNew ? undefined : `${patient.name} · ${patient.uhid}`} size="wide" onClose={onClose} onSubmit={save} foot={button}>
