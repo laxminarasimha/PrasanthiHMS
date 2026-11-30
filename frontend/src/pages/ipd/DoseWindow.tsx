@@ -376,6 +376,14 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
   // ---- A bottle's own steps ----
 
   const stepBottle: Bottle | null = step.name === 'finish' || step.name === 'rate' || step.name === 'intake' ? bottleOf(step.doseId) : null
+  /** "Order stopped 3:10 AM by Dr Sample" for a bottle whose order was stopped: from the chart, or from the IV sheet's row, which may have heard of it first. */
+  const stopOf = (b: Bottle): string | null => {
+    const o = chart.orders.find((x) => x.id === b.orderId)
+    if (o?.stopped_at) return stoppedLine(o, today)
+    const stop = sheetRows?.find((r) => r.dose_id === b.id)?.order_stopped
+    return stop ? stoppedLine({ stopped_at: stop.at, stopper: stop.by }, today) : null
+  }
+  const stepStop = stepBottle ? stopOf(stepBottle) : null
 
   const saveFinish = async () => {
     if (!stepBottle || saving) return
@@ -621,7 +629,8 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
                 Finished…
               </button>
             )}
-            {running && write && (
+            {/* A stopped order's bottle is taken down and finished, never run on at a new rate (A4). */}
+            {running && write && !stopOf(b) && (
               <button type="button" className="btn" disabled={saving} onClick={() => setStep({ name: 'rate', doseId: b.id })}>
                 Change rate…
               </button>
@@ -874,14 +883,14 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
         {step.name === 'finish' && stepBottle && !endStood && (
           <>
             <p className="bottle-line">{runningLine({ given_at: stepBottle.given_at, giver: stepBottle.giver, rate: stepBottle.rate, rates: stepBottle.rates }, today)}</p>
-            {stopLine && <p className="notice warn">{stopLine}</p>}
+            {stepStop && <p className="notice warn">{stepStop}</p>}
             {!chart.open && <p className="muted small">The patient has gone home: enter the time the bottle finished, up to the discharge.</p>}
             {timeChoice('ended_at', 'Time it finished', nowBox, 'Finished now')}
             <label className="field">
               <span className="field-label">Volume that went in, ml (optional)</span>
               <input type="number" inputMode="numeric" min={1} max={10000} value={volume} onChange={(e) => setVolume(e.target.value)} aria-invalid={Boolean(errors.volume_ml)} />
               {/* The order's own volume, offered to tap; never for a bottle taken down after its order was stopped. */}
-              {plainVolume(chartOrder?.dose) !== null && !stopLine && (
+              {plainVolume(chartOrder?.dose) !== null && !stepStop && (
                 <span className="dose-use">
                   <button type="button" className="chip" onClick={() => setVolume(String(plainVolume(chartOrder?.dose)))}>
                     {plainVolume(chartOrder?.dose)} ml (the whole bottle, as ordered)
@@ -904,7 +913,7 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
               </span>
             </label>
             {toIntake && <ChoiceChips label="Add it as" allowClear={false} options={KINDS} value={kind} onChange={setKind} />}
-            {marOrder?.timing === 'unset' && !stopLine && chart.open && write && (
+            {marOrder?.timing === 'unset' && !stepStop && chart.open && write && (
               <>
                 <label className="check two-line">
                   <input type="checkbox" checked={startNext} onChange={(e) => setStartNext(e.target.checked)} />
@@ -925,6 +934,7 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
         {step.name === 'rate' && stepBottle && (
           <>
             <p className="bottle-line">{runningLine({ given_at: stepBottle.given_at, giver: stepBottle.giver, rate: stepBottle.rate, rates: stepBottle.rates }, today)}</p>
+            {stepStop && <p className="notice warn">{stepStop}</p>}
             {rateFields(rateAmount, setRateAmount, rateUnit, setRateUnit, 'New rate')}
             {timeChoice('changed_at', 'Time the rate was changed', nowBox)}
             <p className="muted small">Nothing is worked out from a rate. A new bag is recorded as Finished, then a new bottle.</p>

@@ -201,7 +201,8 @@ class IpdInfusionController extends Controller
 
     /**
      * POST …/chart/doses/{dose}/rate: a running bottle's rate changed, at the server's now unless a time is sent: never
-     * before the bottle started or its last change, never once it has ended. Written as the nurse set it.
+     * before the bottle started or its last change, never once it has ended, and never after its order was stopped (that
+     * bottle is taken down and finished; a change made before the stop may still be entered). Written as the nurse set it.
      */
     public function rate(Request $request, Admission $admission, AdmissionDose $dose): JsonResponse
     {
@@ -220,9 +221,15 @@ class IpdInfusionController extends Controller
         $user = $request->user();
 
         DB::transaction(function () use ($dose, $data, $at, $user) {
-            $locked = $this->hold($dose);
+            $held = null;
+            $locked = $this->hold($dose, $held);
             if ($locked->ended_at !== null) {
                 throw ValidationException::withMessages(['rate' => 'This bottle has finished, so its rate stays as recorded. Start a new bottle at the new rate.']);
+            }
+            // The order as held: a stop written meanwhile is seen. To the minute, as the stop is shown and doses read it.
+            $stopped = $held?->stopped_at?->copy()->startOfMinute();
+            if ($stopped && $at->gt($stopped)) {
+                throw ValidationException::withMessages(['rate' => 'This order was stopped at '.$stopped->format('g:i A').': take the bottle down and record Finished.']);
             }
             if ($at->lt($locked->given_at)) {
                 throw ValidationException::withMessages(['changed_at' => 'The rate cannot have changed before the bottle was started at '.$locked->given_at->format('g:i A').'.']);
@@ -281,11 +288,12 @@ class IpdInfusionController extends Controller
     }
 
     /**
-     * The first statements of every bottle's step: its order row held, then the bottle itself, as it is now.
+     * The first statements of every bottle's step: its order row held, then the bottle itself, as it is now. The order
+     * row as held is handed back in $order, for what may have changed on it meanwhile (a stop).
      */
-    private function hold(AdmissionDose $dose): AdmissionDose
+    private function hold(AdmissionDose $dose, ?AdmissionOrder &$order = null): AdmissionDose
     {
-        AdmissionOrder::whereKey($dose->admission_order_id)->lockForUpdate()->first();
+        $order = AdmissionOrder::whereKey($dose->admission_order_id)->lockForUpdate()->first();
         $locked = AdmissionDose::whereKey($dose->id)->lockForUpdate()->first();
         if (! $locked) {
             throw ValidationException::withMessages(['entry' => 'This bottle was removed from the chart meanwhile.']);

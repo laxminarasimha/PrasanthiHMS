@@ -433,6 +433,30 @@ class IpdInfusionTest extends TestCase
         $this->deleteJson("{$this->url}/doses/{$bottle->id}/rates/".AdmissionDoseRate::value('id'))->assertStatus(422)->assertJsonPath('errors.entry.0', 'This bottle has finished, so its rate changes stay as recorded.');
     }
 
+    public function test_a_stopped_orders_running_bottle_takes_no_rate_change_after_the_stop_but_one_made_before_it(): void
+    {
+        $this->travelTo('2026-11-28 21:00');
+        $drip = $this->write(['title' => 'Inj Sample insulin drip', 'dose' => '50 units in 50 ml', 'frequency' => 'continuous', 'slots' => [], 'prn' => false, 'stat' => false, 'infusion' => 'drug', 'insulin' => true]);
+        $this->travelTo('2026-11-28 22:00');
+        $this->start($drip, ['rate' => '5 ml/hr'])->assertCreated();
+        $bottle = $this->bottleOf($drip);
+        // The doctor stops the drip at 3:10 AM for a low sugar; the bottle is still recorded as running.
+        $this->travelTo('2026-11-29 03:10');
+        Sanctum::actingAs($this->doctor);
+        $this->postJson("{$this->url}/orders/{$drip}/stop")->assertOk();
+        Sanctum::actingAs($this->nurse);
+
+        $this->travelTo('2026-11-29 03:20');
+        $this->postJson("{$this->url}/doses/{$bottle->id}/rate", ['rate' => '2 ml/hr'])->assertStatus(422)
+            ->assertJsonPath('errors.rate.0', 'This order was stopped at 3:10 AM: take the bottle down and record Finished.');
+        $this->postJson("{$this->url}/doses/{$bottle->id}/rate", ['rate' => '2 ml/hr', 'changed_at' => '2026-11-29 03:15'])->assertStatus(422)->assertJsonValidationErrors('rate');
+        $this->assertSame(0, AdmissionDoseRate::count());
+        // A change made before the stop and entered late is kept; the bottle is still finished as usual.
+        $this->postJson("{$this->url}/doses/{$bottle->id}/rate", ['rate' => '3 ml/hr', 'changed_at' => '2026-11-29 02:00'])->assertOk();
+        $this->assertSame(['3 ml/hr'], AdmissionDoseRate::pluck('rate')->all());
+        $this->postJson("{$this->url}/doses/{$bottle->id}/end")->assertOk();
+    }
+
     public function test_finished_is_never_timed_before_the_bottles_last_rate_change(): void
     {
         $order = $this->write(['frequency' => 'continuous', 'slots' => [], 'prn' => false, 'stat' => false, 'infusion' => 'fluid']);

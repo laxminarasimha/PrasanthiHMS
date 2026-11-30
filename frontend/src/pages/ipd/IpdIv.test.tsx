@@ -237,6 +237,21 @@ describe('starting, changing and finishing a bottle', () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith(`${URL}/doses/70/rate`, { rate: '60 ml/hr' }))
   })
 
+  it('names the stop in the rate step once the chart has it, beside the server’s refusal of a change after it (W4)', async () => {
+    show(running(), sheet([row()]))
+    fireEvent.click(within(await infusions()).getByRole('button', { name: 'Change rate…' }))
+    fireEvent.change(within(dialog()).getByLabelText(/New rate/), { target: { value: '60' } })
+    fireEvent.click(inDialog('ml/hr'))
+    // Stopped meanwhile on another device: the server refuses the change, and the chart read again has the stop.
+    const stopped = marOrder({ stopped_at: '2026-11-29 08:50', stopper: DR })
+    const six = cell('2026-11-29 06:00', { state: 'done', chase_until: null, window_to: '2026-11-29 13:00', doses: [entry()] })
+    serve(chartOf(mar('2026-11-29 09:00', { '06:00': six }, [stopped, rl]), [chartOrder(stopped, [chartDose()]), chartOrder(rl, [])]), sheet([row({ order_stopped: { at: '2026-11-29 08:50', by: DR } })]))
+    post.mockRejectedValue(refusal({ rate: 'This order was stopped at 8:50 AM: take the bottle down and record Finished.' }))
+    fireEvent.click(inDialog('Record the new rate'))
+    expect(await within(dialog()).findByText('This order was stopped at 8:50 AM: take the bottle down and record Finished.')).toBeTruthy()
+    expect(within(dialog()).getByText('Order stopped 8:50 AM by Dr Sample Rao')).toBeTruthy()
+  })
+
   it('finishes a bottle with no set times and starts the next one, one post after the other; a refused start leaves the end standing (A6)', async () => {
     const chart = running()
     chart.orders[1].doses = [chartDose({ id: 75, given_at: '2026-11-29 01:00' })]

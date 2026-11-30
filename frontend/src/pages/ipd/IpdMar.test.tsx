@@ -1591,6 +1591,15 @@ describe('a bottle on the medicine chart (the IV chart’s orders)', () => {
     expect(within(dialog()).queryByRole('button', { name: /the whole bottle/ })).toBeNull()
   })
 
+  it('offers a stopped order’s running bottle Finished in its window, never a rate change (W4)', async () => {
+    const stopped = { stopped_at: '2026-11-29 09:00', stopper: { id: 2, name: 'Dr Sample Rao' } }
+    showChart(ivBedside(ivMar('2026-11-29 09:30', { '06:00': six() }, stopped)))
+    fireEvent.click(await cellButton(/^6 AM: Running/))
+    expect(within(dialog()).getByText('Order stopped 9:00 AM by Dr Sample Rao')).toBeTruthy()
+    expect(inDialog('Finished…')).toBeTruthy()
+    expect(within(dialog()).queryByRole('button', { name: 'Change rate…' })).toBeNull()
+  })
+
   it('says a running bottle in the plain list when the medicine chart could not be worked out, and finishes it from the chart’s own list', async () => {
     const chart = ivBedside(ivMar('2026-11-29 09:00', { '06:00': six() }))
     chart.mar = null
