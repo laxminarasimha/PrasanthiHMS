@@ -28,6 +28,10 @@ use Tests\TestCase;
  * word where MySQL refuses it, so this test sees an unguarded read of a new column only when the read names its table
  * or reads a new table: the guard (DoseSlots::safely()) is what keeps the live screens answering. Made-up staff,
  * patients and medicines throughout.
+ *
+ * Today's writes save on such a database too, as an older page's did: an order from the new form with no mark set.
+ * What it cannot keep (an insulin or infusion mark) is refused with words, never dropped; on a database given the
+ * nursing chart each is kept.
  */
 class NursingChartMigrationTest extends TestCase
 {
@@ -177,6 +181,57 @@ class NursingChartMigrationTest extends TestCase
         $this->assertSame(2, AdmissionDose::where('admission_order_id', $order->id)->count());
         // The chart's new reads failed, and were let go of, out loud.
         Exceptions::assertReported(QueryException::class);
+    }
+
+    public function test_an_order_from_the_new_form_saves_on_a_database_not_yet_given_the_marks_and_a_set_mark_waits_for_them(): void
+    {
+        [$doctor, $nurse, $stay] = $this->ward();
+        $orders = "/api/ipd/admissions/{$stay->id}/chart/orders";
+        // A medicine as the new order form sends it: both marks, an unticked insulin as "no".
+        $order = fn (array $more = []) => $more + [
+            'kind' => 'medicine', 'title' => 'Tab Sample 5 mg', 'dose' => '5 mg', 'route' => 'Oral', 'frequency' => 'OD', 'slots' => ['06:00'],
+            'prn' => false, 'stat' => false, 'dose_each_time' => false, 'infusion' => null, 'insulin' => false,
+        ];
+        $drip = ['title' => 'Inj Sample insulin drip', 'dose' => '50 units in 50 ml', 'route' => 'IV', 'frequency' => 'continuous', 'slots' => [], 'infusion' => 'drug', 'insulin' => true];
+        Sanctum::actingAs($doctor);
+
+        // Given the marks, each is kept as the doctor set it: an unticked insulin as "no", never as "not said".
+        $this->postJson($orders, $order())->assertCreated();
+        $this->postJson($orders, $order($drip))->assertCreated();
+        $this->assertSame([['Tab Sample 5 mg', null, false], ['Inj Sample insulin drip', 'drug', true]], AdmissionOrder::orderBy('id')->get()->map(fn (AdmissionOrder $o) => [$o->title, $o->infusion, $o->insulin])->all());
+
+        Exceptions::fake();
+        $this->migration()->down();
+
+        // Not given them yet: an order with no mark set saves as an older page's, a telephone order too.
+        $this->postJson($orders, $order(['title' => 'Tab Sample 10 mg', 'dose' => '10 mg']))->assertCreated();
+        Sanctum::actingAs($nurse);
+        $this->postJson($orders, $order(['title' => 'Inj Sample 1 g', 'dose' => '1 g', 'route' => 'IV', 'telephone_doctor_id' => $doctor->id]))->assertCreated();
+        // A set mark is never dropped without a word: the order waits for the update.
+        Sanctum::actingAs($doctor);
+        $waits = 'The chart is being updated: save this order again in a few minutes.';
+        $this->postJson($orders, $order(['title' => 'Inj Sample glargine', 'dose' => '10 units', 'route' => 'SC', 'slots' => ['22:00'], 'insulin' => true]))
+            ->assertStatus(422)->assertJsonPath('errors.insulin.0', $waits)->assertJsonMissingValidationErrors('infusion');
+        $this->postJson($orders, $order(['title' => 'Sample saline 500 ml', 'dose' => '500 ml', 'route' => 'IV', 'frequency' => 'continuous', 'slots' => [], 'infusion' => 'fluid']))
+            ->assertStatus(422)->assertJsonPath('errors.infusion.0', $waits)->assertJsonMissingValidationErrors('insulin');
+        $this->postJson($orders, $order($drip))->assertStatus(422)->assertJsonPath('errors.infusion.0', $waits)->assertJsonPath('errors.insulin.0', $waits);
+        $this->assertSame(['Tab Sample 5 mg', 'Inj Sample insulin drip', 'Tab Sample 10 mg', 'Inj Sample 1 g'], AdmissionOrder::orderBy('id')->pluck('title')->all());
+    }
+
+    /**
+     * A doctor, a nurse and a patient admitted to a bed, on 29 Nov at 9:30 AM.
+     *
+     * @return array{User, User, Admission}
+     */
+    private function ward(): array
+    {
+        $this->travelTo('2026-11-29 09:30');
+        $doctor = User::factory()->create(['role' => 'doctor', 'name' => 'Dr Sample Doctor']);
+        $nurse = User::factory()->create(['role' => 'nurse', 'name' => 'Sample Nurse']);
+        $bed = Bed::create(['ward' => 'General Ward', 'bed_no' => '3', 'daily_charge' => 800]);
+        $stay = Admission::create(['patient_id' => Patient::factory()->create(['name' => 'Sample Patient'])->id, 'doctor_id' => $doctor->id, 'bed_id' => $bed->id, 'admitted_at' => '2026-11-28 08:00', 'status' => 'admitted']);
+
+        return [$doctor, $nurse, $stay];
     }
 
     /**
