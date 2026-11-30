@@ -464,6 +464,29 @@ describe('the diabetic part around the round', () => {
     expect(screen.queryByText(/5 ml\/hr since yesterday/)).toBeNull()
   })
 
+  it('follows the chart its own rate change answered in the same minute as the log’s last look, also when the log cannot be read again (W2)', async () => {
+    let looks = 0
+    show(chartOf(), () => {
+      looks += 1
+      return looks === 1 ? Promise.resolve({ data: { ...sheet(), running: [running()] } }) : Promise.reject({ response: undefined })
+    })
+    expect(await screen.findByText('Insulin infusion running · 5 ml/hr since yesterday 10:00 PM, Sample Nurse A')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Change the drip’s rate…' }))
+    fireEvent.change(within(dialog()).getByLabelText(/New rate/), { target: { value: '3' } })
+    fireEvent.click(inDialog('ml/hr'))
+    // Answered at 6:00 too, the minute of the log's last look: the rate is now 3 ml/hr.
+    const changed = chartOf()
+    const rates = [{ id: 1, admission_dose_id: 80, changed_at: '2026-11-29 06:00', rate: '3 ml/hr', changed_by: 9, changer: A }]
+    changed.orders = changed.orders.map((o) => (o.id === 6 ? { ...o, doses: [{ ...dripDose, rates }] } : o))
+    post.mockResolvedValue({ data: changed })
+    fireEvent.click(inDialog('Record the new rate'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // The log is read again after the write, and that read fails: the older look of the same minute stays the log's.
+    await waitFor(() => expect(looks).toBe(2))
+    expect(await screen.findByText('Insulin infusion running · 3 ml/hr since 6:00 AM, Sample Nurse A')).toBeTruthy()
+    expect(screen.queryByText(/5 ml\/hr since yesterday/)).toBeNull()
+  })
+
   it('says a drip whose order was stopped is to be taken down, and offers Finished, never a rate change (W4, A4)', async () => {
     const chart = chartOf()
     chart.orders = chart.orders.map((o) => (o.id === 6 ? { ...o, stopped_at: '2026-11-29 03:10', stopper: DR } : o))
