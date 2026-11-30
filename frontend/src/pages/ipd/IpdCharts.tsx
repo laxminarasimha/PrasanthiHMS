@@ -1,44 +1,20 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigationType, useSearchParams } from 'react-router-dom'
 import type { AxiosError } from 'axios'
 import { api, fieldErrors, shownOnScreen } from '../../api'
-import { ObservationGraphs } from '../../components/ObservationGraphs'
-import { clock, longDate, nowLocal, today } from '../../format'
 import { useChoiceInAddress } from '../../rangeInAddress'
 import { leaveThen } from '../../unsaved'
-import { addDays, at, clockOffset, mine, stamp } from './chartClock'
+import { addDays, clockOffset } from './chartClock'
 import { CHART_PARTS, shownPart, type ChartPart } from './caseTabs'
 import { IpdIv } from './IpdIv'
 import { IpdMar } from './IpdMar'
 import { IpdMorse } from './IpdMorse'
+import { IpdRound } from './IpdRound'
 import { IpdSugar } from './IpdSugar'
 import { serverDay, type BedsideChart, type Sent } from './marGrid'
 import type { Mar } from './marTypes'
-import type { ChartPartProps, FallRisk, Look } from './nursingTypes'
-import { ask } from '../../questions'
-
-const blankVitals = () => ({ recorded_at: nowLocal(), temperature_f: '', pulse: '', bp_systolic: '', bp_diastolic: '', resp_rate: '', spo2: '', blood_sugar: '', pain_score: '', notes: '' })
-
-/** The readings that count as outside the usual range; the same limits colour the table and the latest readings. */
-type Reading = 'temperature_f' | 'pulse' | 'bp_systolic' | 'resp_rate' | 'spo2' | 'blood_sugar' | 'pain_score'
-const OUT: Partial<Record<Reading, (v: number) => boolean>> = {
-  temperature_f: (v) => v >= 100.4,
-  pulse: (v) => v > 110 || v < 50,
-  bp_systolic: (v) => v >= 160 || v < 90,
-  spo2: (v) => v < 94,
-  blood_sugar: (v) => v < 70 || v > 250,
-}
-const out = (key: Reading, value: number | null) => (value !== null && OUT[key]?.(value) ? 'due' : '')
-const LATEST: { key: Reading; label: string; unit: string }[] = [
-  { key: 'temperature_f', label: 'Temp', unit: '°F' },
-  { key: 'pulse', label: 'Pulse', unit: '/min' },
-  { key: 'bp_systolic', label: 'BP', unit: 'mmHg' },
-  { key: 'resp_rate', label: 'Resp', unit: '/min' },
-  { key: 'spo2', label: 'SpO₂', unit: '%' },
-  { key: 'blood_sugar', label: 'Sugar', unit: 'mg/dL' },
-  { key: 'pain_score', label: 'Pain', unit: '/10' },
-]
-const QUICK_ML = [50, 100, 200, 250, 500]
+import type { ChartPartProps, FallRisk, Look, Rounds } from './nursingTypes'
+import { lookFrom } from './roundForm'
 
 /**
  * The chart's parts as its sub-tabs show them, in the booklet's order of work, and the sheets of the case sheet each
@@ -53,6 +29,9 @@ const PARTS: { part: Exclude<ChartPart, 'fluids'>; label: string; prints: string
 ]
 /** The nursing pages of the case sheet, all ticked. */
 const NURSING_SHEETS = 'pain,morse,diabetic,tpr,iv,nursing'
+
+/** A read wanted while a write was on its way: the whole chart, the medicine chart, or the TPR part's rounds. */
+type Wanted = 'whole' | 'mar' | 'rounds'
 
 const statusOf = (err: unknown) => (err as AxiosError).response?.status ?? null
 /** The server answered and turned the write down: the line is up, and what it said is about the chart as it stands. */
@@ -74,13 +53,15 @@ type Props = {
   caseDoctor?: { id: number; name: string } | null
   /** The case header's fall risk, told by the fall-risk part after every read and write of the scores. */
   onFallRisk?: (risk: FallRisk | null) => void
+  /** The patient's age in whole years, for the red marks: none on pulse or BP under 12. Not given: the adult marks. */
+  patientAge?: number | null
 }
 
 /**
  * The bedside chart: the TPR and intake / output chart, the medicines with every dose given or not given, the IV
  * fluids, the sugar (diabetic) chart and the fall risk. The host reads and writes the chart for every part, in order.
  */
-export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephone, usualPart, caseDoctor, onFallRisk }: Props) {
+export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephone, usualPart, caseDoctor, onFallRisk, patientAge }: Props) {
   const [chart, setChart] = useState<BedsideChart | null>(null)
   // The part shown is kept in the address, so a link from the Ward view, To do or a notice opens the medicines.
   const [section, setSection] = useChoiceInAddress<ChartPart>('part', usualPart, CHART_PARTS)
@@ -98,9 +79,6 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
   }
   const [linked, setLinked] = useState(() => ({ at: arrived, part: namedPart() }))
   if (how !== 'REPLACE' && linked.at !== arrived) setLinked({ at: arrived, part: namedPart() })
-  const [vitals, setVitals] = useState(blankVitals)
-  const [fluid, setFluid] = useState({ recorded_at: nowLocal(), direction: 'in' as 'in' | 'out', kind: 'Oral', amount_ml: '', notes: '' })
-  const [error, setError] = useState('')
   // Why the chart is not shown: refused (this login may not read it), or not reached (the connection).
   const [failed, setFailed] = useState<'denied' | 'lost' | null>(null)
   // How far the server's clock is from this device's, from the latest answer: what is due goes by the server.
@@ -119,7 +97,7 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
   // answer, asked later, would then stand over the write's own. A read wanted meanwhile (a window closing, the timed
   // look, the page shown again, a STAT notice) is noted, and done once when the last write has answered, gone or not.
   const writing = useRef(0)
-  const wanted = useRef<{ whole: boolean; done: ((result: Look) => void)[] } | null>(null)
+  const wanted = useRef<{ what: Set<Wanted>; done: ((result: Look) => void)[] } | null>(null)
   // The parts' own reads waiting for no write to be on its way (quiet()).
   const calm = useRef<(() => void)[]>([])
   const shownChart = useRef<BedsideChart | null>(null)
@@ -197,34 +175,62 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
     }
   }, [url])
 
+  /**
+   * Reads the rounds of the last two fluid days again (the TPR part's look) and puts them into the chart, on these same
+   * tickets: a look asked before a write never replaces the round that write answered with. From the date of the
+   * fluid day before the one running now, by the server's clock; a closed case's, from the days its answer holds.
+   */
+  const readRounds = useCallback(async (): Promise<Look> => {
+    const held = shownChart.current?.rounds
+    // A closed case's last two days are those its answer holds; with none of them holding a round, nothing can be new.
+    if (held && !held.open && held.days.length === 0) return 'ok'
+    const from = held && !held.open ? held.days[0].date : lookFrom(Date.now() + offsetNow.current, held?.day_starts ?? '08:00')
+    const ticket = ++asked.current
+    try {
+      const res = await api.get<Rounds>(`${url}/rounds`, { params: { from }, ...shownOnScreen })
+      if (fresh(ticket) && res.data && Array.isArray(res.data.days)) {
+        setChart((c) => c && { ...c, rounds: res.data })
+        if (res.data.now) setOffset(clockOffset(res.data.now, Date.now()))
+      }
+      return 'ok'
+    } catch (err) {
+      if (statusOf(err) !== 403) return 'failed'
+      setFailed('denied')
+      return 'denied'
+    }
+  }, [url])
+
   /** A read wanted while a write is on its way: noted, and answered by the one read done when the last write has answered. */
   const later = useCallback(
-    (whole: boolean) =>
+    (what: Wanted) =>
       new Promise<Look>((resolve) => {
-        const note = wanted.current ?? { whole: false, done: [] }
-        note.whole = note.whole || whole
+        const note = wanted.current ?? { what: new Set<Wanted>(), done: [] }
+        note.what.add(what)
         note.done.push(resolve)
         wanted.current = note
       }),
     [],
   )
-  /** No write is on its way any more: the reads wanted meanwhile, done once. The whole chart if `whole` or any of them asks for it. */
+  /**
+   * No write is on its way any more: the reads wanted meanwhile, done once. The whole chart if `whole` or any of them
+   * asks for it, or both the medicine chart and the rounds are wanted (the whole chart holds both); else the one asked.
+   */
   const readWanted = useCallback(
     (whole: boolean): Promise<Look> | null => {
       const note = wanted.current
       wanted.current = null
       if (!note && !whole) return null
-      const read = whole || note?.whole ? readChart() : readMar()
+      const what = note?.what ?? new Set<Wanted>()
+      const read = whole || what.has('whole') || (what.has('mar') && what.has('rounds')) ? readChart() : what.has('rounds') ? readRounds() : readMar()
       void read.then((result) => note?.done.forEach((answer) => answer(result)))
       return read
     },
-    [readChart, readMar],
+    [readChart, readMar, readRounds],
   )
-  const reload = useCallback((): Promise<Look> => (writing.current > 0 ? later(true) : readChart()), [later, readChart])
-  const refreshMar = useCallback((): Promise<Look> => (writing.current > 0 ? later(false) : readMar()), [later, readMar])
+  const reload = useCallback((): Promise<Look> => (writing.current > 0 ? later('whole') : readChart()), [later, readChart])
+  const refreshMar = useCallback((): Promise<Look> => (writing.current > 0 ? later('mar') : readMar()), [later, readMar])
   // The TPR part's look at …/chart/rounds, on these same tickets and through later() and readWanted() as refreshMar is.
-  // Nothing calls it yet: the TPR part that reads it comes with its own part of the nursing chart.
-  const refreshRounds = useCallback((): Promise<Look> => Promise.resolve('ok'), [])
+  const refreshRounds = useCallback((): Promise<Look> => (writing.current > 0 ? later('rounds') : readRounds()), [later, readRounds])
   /** Resolves once no chart write is on its way: a part's own read (the IV and sugar logs) waits for it. */
   const quiet = useCallback((): Promise<void> => (writing.current === 0 ? Promise.resolve() : new Promise<void>((done) => calm.current.push(done))), [])
 
@@ -253,12 +259,12 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
         const res = await request()
         arrived()
         if (fresh(ticket)) take(res.data)
-        if (writing.current > 0) void later(true)
+        if (writing.current > 0) void later('whole')
         else void readWanted(false)
         return { ok: true, chart: res.data }
       } catch (err) {
         arrived()
-        const read = writing.current > 0 ? later(true) : readWanted(true)
+        const read = writing.current > 0 ? later('whole') : readWanted(true)
         // A refusal is the server's own word about the chart as it stands: the window that sent it waits for the chart
         // read again, so what it offers next (Given now, or Record another dose) is what is really recorded. With no
         // answer at all, or the server failing, that read may wait out its own minute on the same line: it is still
@@ -284,13 +290,6 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
       <p className="loading">Loading chart…</p>
     )
 
-  /** Observations and fluids: one write, then the chart it answers with, or the reason it was refused. */
-  const run = async (request: () => Promise<{ data: BedsideChart }>) => {
-    setError('')
-    const sent = await send(request)
-    if (!sent.ok) setError(Object.values(sent.errors)[0] ?? 'Could not save.')
-    return sent.ok
-  }
   const write = canChart && chart.open
   /** Another part, from its sub-tab: asked first if something typed would be lost. The part already shown is left as it is. */
   const choose = (next: ChartPart) => {
@@ -321,19 +320,7 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
     onFallRisk,
   }
 
-  const saveVitals = async (e: FormEvent) => {
-    e.preventDefault()
-    const body = Object.fromEntries(Object.entries(vitals).map(([k, v]) => [k, v === '' ? null : v]))
-    if (await run(() => api.post(`${url}/vitals`, { ...body, recorded_at: stamp(vitals.recorded_at) }))) setVitals(blankVitals())
-  }
-  const saveFluid = async (e: FormEvent) => {
-    e.preventDefault()
-    if (await run(() => api.post(`${url}/fluids`, { ...fluid, recorded_at: stamp(fluid.recorded_at), notes: fluid.notes || null }))) setFluid({ ...fluid, recorded_at: nowLocal(), amount_ml: '', notes: '' })
-  }
-
-  const latestOf = (key: Reading) => chart.vitals.find((v) => v[key] !== null)
   const medicines = chart.orders.filter((o) => o.kind === 'medicine' && !o.stopped_at).length
-  const num = (v: number | null, unit = '') => (v === null ? '—' : `${v}${unit}`)
   const printing = PARTS.find((p) => p.part === shown)
 
   return (
@@ -357,195 +344,9 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
           </a>
         </span>
       </div>
-      {!chart.open && <p className="notice">This patient is no longer admitted, so the chart is closed. It can be read but not added to.</p>}
-      {shown === 'vitals' && error && <p className="form-error">{error}</p>}
+      {!chart.open && <p className="notice">This patient is no longer admitted, so the chart is closed. It can be read but not added to, except ending a bottle that was running at discharge.</p>}
 
-      {shown === 'vitals' && (
-        <>
-          {chart.vitals.length > 0 && (
-            <div className="obs-latest" aria-label="Latest readings">
-              {LATEST.map(({ key, label, unit }) => {
-                const v = latestOf(key)
-                return (
-                  <div key={key} className={v ? '' : 'none'}>
-                    <span>{label}</span>
-                    <strong className={v ? out(key, v[key]) : ''}>
-                      {v ? (key === 'bp_systolic' ? `${v.bp_systolic}/${v.bp_diastolic ?? '—'}` : v[key]) : '—'}
-                      {v && <small> {unit}</small>}
-                    </strong>
-                    <small className="muted">{v ? at(v.recorded_at) : 'Not recorded'}</small>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-          {write && (
-            <form className="chart-form" onSubmit={saveVitals}>
-              <label>
-                Time
-                <input type="datetime-local" required max={nowLocal()} value={vitals.recorded_at} onChange={(e) => setVitals({ ...vitals, recorded_at: e.target.value })} />
-              </label>
-              {([['temperature_f', 'Temp °F', '0.1'], ['pulse', 'Pulse', '1'], ['bp_systolic', 'BP sys', '1'], ['bp_diastolic', 'BP dia', '1'], ['resp_rate', 'Resp', '1'], ['spo2', 'SpO₂ %', '1'], ['blood_sugar', 'Sugar mg/dL', '1'], ['pain_score', 'Pain 0-10', '1']] as const).map(([key, label, step]) => (
-                <label key={key} className="short">
-                  {label}
-                  <input type="number" step={step} inputMode="decimal" value={vitals[key]} onChange={(e) => setVitals({ ...vitals, [key]: e.target.value })} />
-                </label>
-              ))}
-              <label className="grow">
-                Note
-                <input maxLength={255} value={vitals.notes} onChange={(e) => setVitals({ ...vitals, notes: e.target.value })} />
-              </label>
-              <button className="btn primary">Record</button>
-            </form>
-          )}
-          <ObservationGraphs readings={chart.vitals} />
-          <div className="table-wrap">
-            <table className="compact">
-              <thead>
-                <tr>
-                  <th>Time</th>
-                  <th className="num">Temp</th>
-                  <th className="num">Pulse</th>
-                  <th className="num">BP</th>
-                  <th className="num">Resp</th>
-                  <th className="num">SpO₂</th>
-                  <th className="num">Sugar</th>
-                  <th className="num">Pain</th>
-                  <th>Note</th>
-                  <th>By</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {chart.vitals.map((v) => (
-                  <tr key={v.id} className="static">
-                    <td>{at(v.recorded_at)}</td>
-                    <td className={`num ${out('temperature_f', v.temperature_f)}`}>{num(v.temperature_f, '°')}</td>
-                    <td className={`num ${out('pulse', v.pulse)}`}>{num(v.pulse)}</td>
-                    <td className={`num ${out('bp_systolic', v.bp_systolic)}`}>{v.bp_systolic ? `${v.bp_systolic}/${v.bp_diastolic}` : '—'}</td>
-                    <td className="num">{num(v.resp_rate)}</td>
-                    <td className={`num ${out('spo2', v.spo2)}`}>{num(v.spo2, '%')}</td>
-                    <td className={`num ${out('blood_sugar', v.blood_sugar)}`}>{num(v.blood_sugar)}</td>
-                    <td className="num">{num(v.pain_score)}</td>
-                    <td>{v.notes ?? ''}</td>
-                    <td>{v.recorder?.name ?? '—'}</td>
-                    <td className="num">
-                      {write && mine(userId, v.recorded_by, v.created_at) && (
-                        <button className="link danger" onClick={async () => (await ask({ title: `Remove the vitals of ${longDate(v.recorded_at)}, ${clock(v.recorded_at)}?`, body: 'Only for an entry made by mistake.', yes: 'Remove the entry', no: 'Keep it', danger: true })) && run(() => api.delete(`${url}/vitals/${v.id}`))}>
-                          Remove
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-                {chart.vitals.length === 0 && (
-                  <tr className="empty">
-                    <td colSpan={11}>No observations recorded yet.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-          <p className="muted small">Readings shown in red are outside the usual range (fever from 100.4°F, pulse below 50 or above 110, systolic BP below 90 or from 160, SpO₂ below 94%, sugar below 70 or above 250).</p>
-
-          <h3>Intake and output</h3>
-          {write && (
-            <form className="chart-form" onSubmit={saveFluid}>
-              <label>
-                Time
-                <input type="datetime-local" required max={nowLocal()} value={fluid.recorded_at} onChange={(e) => setFluid({ ...fluid, recorded_at: e.target.value })} />
-              </label>
-              <label className="short">
-                In or out
-                <select value={fluid.direction} onChange={(e) => { const direction = e.target.value as 'in' | 'out'; setFluid({ ...fluid, direction, kind: chart.fluid_kinds[direction][0] }) }}>
-                  <option value="in">Intake</option>
-                  <option value="out">Output</option>
-                </select>
-              </label>
-              <label className="short">
-                What
-                <select value={fluid.kind} onChange={(e) => setFluid({ ...fluid, kind: e.target.value })}>
-                  {chart.fluid_kinds[fluid.direction].map((k) => (
-                    <option key={k}>{k}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="short">
-                Amount (ml)
-                <input type="number" required min={1} max={10000} inputMode="numeric" value={fluid.amount_ml} onChange={(e) => setFluid({ ...fluid, amount_ml: e.target.value })} />
-              </label>
-              <div className="quick-ml" role="group" aria-label="Common amounts">
-                {QUICK_ML.map((ml) => (
-                  <button type="button" key={ml} className={`chip ${fluid.amount_ml === String(ml) ? 'on' : ''}`} onClick={() => setFluid({ ...fluid, amount_ml: String(ml) })}>
-                    {ml}
-                  </button>
-                ))}
-              </div>
-              <label className="grow">
-                Note
-                <input maxLength={255} value={fluid.notes} onChange={(e) => setFluid({ ...fluid, notes: e.target.value })} />
-              </label>
-              <button className="btn primary">Record</button>
-            </form>
-          )}
-          {chart.fluid_days.length > 0 && (
-            <div className="tiles small gap-bottom">
-              {chart.fluid_days.slice(0, 4).map((d) => (
-                <div key={d.date} className="tile">
-                  <span>{d.date === today() ? 'Today' : longDate(d.date)}</span>
-                  <strong>
-                    {d.balance > 0 ? '+' : ''}
-                    {d.balance} ml
-                  </strong>
-                  <small className="muted">
-                    In {d.in} · Out {d.out}
-                  </small>
-                </div>
-              ))}
-            </div>
-          )}
-          <div className="table-wrap">
-            <table className="compact">
-              <thead>
-                <tr>
-                  <th>Time</th>
-                  <th>What</th>
-                  <th className="num">Intake (ml)</th>
-                  <th className="num">Output (ml)</th>
-                  <th>Note</th>
-                  <th>By</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {chart.fluids.map((f) => (
-                  <tr key={f.id} className="static">
-                    <td>{at(f.recorded_at)}</td>
-                    <td>{f.kind}</td>
-                    <td className="num">{f.direction === 'in' ? f.amount_ml : ''}</td>
-                    <td className="num">{f.direction === 'out' ? f.amount_ml : ''}</td>
-                    <td>{f.notes ?? ''}</td>
-                    <td>{f.recorder?.name ?? '—'}</td>
-                    <td className="num">
-                      {write && mine(userId, f.recorded_by, f.created_at) && (
-                        <button className="link danger" onClick={async () => (await ask({ title: `Remove the intake / output entry of ${longDate(f.recorded_at)}, ${clock(f.recorded_at)}?`, body: 'Only for an entry made by mistake.', yes: 'Remove the entry', no: 'Keep it', danger: true })) && run(() => api.delete(`${url}/fluids/${f.id}`))}>
-                          Remove
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-                {chart.fluids.length === 0 && (
-                  <tr className="empty">
-                    <td colSpan={7}>Nothing recorded yet.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </>
-      )}
-
+      {shown === 'vitals' && <IpdRound {...parts} ageYears={patientAge ?? null} />}
       {shown === 'medicines' && (
         <IpdMar
           chart={chart}

@@ -2805,6 +2805,86 @@ span.soon { color: var(--warn); font-weight: 600; }
 /* end of Part 0 */
 
 /* Stage 3 · Part A: rounds (TPR, intake and output, pain) */
+/* The round form: the readings two to a row, pain, then each column of intake and output on its own row. */
+.round-form { margin: 0 0 14px; padding: 12px 12px 0; border-radius: 8px; background: var(--bg); }
+.round-form h3 { margin: 0 0 10px; }
+/* A round's figures and its time, wherever they are drawn (the TPR part's form, a nursing note): each field's label,
+   chips and words spaced by margins, the gap a newer browser would add taken away so the two never add up. */
+.round-fields .field, .round-time.field { row-gap: 0; column-gap: 0; margin: 0 0 10px; }
+.round-fields .field-label, .round-time .field-label { display: block; margin: 0 0 4px; }
+.round-fields .field-error, .round-time .field-error { display: block; margin: 4px 0 0; }
+.round-boxes { display: flex; flex-wrap: wrap; margin: 0 -6px; }
+.round-pair { display: flex; width: 33.333%; box-sizing: border-box; }
+.round-box { display: block; flex: 1 1 0; min-width: 0; padding: 0 6px; margin: 0 0 10px; box-sizing: border-box; }
+.round-box small { font-weight: 400; }
+.round-box input { width: 100%; box-sizing: border-box; }
+.round-pain { margin: 4px 0 6px; }
+.round-pain-word { margin: -4px 0 10px; font-weight: 700; }
+.round-flacc-item { margin: 0 0 6px; }
+.round-fields .round-flacc-item .field { margin-bottom: 0; }
+.round-hint { display: block; margin: -2px 0 6px; color: var(--muted); font-size: 0.8rem; line-height: 1.35; }
+.round-io { margin: 4px 0 6px; }
+.round-io-col { margin: 0 0 8px; padding: 0; border: 0; min-width: 0; }
+.round-io-col legend { padding: 0; margin: 0 0 4px; font-size: 0.84rem; font-weight: 700; color: var(--text); }
+.round-io-col legend small { font-weight: 400; color: var(--muted); }
+.round-line { display: flex; flex-wrap: wrap; align-items: flex-end; margin: 0 0 4px; }
+.round-line > * { margin: 0 12px 8px 0; }
+.round-line > .field-error { flex-basis: 100%; margin-top: -4px; }
+.round-fields .round-line .field { margin-bottom: 0; }
+.round-amount { display: block; width: 120px; }
+.round-amount input { width: 100%; box-sizing: border-box; }
+.round-line .chips.choice-chips { margin-bottom: -8px; }
+.round-nil.on { border-color: var(--brand); color: var(--brand); font-weight: 700; }
+.round-another { display: inline-block; margin: 0 0 6px; }
+.round-time { margin: 0 0 10px; }
+.round-at { display: block; max-width: 260px; margin: 2px 0 0; }
+.round-at input { width: 100%; box-sizing: border-box; }
+.round-note { display: block; margin: 0 0 10px; }
+.round-note .field-label { display: block; margin: 0 0 4px; }
+.round-note input { width: 100%; box-sizing: border-box; }
+/* What will be saved and Record stay in reach at the foot while the form is scrolled. */
+.round-foot { position: sticky; bottom: 0; z-index: 5; margin: 0 -12px; padding: 10px 12px; background: var(--surface); border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; }
+.round-foot > * { margin: 0 0 8px; }
+.round-foot > :last-child { margin-bottom: 0; }
+.round-foot .form-error, .round-foot .notice { margin: 0 0 8px; }
+.round-saves { margin: 0 0 8px; }
+.round-spot { margin: 0 0 8px; color: var(--warn); }
+.round-repeat { padding: 10px 12px; border-left: 4px solid var(--warn); border-radius: 8px; background: var(--warn-soft); }
+.round-repeat p { margin: 0 0 8px; }
+/* The fluid days' tiles, and what a day's intake leaves out. */
+.round-left-out { display: block; margin: 4px 0 0; color: var(--warn); font-size: 0.8rem; line-height: 1.35; }
+.round-table tr.round-day th { padding: 8px 6px; text-align: left; background: var(--bg); font-weight: 700; }
+.round-table tr.round-total td { padding: 8px 6px 12px; border-bottom: 2px solid var(--border); }
+.round-table .num small, .round-table td small { font-size: 0.78rem; }
+.round-earlier { margin: 10px 0 0; }
+.round-pains { margin: 16px 0 0; }
+.round-pains h3 { margin: 0 0 6px; }
+.round-pains ul { margin: 0; padding: 0; list-style: none; }
+.round-pains li { display: flex; flex-wrap: wrap; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.round-pains li > .grow { margin: 0 10px 0 0; }
+.obs-panel .obs-below { margin: 2px 0 6px; font-size: 0.8rem; font-weight: 700; color: var(--danger); }
+/* As cards on a phone, a round is at most four lines; the day line and its total are bands across the list. */
+.as-cards > .round-table > tbody > tr.round-band { display: block; }
+.as-cards > .round-table > tbody > tr.round-band > th, .as-cards > .round-table > tbody > tr.round-band > td { display: block; text-align: left; }
+.as-cards > .round-table > tbody > tr.round-card { grid-template-areas: "when act" "read read" "io io" "note note"; }
+.as-cards > .round-table td.round-when { grid-area: when; }
+.as-cards > .round-table td.round-act { grid-area: act; text-align: right; }
+.as-cards > .round-table td.round-readings { grid-area: read; }
+.as-cards > .round-table td.round-inout { grid-area: io; }
+.as-cards > .round-table td.round-notes { grid-area: note; word-break: break-word; overflow-wrap: anywhere; }
+@media screen and (max-width: 768px) {
+  /* Above the bar at the foot of the screen (58 px, as the save bars of other forms sit), clear of a phone's own
+     gesture bar where it has one. */
+  .round-foot { bottom: 58px; bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
+}
+@media screen and (max-width: 700px) {
+  .round-pair { width: 100%; }
+  /* A finger's height for every chip, button and link of a round, the form's and a nursing note's alike. */
+  .round-fields .chip, .round-time .chip, .round-form .btn, .round-earlier .btn { min-height: 44px; }
+  .round-fields .link, .round-form .link, .round-pains .link, .round-table .round-remove, .round-left-out a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
+  .round-another { margin-left: -8px; }
+  .round-record { width: 100%; }
+}
 /* end of Part A */
 
 /* Stage 3 · Part B: the IV fluid and diabetic charts */
