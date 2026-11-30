@@ -65,7 +65,7 @@ export function InstallHint() {
             {ready ? 'Install' : 'Show me how'}
           </button>
         )}
-        <button type="button" className="link" onClick={notNow}>
+        <button type="button" className="link" onClick={notNow} title="Hide this for a week">
           Later
         </button>
       </div>

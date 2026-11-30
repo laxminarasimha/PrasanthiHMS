@@ -68,10 +68,11 @@ function useCards(box: HTMLElement | null, below: number, spill: boolean) {
  * which scrolls its own rows, and its headings stick to the pane's top. Until the page has brought the pane up to the
  * tools, the pane does not scroll its rows, so the wheel or a finger moves the page first and the list never scrolls
  * half out of sight; once there, the rows scroll in the pane, its sideways scroll bar in sight at the foot of the screen.
- * Below CARDS_BELOW the list is cards, as other lists are, and nothing sticks.
+ * Below CARDS_BELOW the list is cards, as other lists are, and the page scrolls. The tools still stick under the top
+ * bar ("list-tools narrow"); the screen puts only what must stay in sight in them, since a phone has little height.
  *
  *   const { tools, pane, cards, live } = useGridPane()
- *   <div ref={tools} className={cards ? '' : 'list-tools'}>…</div>
+ *   <div ref={tools} className={cards ? 'list-tools narrow' : 'list-tools'}>…</div>
  *   <div ref={pane} className={`table-wrap ${cards ? 'as-cards' : `grid-pane${live ? ' live' : ''}`}`}>
  */
 export function useGridPane(below = CARDS_BELOW) {
@@ -79,6 +80,16 @@ export function useGridPane(below = CARDS_BELOW) {
   const [tools, setTools] = useState<HTMLElement | null>(null)
   const cards = useCards(pane, below, false)
   const [live, setLive] = useState(false)
+  // As cards the tools still stick under the top bar (in less height: the screen decides what they hold). The pane is
+  // told their height, so a card brought into view by the keyboard stops below them, not under them.
+  useLayoutEffect(() => {
+    if (!pane || !tools || !cards) return
+    const measure = () => pane.style.setProperty('--tools-h', `${Math.round(tools.getBoundingClientRect().height)}px`)
+    measure()
+    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    watch?.observe(tools)
+    return () => watch?.disconnect()
+  }, [pane, tools, cards])
   useLayoutEffect(() => {
     if (!pane || !tools || cards) return
     const check = () => {
