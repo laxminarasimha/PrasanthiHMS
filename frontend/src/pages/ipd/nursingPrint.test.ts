@@ -59,7 +59,7 @@ describe('the chart’s own print beside the nursing pages', () => {
   })
 
   it('leaves a round to the TPR sheet only when that sheet prints it, and keeps it with its note otherwise', () => {
-    // 02:00 on the first day chosen: its fluid day began the evening before, which the TPR sheet does not print.
+    // 21: a round the TPR sheet does not hold (charted after its rounds were read); 22: one it holds.
     const night = vital(21, '2026-11-30 02:00', { temperature_f: 101.2, bp_systolic: 90, bp_diastolic: 60, notes: 'Sample rigors, doctor told' })
     const morning = vital(22, '2026-11-30 10:00', { temperature_f: 99, notes: 'Sample settled' })
     expect(observationsKept([night, morning], 'sugar_pain', new Set([22])).map((v) => v.id)).toEqual([21])

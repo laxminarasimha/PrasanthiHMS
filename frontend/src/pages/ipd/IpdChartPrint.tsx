@@ -177,7 +177,8 @@ export function ChartBody({ a, chart, medicines = true, observations = 'all', fl
   const keepSugar = observations === 'sugar_pain' || observations === 'sugar'
   const keepPain = observations === 'sugar_pain' || observations === 'pain'
   const kept = observationsKept(chart.vitals, observations, onTprSheet)
-  // A round the TPR sheet does not print (one before its first fluid day) keeps its readings here; one it prints never.
+  // A round the TPR sheet does not print (one charted after its rounds were read) keeps its readings here; one it
+  // prints never.
   const tprHere = (v: Vital) => hasTpr(v) && !leftToTpr(v, onTprSheet)
   const keepTpr = kept.some(tprHere)
   // What each fluid day's intake leaves out (a bottle finished but not added, one with no volume, one still running),
@@ -210,7 +211,7 @@ export function ChartBody({ a, chart, medicines = true, observations = 'all', fl
           <>
             <p>
               {ELSEWHERE[observations]}
-              {keepTpr && ' Rounds before the TPR chart’s first fluid day are listed here.'}
+              {keepTpr && ' Rounds not on the TPR chart are listed here.'}
             </p>
             {kept.length > 0 && (
               <table>

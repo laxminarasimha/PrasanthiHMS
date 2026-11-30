@@ -126,8 +126,8 @@ export const hasTpr = (v: Pick<Vital, 'temperature_f' | 'pulse' | 'bp_systolic' 
 
 /**
  * Whether the TPR sheet prints a round, its readings and its note: any round, when the rounds it holds are not said
- * (`onTprSheet`, by reading); else only those. Days chosen from a later day leave out that day's rounds before 8 AM,
- * which belong to the fluid day before it.
+ * (`onTprSheet`, by reading); else only those. It holds every round of the days chosen that its own read found, so a
+ * round charted after that read is not among them.
  */
 export const leftToTpr = (v: Pick<Vital, 'id' | 'temperature_f' | 'pulse' | 'bp_systolic' | 'bp_diastolic' | 'resp_rate' | 'spo2'>, onTprSheet?: ReadonlySet<number>) =>
   hasTpr(v) && (!onTprSheet || onTprSheet.has(v.id))
