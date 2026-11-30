@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Models\Admission;
 use App\Models\AdmissionCharge;
+use App\Models\ConsultantVisit;
 use App\Models\PharmacySale;
 use Closure;
 use Illuminate\Http\Request;
@@ -24,7 +25,7 @@ use Throwable;
 class MoneyInOneStep
 {
     /** Addresses under /api whose POST, PUT and DELETE requests carry money. */
-    private const MONEY = '#^api/(consultants/|appointments$|bills(/|$)|front-desk/(charges|collect)$|patients/[^/]+/deposits$|lab/(orders|collect)$|pharmacy/sales(/|$)|pharmacy/collect$|pharmacy/purchases/[^/]+/payments$|pharmacy/stockists/[^/]+/payments$|expenses(/|$)|workforce/payroll/runs/[^/]+/pay$|workforce/advances/[^/]+/(issue|repay)$|ipd/admissions/[^/]+/(charges|payments|bills|transfer|templates)(/|$))#';
+    private const MONEY = '#^api/(consultants/|appointments$|bills(/|$)|front-desk/(charges|collect)$|patients/[^/]+/deposits$|lab/(orders|collect)$|pharmacy/sales(/|$)|pharmacy/collect$|pharmacy/purchases/[^/]+/payments$|pharmacy/stockists/[^/]+/payments$|expenses(/|$)|workforce/payroll/runs/[^/]+/pay$|workforce/advances/[^/]+/(issue|repay)$|ipd/admissions/[^/]+/(charges|payments|bills|transfer|templates|consultant-visits)(/|$)|consultant-visits/[^/]+/(cancel|bill)$)#';
 
     /** Where the request keeps the IPD case held at the start of its step. */
     public const HELD_CASE = 'money.held_case';
@@ -78,6 +79,11 @@ class MoneyInOneStep
         }
         if ($request->has('admission_id')) {
             return self::existing($request->input('admission_id'));
+        }
+        // A consultant's visit puts a line on its case's bill, and takes it off again.
+        $visit = $route?->parameter('visit');
+        if ($visit !== null && str_contains($request->path(), 'consultant-visits/')) {
+            return $visit instanceof ConsultantVisit ? self::existing($visit->admission_id) : self::existing(ConsultantVisit::whereKey(filter_var($visit, FILTER_VALIDATE_INT) ?: 0)->value('admission_id'));
         }
         $sale = $route?->parameter('sale');
         if ($sale !== null && ! $sale instanceof PharmacySale) {

@@ -2730,6 +2730,8 @@ tr.cancelled td { color: var(--muted); }
 
 /* The booking form saying a visit is a free follow-up, and its mark on the day list. */
 .no-fee-note { margin: -6px 0 0; }
+/* A consultant's visit on the ward: whether its charge is on the patient's IPD bill, and the step that puts it there. */
+.visit-charge .btn { display: block; margin-top: 4px; }
 /* Consultations billed with no visit: what the list is, above it; and what one of them is, in its small window. */
 .loose-note { margin: 8px 0 12px; }
 .make-visit-what { margin: 0 0 12px; }

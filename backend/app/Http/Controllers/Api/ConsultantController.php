@@ -10,6 +10,7 @@ use App\Models\ConsultantVisit;
 use App\Models\Expense;
 use App\Models\Setting;
 use App\Models\User;
+use App\Support\ConsultantCharges;
 use App\Support\ConsultantFees;
 use App\Support\DoctorMoney;
 use App\Workforce\Support\ExpenseBook;
@@ -49,13 +50,30 @@ class ConsultantController extends Controller
         ] + ($this->seesMoney($request) ? ['fee' => $v->fee] : []);
     }
 
+    /**
+     * A visit as the inpatient's page shows it: with what the patient is charged for it, and whether that is on the IPD
+     * bill. A line on the patient's bill is no secret of the consultant's pay, so everyone on the ward sees it.
+     *
+     * @return array<string, mixed>
+     */
+    private function onWard(ConsultantVisit $v, Request $request, Admission $admission): array
+    {
+        $line = ConsultantCharges::lineOf($v);
+
+        return $this->visit($v, $request) + ['charge' => [
+            'on_bill' => $line !== null, 'amount' => $line ? (float) $line->amount : ConsultantCharges::amountFor($v),
+            // Why it cannot be put on the bill now, when it is not on it.
+            'blocked' => $line ? null : ConsultantCharges::refusal($admission),
+        ]];
+    }
+
     // ---- On an inpatient's page
 
     public function visits(Request $request, Admission $admission): JsonResponse
     {
         $visits = ConsultantVisit::standing()->where('admission_id', $admission->id)->with('doctor:id,name')->orderBy('visited_on')->orderBy('id')->get();
 
-        return response()->json(['admitted_under' => $admission->doctor_id, 'visits' => $visits->map(fn (ConsultantVisit $v) => $this->visit($v, $request))]);
+        return response()->json(['admitted_under' => $admission->doctor_id, 'charges' => ConsultantCharges::settings(), 'visits' => $visits->map(fn (ConsultantVisit $v) => $this->onWard($v, $request, $admission))]);
     }
 
     public function addVisit(Request $request, Admission $admission): JsonResponse
@@ -64,10 +82,41 @@ class ConsultantController extends Controller
             'doctor_id' => ['required', 'integer', Rule::exists('users', 'id')->where('role', 'doctor')], 'visited_on' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'], 'note' => ['nullable', 'string', 'max:255'],
         ], ['doctor_id.required' => 'Choose the consultant who came.', 'visited_on.before_or_equal' => 'A visit cannot be written down for a day still to come.']);
         $doctor = User::findOrFail($data['doctor_id']);
-        $visit = DB::transaction(fn () => ConsultantFees::visit($admission, $doctor, $data['visited_on'], $data['note'] ?? null, $request->user()));
-        AuditLog::record('consultant.visit', $admission->patient_id, $visit, "{$doctor->name} · {$visit->visited_on->format('d M Y')} · ".($visit->kind === 'first' ? 'first visit' : 'later visit'));
+        [$visit, $held] = DB::transaction(function () use ($admission, $doctor, $data, $request) {
+            // The visit puts a line on the patient's IPD bill, so the case is held first, as for any charge.
+            $held = Admission::hold($admission->id);
+            $visit = ConsultantFees::visit($held, $doctor, $data['visited_on'], $data['note'] ?? null, $request->user())->load('doctor:id,name');
+            // Onto the bill by itself, where the bill can still take it; an approved bill leaves the visit off it, and says so.
+            if (ConsultantCharges::settings()['on_bill'] && ! ConsultantCharges::refusal($held)) {
+                ConsultantCharges::put($held, $visit, $request->user()->id);
+            }
+            // A visit written for an earlier day than the others becomes the first: the others' lines follow.
+            ConsultantCharges::follow($held, $doctor->id);
 
-        return response()->json($this->visit($visit->load('doctor:id,name'), $request), 201);
+            return [$visit, $held];
+        });
+        $line = ConsultantCharges::lineOf($visit);
+        AuditLog::record('consultant.visit', $admission->patient_id, $visit, "{$doctor->name} · {$visit->visited_on->format('d M Y')} · ".($visit->kind === 'first' ? 'first visit' : 'later visit')
+            .($line ? ' · ₹'.number_format((float) $line->amount, 2).' on the IPD bill' : ''));
+
+        return response()->json($this->onWard($visit, $request, $held), 201);
+    }
+
+    /** Puts a visit that is not on the patient's IPD bill onto it: one written before visits were charged, or taken off the bill by hand. */
+    public function putOnBill(Request $request, ConsultantVisit $visit): JsonResponse
+    {
+        abort_if($visit->cancelled_at !== null, 422, 'This visit was taken off.');
+        [$line, $held] = DB::transaction(function () use ($visit, $request) {
+            $held = Admission::hold($visit->admission_id);
+
+            return [ConsultantCharges::put($held, $visit->load('doctor:id,name'), $request->user()->id), $held];
+        });
+        if (! $line) {
+            throw ValidationException::withMessages(['bill' => 'No charge is set for a consultant’s visit, so there is nothing to put on the bill.']);
+        }
+        AuditLog::record('consultant.visit_billed', $visit->patient_id, $visit, "{$visit->doctor?->name} · {$visit->visited_on->format('d M Y')} · ₹".number_format((float) $line->amount, 2).' put on the IPD bill');
+
+        return response()->json($this->onWard($visit, $request, $held));
     }
 
     public function cancelVisit(Request $request, ConsultantVisit $visit): JsonResponse
@@ -76,9 +125,13 @@ class ConsultantController extends Controller
         abort_unless($this->visit($visit, $request)['can_cancel'], 403, 'Only whoever wrote it down today, or someone who looks after consultants’ fees, can take it off.');
         $reason = $request->validate(['reason' => ['required', 'string', 'min:3', 'max:255']], ['reason.required' => 'Say why this visit is taken off.'])['reason'];
         DB::transaction(function () use ($visit, $request, $reason) {
+            // Its line comes off the patient's IPD bill with it, so the case is held first, as for any charge.
+            $held = Admission::hold($visit->admission_id);
+            ConsultantCharges::take($held, $visit, $request->user()->id);
             $visit->update(['cancelled_at' => now(), 'cancelled_by' => $request->user()->id, 'cancel_reason' => $reason]);
-            // If the first visit goes, the next one becomes the first.
+            // If the first visit goes, the next one becomes the first, and its line on the bill follows.
             ConsultantFees::settle($visit->admission_id, $visit->doctor_id);
+            ConsultantCharges::follow($held, (int) $visit->doctor_id);
         });
         AuditLog::record('consultant.visit_cancelled', $visit->patient_id, $visit, "{$visit->doctor?->name} · {$visit->visited_on->format('d M Y')} · Reason: {$reason}");
 
@@ -98,7 +151,7 @@ class ConsultantController extends Controller
         $rows = ConsultantFees::month($month);
 
         return response()->json([
-            'month' => $month, 'month_name' => Carbon::parse($month.'-01')->format('F Y'), 'rates' => ConsultantFees::rates(), 'rows' => $rows,
+            'month' => $month, 'month_name' => Carbon::parse($month.'-01')->format('F Y'), 'rates' => ConsultantFees::rates(), 'charges' => ConsultantCharges::settings(), 'rows' => $rows,
             'totals' => ['earned' => round($rows->sum('earned'), 2), 'paid' => round($rows->sum('paid'), 2), 'due' => round($rows->sum('due'), 2)],
         ]);
     }
@@ -187,11 +240,18 @@ class ConsultantController extends Controller
 
     public function saveRates(Request $request): JsonResponse
     {
-        $data = $request->validate(['first_visit' => ['required', 'numeric', 'min:0', 'max:1000000'], 'later_visit' => ['required', 'numeric', 'min:0', 'max:1000000']]);
+        $data = $request->validate([
+            'first_visit' => ['required', 'numeric', 'min:0', 'max:1000000'], 'later_visit' => ['required', 'numeric', 'min:0', 'max:1000000'],
+            // What the patient is charged for the same visit, and whether it goes on the IPD bill by itself. Left out, they stay.
+            'on_bill' => ['sometimes', 'boolean'], 'first_charge' => ['sometimes', 'numeric', 'min:0', 'max:1000000'], 'later_charge' => ['sometimes', 'numeric', 'min:0', 'max:1000000'],
+        ]);
         $was = ConsultantFees::rates();
-        Setting::updateOrCreate(['key' => 'consultants'], ['value' => ['first_visit' => (float) $data['first_visit'], 'later_visit' => (float) $data['later_visit']]]);
-        AuditLog::record('consultant.rates', null, null, "First visit ₹{$was['first_visit']} → ₹{$data['first_visit']} · later visit ₹{$was['later_visit']} → ₹{$data['later_visit']}");
+        $charged = ConsultantCharges::settings();
+        $now = ['on_bill' => (bool) ($data['on_bill'] ?? $charged['on_bill']), 'first_charge' => (float) ($data['first_charge'] ?? $charged['first_charge']), 'later_charge' => (float) ($data['later_charge'] ?? $charged['later_charge'])];
+        Setting::updateOrCreate(['key' => 'consultants'], ['value' => ['first_visit' => (float) $data['first_visit'], 'later_visit' => (float) $data['later_visit']] + $now]);
+        AuditLog::record('consultant.rates', null, null, "First visit ₹{$was['first_visit']} → ₹{$data['first_visit']} · later visit ₹{$was['later_visit']} → ₹{$data['later_visit']}"
+            .($now != $charged ? " · charged to the patient: first ₹{$now['first_charge']}, later ₹{$now['later_charge']}, ".($now['on_bill'] ? 'put on the IPD bill' : 'not put on the IPD bill') : ''));
 
-        return response()->json(ConsultantFees::rates());
+        return response()->json(ConsultantFees::rates() + ['charges' => ConsultantCharges::settings()]);
     }
 }
