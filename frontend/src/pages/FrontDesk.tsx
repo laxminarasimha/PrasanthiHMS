@@ -21,6 +21,7 @@ import { PanelClose, SidePanel } from '../components/SidePanel'
 import { useListCards } from '../listCards'
 import { usePhone } from '../phone'
 import { Icon } from '../components/Icon'
+import { DayStepper } from '../components/DayStepper'
 import type { DeskAsk } from '../deskAsk'
 import { useFreshness } from '../freshness'
 import { FreshnessNote } from '../components/FreshnessNote'
@@ -332,18 +333,9 @@ export function FrontDesk() {
   // The follow-ups or a patient's papers sit beside the list and take part of its width. Every other step, a bill and
   // its charges included, opens in a window over the list, which keeps its full width behind it.
   const beside = panel !== null && ['followups', 'attachments'].indexOf(panel.kind) >= 0
-  // A phone folds the small tools away with the filters; a computer's screen ends the bar's one row with them.
+  // A phone folds the small tools away with the filters; a computer's screen has them, with the day, in the page's own bar.
   const phone = usePhone()
-  const dayPicker = (
-    <>
-      <input type="date" className="date" value={date} onChange={(e) => setDate(e.target.value || today())} aria-label="Day" />
-      {date !== today() && (
-        <button className="btn ghost small-btn" onClick={() => setDate(today())}>
-          Today
-        </button>
-      )}
-    </>
-  )
+  const dayPicker = <DayStepper value={date} onChange={setDate} />
   const tools = (
     <>
       <button className="btn ghost small-btn" onClick={load} title="Refresh: read the day's list again" aria-label="Refresh">
@@ -365,6 +357,14 @@ export function FrontDesk() {
   return (
     <>
     <FrontDeskTabs />
+    {/* The page's own bar under the top bar, on a computer's screen: the day, stepped through with its arrows, and
+        the desk's tools, each with its name. On a phone both are in the card, the tools folded away with the filters. */}
+    {!phone && (
+      <div className="page-bar no-print">
+        {dayPicker}
+        <span className="toolbar minor page-tools">{tools}</span>
+      </div>
+    )}
     <div className="split">
       <section className="card">
         {/* Beside a panel the heading goes (the menu and the tabs above already say where this is) and the small tools
@@ -374,7 +374,7 @@ export function FrontDesk() {
         <h1 className="sr-only">Front Desk</h1>
         <div className={`desk-bar${beside ? ' desk-beside' : ''}`}>
           <div className="toolbar desk-head">
-            {dayPicker}
+            {phone && dayPicker}
             <button type="button" className={`btn ghost phone-only${folded ? '' : ' on'}`} onClick={() => setFolded(!folded)} aria-expanded={!folded}>
               Filters{filtersOn > 0 && <span className="count">{filtersOn}</span>}
             </button>
@@ -398,8 +398,6 @@ export function FrontDesk() {
               </button>
             )}
           </div>
-          {/* The small tools end the same row on a computer's screen; on a phone they fold away with the filters. */}
-          {!phone && <span className="toolbar minor desk-tools">{tools}</span>}
         </div>
         {phone && !beside && <div className={`toolbar minor ${fold}`}>{tools}</div>}
 

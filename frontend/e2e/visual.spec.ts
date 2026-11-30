@@ -281,6 +281,26 @@ test.describe('the top bar on a computer', () => {
     await expect(bar.getByRole('link', { name: /^To do/ })).toBeVisible()
   })
 
+  test('the page’s own bar under it holds the day, stepped with its arrows, and the tools by name', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await open(page, '/front-desk', 'Sample Lakshmi Devi')
+    const bar = page.locator('.page-bar')
+    // Each tool has a drawing and its name, not a drawing alone.
+    for (const tool of ['Refresh', 'Summary', 'Follow-ups', 'Patient queue']) await expect(bar.getByText(tool, { exact: true })).toBeVisible()
+    const day = bar.getByLabel('Day', { exact: true })
+    await expect(day).toHaveValue('2026-11-30')
+    await expect(bar.getByRole('button', { name: 'Today' })).toHaveCount(0)
+    await bar.getByRole('button', { name: 'The day after' }).click()
+    await expect(day).toHaveValue('2026-12-01')
+    await bar.getByRole('button', { name: 'The day before' }).click()
+    await bar.getByRole('button', { name: 'The day before' }).click()
+    await expect(day).toHaveValue('2026-11-29')
+    // Away from today, one press comes back.
+    await bar.getByRole('button', { name: 'Today' }).click()
+    await expect(day).toHaveValue('2026-11-30')
+    expect(await cutOff(page)).toEqual([])
+  })
+
   test('on a phone nothing changes: the tabs stay under the bar and the foot bar leads everywhere', async ({ page }) => {
     await page.setViewportSize({ width: 380, height: 760 })
     await open(page, '/front-desk', 'Sample Lakshmi Devi')

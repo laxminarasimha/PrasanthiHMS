@@ -1,3 +1,4 @@
+import { DayStepper } from '../components/DayStepper'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLoadOnChange } from '../loading'
 import { api, fieldErrors, shownOnScreen } from '../api'
@@ -192,12 +193,7 @@ export function Lab() {
           <h1>Lab</h1>
           {!patientId && (
             <>
-              <input type="date" className="date" value={date} disabled={searching} onChange={(e) => setDate(e.target.value || today())} aria-label="Day" />
-              {date !== today() && !searching && (
-                <button className="btn ghost" onClick={() => setDate(today())}>
-                  Today
-                </button>
-              )}
+              <DayStepper value={date} onChange={setDate} disabled={searching} />
               <input ref={searchBox} className="search" type="search" placeholder="Patient, mobile, ID or order no." title="Finds lab orders on every date. Press / to come back to this box." value={query} onChange={(e) => setQuery(e.target.value)} />
             </>
           )}

@@ -469,10 +469,7 @@ html.window-open { overflow: hidden; padding-right: var(--scroll-bar, 0px); }
 /* A laptop's width: the row is drawn a little tighter so the day, the search, the statuses, the dues and the tools stay on one line. */
 @media (min-width: 769px) and (max-width: 1439px) {
   .desk-filters .tabs.flush button { padding-left: 7px; padding-right: 7px; font-size: 0.88rem; }
-  .desk-head .date { width: 142px; padding-left: 8px; padding-right: 6px; }
   .desk-bar { gap: 8px 10px; }
-  .desk-bar > .desk-tools { gap: 0; }
-  .desk-tools .btn.small-btn { padding: 6px 7px; }
   .dues-toggle { padding-left: 10px; padding-right: 10px; }
 }
 
@@ -515,13 +512,17 @@ html.window-open { overflow: hidden; padding-right: var(--scroll-bar, 0px); }
 .top-pages .strip-arrow.after { background: linear-gradient(to right, rgba(0, 0, 0, 0), var(--bar) 45%); }
 .top-pages .strip-arrow.before { background: linear-gradient(to left, rgba(0, 0, 0, 0), var(--bar-2) 45%); }
 .top-pages .strip-arrow span { background: rgba(255, 255, 255, 0.9); }
-/* The front desk's small tools at the end of its own row, as drawings alone until the screen is wide. */
-.desk-bar > .desk-tools { flex: none; margin: 0 0 0 auto; gap: 4px; }
-@media (max-width: 1599px) {
-  .desk-tools .tool-word { display: none; }
-  .desk-tools .btn > .icon { margin-right: 0; }
-  .desk-tools .btn.small-btn { padding: 6px 9px; }
-}
+/* The page's own bar under the top bar (a second bar, kept at the owner's word): what the whole page is steered by,
+   such as its day and its tools, each tool with a drawing and its name. Full width, like the top bar above it. */
+.page-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: -22px -22px 18px; padding: 7px 20px; background: var(--surface); border-bottom: 1px solid var(--border); box-shadow: 0 2px 6px var(--shadow-soft); }
+.page-bar .page-tools { margin: 0; gap: 4px; flex-wrap: wrap; }
+.page-bar .page-tools .btn > .icon { margin-right: 6px; }
+/* The day a list is for, with an arrow each side and Today (components/DayStepper.tsx). */
+.day-stepper { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.day-stepper .date { width: auto; min-height: 34px; padding: 4px 8px; }
+.day-stepper .icon-btn { width: 32px; height: 34px; border-color: var(--border); color: var(--brand-dark); }
+.day-stepper .icon-btn:disabled { opacity: 0.4; cursor: default; }
+.day-stepper > .btn { margin-left: 6px; }
 /* "New" beside the top bar's search: a small round button, on every screen of someone who works the front desk. */
 .top-new { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; margin-left: -4px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 50%; background: rgba(255, 255, 255, 0.16); color: #fff; cursor: pointer; }
 .top-new:hover, .top-new:focus-visible { background: #fff; color: var(--brand-dark); }
