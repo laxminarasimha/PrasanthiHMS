@@ -523,8 +523,9 @@ class IpdMarTest extends TestCase
         $this->assertSame(['06:00', '10:00', '14:00', '18:00', '22:00'], $chart['mar']['columns']);
         $this->assertSame(['times', ['10:00', '22:00'], 'word'], array_values(array_intersect_key($chart['mar']['orders'][0], ['timing' => 1, 'ticks' => 1, 'ticks_from' => 1])));
         $this->assertSame('due', $this->cellOf($chart['mar'], '2026-11-29', $bd, '10:00')['state']);
-        // Every key the chart had before is still there.
-        $this->assertSame(['open', 'vitals', 'orders', 'fluids', 'fluid_days', 'fluid_kinds', 'round_times', 'mar'], array_keys($chart));
+        // Every key the chart had before is still there, in its place; the nursing chart's come after them: the
+        // server's clock, the stay's counts, the rounds of the last two fluid days and the pain scale for the age.
+        $this->assertSame(['open', 'vitals', 'orders', 'fluids', 'fluid_days', 'fluid_kinds', 'round_times', 'mar', 'now', 'counts', 'rounds', 'pain_scale_for_age'], array_keys($chart));
 
         // Any days, kept inside the stay; the whole stay when none are asked for. Reading writes nothing.
         $lines = AuditLog::count();

@@ -7,8 +7,8 @@ import { setUnsaved } from '../../unsaved'
 import { serverStamp } from './chartClock'
 import { IpdCharts } from './IpdCharts'
 import type { IpdMar } from './IpdMar'
-import type { BedsideChart } from './marGrid'
-import type { ChartPartProps, MorsePartProps } from './nursingTypes'
+import type { BedsideChart, Sent } from './marGrid'
+import type { ChartPartProps, Look, MorsePartProps, Rounds } from './nursingTypes'
 
 const get = vi.fn()
 vi.mock('../../api', () => ({
@@ -310,6 +310,88 @@ describe('what the host gives every part', () => {
     show('/ipd/5?tab=charts&part=iv', chart({ now: stamp }))
     await screen.findByText('The IV part')
     await waitFor(() => expect(Math.abs((iv?.offset ?? 0) - 3 * 60 * 60 * 1000)).toBeLessThan(2 * 60 * 1000))
+  })
+})
+
+describe('the TPR part’s look at the rounds, on the host’s tickets', () => {
+  const rounds = (now: string): Rounds => ({ day_starts: '08:00', columns: [], days: [], pain: [], open: true, now, count: 0 })
+  const answers = (rounds: (url: string) => Promise<{ data: Rounds }>) => get.mockImplementation((url: string) => (url.endsWith('/chart/rounds') ? rounds(url) : Promise.resolve({ data: chart({ now: '2026-11-30 10:00' }) })))
+
+  it('reads from the fluid day before the one running now, by the server’s clock, and puts the rounds into the chart', async () => {
+    show('/ipd/5?tab=charts&part=iv', chart({ now: '2026-11-30 10:00', rounds: rounds('2026-11-30 10:00') }))
+    await screen.findByText('The IV part')
+    answers(() => Promise.resolve({ data: rounds('2026-11-30 10:02') }))
+    let result: Look | null = null
+    await act(async () => {
+      result = await iv!.refreshRounds()
+    })
+    expect(result).toBe('ok')
+    expect(get).toHaveBeenLastCalledWith('/ipd/admissions/5/chart/rounds', { params: { from: '2026-11-29' }, shownOnScreen: true })
+    expect(iv?.chart.rounds?.now).toBe('2026-11-30 10:02')
+  })
+
+  it('never lets a look answered after a write put back what the write answered', async () => {
+    show('/ipd/5?tab=charts&part=iv', chart({ now: '2026-11-30 10:00', rounds: rounds('2026-11-30 10:00') }))
+    await screen.findByText('The IV part')
+    const look = later<{ data: Rounds }>()
+    answers(() => look.promise)
+    let looked: Promise<Look> = Promise.resolve('ok')
+    act(() => {
+      looked = iv!.refreshRounds()
+    })
+    // A round saved while the look was on its way: its answer is the chart, the round in it.
+    await act(async () => {
+      await iv!.send(() => Promise.resolve({ data: chart({ now: '2026-11-30 10:03', rounds: rounds('2026-11-30 10:03') }) }))
+    })
+    expect(iv?.chart.rounds?.now).toBe('2026-11-30 10:03')
+    await act(async () => {
+      look.give({ data: rounds('2026-11-30 10:01') })
+      await looked
+    })
+    expect(iv?.chart.rounds?.now).toBe('2026-11-30 10:03')
+  })
+
+  it('waits while a write is on its way and is done once it has answered; with the medicine chart wanted too, the whole chart is read once', async () => {
+    show('/ipd/5?tab=charts&part=iv', chart({ now: '2026-11-30 10:00', rounds: rounds('2026-11-30 10:00') }))
+    await screen.findByText('The IV part')
+    answers(() => Promise.resolve({ data: rounds('2026-11-30 10:05') }))
+    get.mockClear()
+
+    const write = later<{ data: BedsideChart }>()
+    let sent: Promise<Sent> = Promise.resolve({ ok: true, chart: chart() })
+    act(() => {
+      sent = iv!.send(() => write.promise)
+    })
+    let result: Look | null = null
+    act(() => {
+      void iv!.refreshRounds().then((r) => (result = r))
+    })
+    await new Promise((done) => setTimeout(done, 20))
+    expect(get).not.toHaveBeenCalled()
+    await act(async () => {
+      write.give({ data: chart({ now: '2026-11-30 10:04', rounds: rounds('2026-11-30 10:04') }) })
+      await sent
+    })
+    await waitFor(() => expect(result).toBe('ok'))
+    expect(get.mock.calls.map(([url]) => url)).toEqual(['/ipd/admissions/5/chart/rounds'])
+    expect(iv?.chart.rounds?.now).toBe('2026-11-30 10:05')
+
+    // The medicine chart and the rounds both wanted while a write goes: one read of the whole chart, which holds both.
+    get.mockClear()
+    const again = later<{ data: BedsideChart }>()
+    act(() => {
+      sent = iv!.send(() => again.promise)
+    })
+    const both: Promise<Look>[] = []
+    act(() => {
+      both.push(iv!.refreshMar(), iv!.refreshRounds())
+    })
+    await act(async () => {
+      again.give({ data: chart({ now: '2026-11-30 10:06' }) })
+      await sent
+      await Promise.all(both)
+    })
+    expect(get.mock.calls.map(([url]) => url)).toEqual(['/ipd/admissions/5/chart'])
   })
 })
 
