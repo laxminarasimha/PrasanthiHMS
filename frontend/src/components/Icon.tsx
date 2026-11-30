@@ -23,6 +23,8 @@ const DRAWN = {
   services: 'M4 5h16v14H4zM8 9h8M8 13h5',
   remove: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v5M14 11v5',
   chevron: 'M6 9l6 6 6-6',
+  back: 'M15 6l-6 6 6 6',
+  forward: 'M9 6l6 6-6 6',
   pin: 'M12 17v5M9 3h6l-1 7 3 3v2H7v-2l3-3z',
   tasks: 'M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2',
 } as const
