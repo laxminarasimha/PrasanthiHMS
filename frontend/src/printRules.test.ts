@@ -119,3 +119,62 @@ describe('the medication administration record on paper', () => {
     expect(everywhere).toMatch(/\.booklet \.mar-wrap \{[^}]*padding-right: 1px/)
   })
 })
+
+/**
+ * The nursing pages (case sheet stage 3) the same way: their ruled logs are drawn by printSheets.css alone, under
+ * class names of their own that no screen may use, so a rule written for a nursing screen can never reach the paper.
+ */
+describe('the nursing pages on paper', () => {
+  const files = ['TprSheet.tsx', 'PainSheet.tsx', 'MorseSheet.tsx', 'IvSheet.tsx', 'SugarSheet.tsx', 'NurseNotesSheet.tsx', 'CaseSheetMeta.tsx']
+  const used = [...new Set(files.flatMap((file) => classNamesIn(read(`src/pages/ipd/${file}`))))].sort()
+  const shared = ['receipt-meta', 'right']
+  const own = used.filter((name) => !shared.includes(name))
+  // The containers the case sheet prints them in (IpdBookletPrint.tsx).
+  const around = ['receipt', 'prescription', 'booklet', 'on-letterhead-paper', 'new-sheet', 'log-sheet', 'tpr-sheet', 'pain-sheet', 'morse-sheet', 'iv-sheet', 'dm-sheet', 'nn-sheet']
+  const onPaper = [...used, ...around]
+  /** The class names kept for these pages on paper. */
+  const PRINT_ONLY = /^(log|tpr|pain|morse|iv|dm|nn)-/
+  const reaching = (css: string) =>
+    selectorsOf(css).filter((selector) => {
+      const needs = classesNeeded(selector)
+      return needs.some((name) => own.includes(name)) && needs.every((name) => onPaper.includes(name))
+    })
+
+  it('is read by this test', () => {
+    expect(used).toEqual(expect.arrayContaining(['log-table', 'log-whose', 'log-keep', 'tpr-log', 'pain-flacc', 'pain-nrs', 'morse-log', 'iv-fluids', 'iv-drugs', 'dm-log', 'nn-log', 'receipt-meta', 'right']))
+    expect(own.every((name) => PRINT_ONLY.test(name))).toBe(true)
+    expect(bookletSheetClasses()).toEqual(expect.arrayContaining(['log-sheet tpr-sheet', 'log-sheet pain-sheet morse-sheet', 'log-sheet nn-sheet']))
+  })
+
+  it('takes no rule from index.css', () => {
+    expect(reaching(index)).toEqual([])
+  })
+
+  it('keeps their class names for paper: no rule of index.css names one, whatever screen it is for', () => {
+    expect(selectorsOf(index).flatMap(classesNeeded).filter((name) => PRINT_ONLY.test(name))).toEqual([])
+  })
+
+  it('names in printSheets.css only classes the sheets use, so a renamed box keeps its rule', () => {
+    const named = selectorsOf(read('src/printSheets.css')).flatMap(classesNeeded).filter((name) => PRINT_ONLY.test(name))
+    expect(named.length).toBeGreaterThan(40)
+    expect(named.filter((name) => !onPaper.includes(name))).toEqual([])
+  })
+
+  it('leaves their tables a pixel at the right, and on a phone scrolls each inside its own box', () => {
+    const everywhere = sheets.replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, '')
+    expect(everywhere).toMatch(/\.booklet \.log-wrap \{[^}]*padding-right: 1px/)
+    expect(sheets).toMatch(/@media screen and \(max-width: 700px\) \{[^@]*\.booklet \.log-wrap \{ overflow-x: auto;/)
+  })
+
+  it('repeat whose sheet it is on every printed page, and keep a day of a log together where it fits', () => {
+    expect(sheets).toMatch(/@media print \{[^@]*\.booklet \.log-sheet thead \{ display: table-header-group; \}/)
+    expect(sheets).toMatch(/\.booklet \.log-sheet tbody\.log-keep \{ break-inside: avoid;/)
+    // The nurse notes run on from page to page: only their rows are kept whole.
+    expect(read('src/pages/ipd/NurseNotesSheet.tsx')).not.toMatch(/log-keep/)
+  })
+})
+
+/** The classes IpdBookletPrint.tsx gives the sheets it prints. */
+function bookletSheetClasses(): string[] {
+  return [...read('src/pages/ipd/IpdBookletPrint.tsx').matchAll(/className: '([^']*)'/g)].map((m) => m[1])
+}
