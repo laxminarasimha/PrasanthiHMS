@@ -6,8 +6,10 @@ import { discountRupees, type BillDiscount } from './billDiscount'
  * The discount on a whole bill, typed as rupees or as a percentage, switched with ₹ / %. A percentage shows the
  * rupees it comes to, and follows the bill as medicines are added or taken off. The bill keeps the rupee amount.
  */
-export function BillDiscountBox({ value, onChange, subtotal, label = 'Bill discount', onKeyDown }: {
+export function BillDiscountBox({ value, onChange, subtotal, label = 'Bill discount', onKeyDown, disabled }: {
   value: BillDiscount
+  /** A bill that is locked (approved) shows its discount but takes no change. */
+  disabled?: boolean
   onChange: (value: BillDiscount) => void
   subtotal: number
   label?: string
@@ -26,10 +28,10 @@ export function BillDiscountBox({ value, onChange, subtotal, label = 'Bill disco
   return (
     <span className="bill-discount">
       <span className="tabs flush mini" role="group" aria-label={`${label} in`}>
-        <button type="button" className={percent ? '' : 'active'} onClick={() => flip('amount')} aria-pressed={!percent}>
+        <button type="button" className={percent ? '' : 'active'} onClick={() => flip('amount')} aria-pressed={!percent} disabled={disabled}>
           ₹
         </button>
-        <button type="button" className={percent ? 'active' : ''} onClick={() => flip('percent')} aria-pressed={percent}>
+        <button type="button" className={percent ? 'active' : ''} onClick={() => flip('percent')} aria-pressed={percent} disabled={disabled}>
           %
         </button>
       </span>
@@ -42,6 +44,7 @@ export function BillDiscountBox({ value, onChange, subtotal, label = 'Bill disco
         value={value.typed}
         onChange={(e) => onChange({ ...value, typed: e.target.value })}
         onKeyDown={onKeyDown}
+        disabled={disabled}
         aria-label={`${label} ${percent ? 'in percent' : 'in rupees'}`}
         aria-invalid={over}
       />

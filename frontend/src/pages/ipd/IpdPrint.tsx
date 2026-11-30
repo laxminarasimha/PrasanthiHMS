@@ -5,6 +5,7 @@ import { HospitalGstin, PaperBar, PaperFooter, PaperHeader } from '../../compone
 import { useAutoPrint, usePrintPaper } from '../../printPaper'
 import { ADMISSION_STATUS, bedName, clock, longDate, modeLabel, rupees, fullName } from '../../format'
 import type { Admission } from '../../types'
+import { BillSummary } from '../../components/BillSummary'
 
 /** Inpatient bill with the discharge summary; opens the print dialog once loaded. */
 export function IpdPrint() {
@@ -136,22 +137,17 @@ export function IpdPrint() {
         </>
       )}
 
-      <dl className="totals">
-        <dt>Total charges</dt>
-        <dd>{rupees(a.total)}</dd>
-        {a.discount > 0 && (
-          <>
-            <dt>Discount</dt>
-            <dd>−{rupees(a.discount)}</dd>
-          </>
-        )}
-        <dt className="strong">Net bill</dt>
-        <dd className="strong">{rupees(a.net)}</dd>
-        <dt>Received</dt>
-        <dd>{rupees(a.paid)}</dd>
-        <dt className="strong">{a.due < 0 ? 'Advance to refund' : 'Balance due'}</dt>
-        <dd className="strong">{rupees(Math.abs(a.due))}</dd>
-      </dl>
+      <BillSummary
+        overLabel="Advance to refund"
+        money={{
+          charges: a.total,
+          discount: a.discount,
+          total: a.net,
+          paid: a.paid,
+          refunded: (a.payments ?? []).filter((p) => p.type === 'refund').reduce((sum, p) => sum + p.amount, 0),
+          due: a.due,
+        }}
+      />
 
       {(a.payments?.length ?? 0) > 0 && (
         <p className="receipt-payments">
