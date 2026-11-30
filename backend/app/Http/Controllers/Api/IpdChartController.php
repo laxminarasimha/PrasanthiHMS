@@ -21,6 +21,7 @@ use App\Support\VitalRules;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -485,8 +486,17 @@ class IpdChartController extends Controller
         }
 
         // The doctor's marks, kept only as sent: an order from a page that never asked them leaves them empty ("from
-        // before"), never "no", and a database a release behind still takes the order.
+        // before"), never "no".
         $marks = array_filter(['infusion' => $infusion, 'insulin' => $insulin], fn ($mark) => $mark !== null);
+        // Code uploaded before the database was given the marks (insulin is added after infusion): an order with none
+        // set saves as such a page's; a set mark is refused, never dropped without a word.
+        if ($marks !== [] && ! Schema::hasColumn('admission_orders', 'insulin')) {
+            $set = array_keys(array_filter($marks, fn ($mark) => $mark !== false));
+            if ($set !== []) {
+                throw ValidationException::withMessages(array_fill_keys($set, 'The chart is being updated: save this order again in a few minutes.'));
+            }
+            $marks = [];
+        }
 
         return ['frequency' => $frequency !== '' ? $frequency : null, 'slots' => $ticks, 'prn' => $prn, 'stat' => $stat, 'planned_stop_on' => $lastDay, 'dose_each_time' => $eachTime] + $marks;
     }

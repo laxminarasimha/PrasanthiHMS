@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Admission;
+use App\Models\AdmissionBed;
 use App\Models\AdmissionDose;
 use App\Models\AdmissionFluid;
 use App\Models\AdmissionOrder;
@@ -28,6 +29,10 @@ use Tests\TestCase;
  * word where MySQL refuses it, so this test sees an unguarded read of a new column only when the read names its table
  * or reads a new table: the guard (DoseSlots::safely()) is what keeps the live screens answering. Made-up staff,
  * patients and medicines throughout.
+ *
+ * Today's writes save on such a database too, as an older page's did: an order from the new form with no mark set,
+ * a round with intake, output and a 0-10 pain score, a case reopened. What it cannot keep (an insulin or infusion
+ * mark, a FLACC score) is refused with words, never dropped; on a database given the nursing chart each is kept.
  */
 class NursingChartMigrationTest extends TestCase
 {
@@ -177,6 +182,132 @@ class NursingChartMigrationTest extends TestCase
         $this->assertSame(2, AdmissionDose::where('admission_order_id', $order->id)->count());
         // The chart's new reads failed, and were let go of, out loud.
         Exceptions::assertReported(QueryException::class);
+    }
+
+    public function test_an_order_from_the_new_form_saves_on_a_database_not_yet_given_the_marks_and_a_set_mark_waits_for_them(): void
+    {
+        [$doctor, $nurse, $stay] = $this->ward();
+        $orders = "/api/ipd/admissions/{$stay->id}/chart/orders";
+        // A medicine as the new order form sends it: both marks, an unticked insulin as "no".
+        $order = fn (array $more = []) => $more + [
+            'kind' => 'medicine', 'title' => 'Tab Sample 5 mg', 'dose' => '5 mg', 'route' => 'Oral', 'frequency' => 'OD', 'slots' => ['06:00'],
+            'prn' => false, 'stat' => false, 'dose_each_time' => false, 'infusion' => null, 'insulin' => false,
+        ];
+        $drip = ['title' => 'Inj Sample insulin drip', 'dose' => '50 units in 50 ml', 'route' => 'IV', 'frequency' => 'continuous', 'slots' => [], 'infusion' => 'drug', 'insulin' => true];
+        Sanctum::actingAs($doctor);
+
+        // Given the marks, each is kept as the doctor set it: an unticked insulin as "no", never as "not said".
+        $this->postJson($orders, $order())->assertCreated();
+        $this->postJson($orders, $order($drip))->assertCreated();
+        $this->assertSame([['Tab Sample 5 mg', null, false], ['Inj Sample insulin drip', 'drug', true]], AdmissionOrder::orderBy('id')->get()->map(fn (AdmissionOrder $o) => [$o->title, $o->infusion, $o->insulin])->all());
+
+        Exceptions::fake();
+        $this->migration()->down();
+
+        // Not given them yet: an order with no mark set saves as an older page's, a telephone order too.
+        $this->postJson($orders, $order(['title' => 'Tab Sample 10 mg', 'dose' => '10 mg']))->assertCreated();
+        Sanctum::actingAs($nurse);
+        $this->postJson($orders, $order(['title' => 'Inj Sample 1 g', 'dose' => '1 g', 'route' => 'IV', 'telephone_doctor_id' => $doctor->id]))->assertCreated();
+        // A set mark is never dropped without a word: the order waits for the update.
+        Sanctum::actingAs($doctor);
+        $waits = 'The chart is being updated: save this order again in a few minutes.';
+        $this->postJson($orders, $order(['title' => 'Inj Sample glargine', 'dose' => '10 units', 'route' => 'SC', 'slots' => ['22:00'], 'insulin' => true]))
+            ->assertStatus(422)->assertJsonPath('errors.insulin.0', $waits)->assertJsonMissingValidationErrors('infusion');
+        $this->postJson($orders, $order(['title' => 'Sample saline 500 ml', 'dose' => '500 ml', 'route' => 'IV', 'frequency' => 'continuous', 'slots' => [], 'infusion' => 'fluid']))
+            ->assertStatus(422)->assertJsonPath('errors.infusion.0', $waits)->assertJsonMissingValidationErrors('insulin');
+        $this->postJson($orders, $order($drip))->assertStatus(422)->assertJsonPath('errors.infusion.0', $waits)->assertJsonPath('errors.insulin.0', $waits);
+        $this->assertSame(['Tab Sample 5 mg', 'Inj Sample insulin drip', 'Tab Sample 10 mg', 'Inj Sample 1 g'], AdmissionOrder::orderBy('id')->pluck('title')->all());
+    }
+
+    public function test_a_round_with_intake_output_and_pain_saves_on_a_database_not_yet_given_their_columns(): void
+    {
+        [, $nurse, $stay] = $this->ward();
+        $round = "/api/ipd/admissions/{$stay->id}/chart/round";
+        $flacc = ['pain_scale' => 'flacc', 'pain_detail' => ['face' => 1, 'legs' => 0, 'activity' => 1, 'cry' => 0, 'consolability' => 0]];
+        $latest = fn () => AdmissionVital::latest('id')->first();
+        Sanctum::actingAs($nurse);
+
+        // Given the columns: intake and output are tied to the round they were written with, and each pain keeps its scale.
+        $this->postJson($round, ['pulse' => 84, 'fluids' => [['direction' => 'out', 'kind' => 'Urine', 'amount_ml' => 350], ['direction' => 'in', 'kind' => 'Oral', 'amount_ml' => 150]]])->assertCreated();
+        $this->assertSame([$latest()->id, $latest()->id], AdmissionFluid::orderBy('id')->pluck('admission_vital_id')->all());
+        $this->postJson($round, ['pain_scale' => 'nrs', 'pain_score' => 4])->assertCreated();
+        $this->assertSame(['nrs', 4], [$latest()->pain_scale, $latest()->pain_score]);
+        $this->postJson($round, $flacc)->assertCreated();
+        $this->assertSame(['flacc', 2, $flacc['pain_detail']], [$latest()->pain_scale, $latest()->pain_score, $latest()->pain_detail]);
+
+        Exceptions::fake();
+        $this->migration()->down();
+
+        // Not given them yet: intake and output save unlinked, as the older forms saved them, with readings or alone.
+        $this->postJson($round, ['pulse' => 88, 'fluids' => [['direction' => 'out', 'kind' => 'Urine', 'amount_ml' => 300], ['direction' => 'in', 'kind' => 'Oral', 'amount_ml' => 200]]])->assertCreated();
+        $this->assertSame(88, $latest()->pulse);
+        $this->postJson($round, ['fluids' => [['direction' => 'in', 'kind' => 'Oral', 'amount_ml' => 100]]])->assertCreated();
+        $this->assertSame([350, 150, 300, 200, 100], AdmissionFluid::orderBy('id')->pluck('amount_ml')->all());
+        // A 0-10 score is kept bare, as an older page's.
+        $this->postJson($round, ['pain_scale' => 'nrs', 'pain_score' => 3])->assertCreated();
+        $this->assertSame(3, $latest()->pain_score);
+        $this->assertArrayNotHasKey('pain_scale', $latest()->getAttributes());
+        // A FLACC total kept bare would read as a 0-10 score: it waits for the update, and nothing of the round is saved.
+        $rounds = AdmissionVital::count();
+        $this->postJson($round, ['pulse' => 92] + $flacc)->assertStatus(422)->assertJsonPath('errors.pain_scale.0', 'The chart is being updated: record this FLACC score again in a few minutes.');
+        $this->assertSame($rounds, AdmissionVital::count());
+    }
+
+    public function test_a_flacc_score_waits_for_its_items_when_a_sync_stopped_after_the_scale(): void
+    {
+        [, $nurse, $stay] = $this->ward();
+        $round = "/api/ipd/admissions/{$stay->id}/chart/round";
+        // Each column is added on its own: a sync that stopped between the scale and the FLACC items.
+        Schema::table('admission_vitals', fn (Blueprint $t) => $t->dropColumn('pain_detail'));
+        Exceptions::fake();
+        Sanctum::actingAs($nurse);
+
+        $this->postJson($round, ['pain_scale' => 'flacc', 'pain_detail' => ['face' => 1, 'legs' => 1, 'activity' => 0, 'cry' => 0, 'consolability' => 0]])
+            ->assertStatus(422)->assertJsonPath('errors.pain_scale.0', 'The chart is being updated: record this FLACC score again in a few minutes.');
+        $this->assertSame(0, AdmissionVital::count());
+        $this->postJson($round, ['pain_scale' => 'nrs', 'pain_score' => 3])->assertCreated();
+        $this->assertSame(['nrs', 3], [AdmissionVital::sole()->pain_scale, AdmissionVital::sole()->pain_score]);
+    }
+
+    public function test_a_closed_case_reopens_on_a_database_not_yet_given_the_time_of_reopening(): void
+    {
+        [$doctor, , $stay] = $this->ward();
+        $case = "/api/ipd/admissions/{$stay->id}";
+        $heldBed = fn () => AdmissionBed::where('admission_id', $stay->id)->whereNull('to_at')->value('bed_id');
+        Sanctum::actingAs($doctor);
+
+        // Given the column, the case keeps when it was reopened.
+        $this->postJson("{$case}/discharge", ['status' => 'discharged', 'discharged_at' => '2026-11-29 09:00'])->assertOk();
+        $this->travelTo('2026-11-29 09:40');
+        $this->postJson("{$case}/reopen", ['reason' => 'Closed by mistake'])->assertOk()->assertJsonPath('status', 'admitted')->assertJsonPath('reopened_at', '2026-11-29 09:40');
+        $this->assertSame('2026-11-29 09:40', $stay->fresh()->reopened_at->format('Y-m-d H:i'));
+
+        Exceptions::fake();
+        $this->migration()->down();
+
+        // Not given it yet: the case is closed and reopened as before, its bed held again.
+        $this->travelTo('2026-11-29 10:00');
+        $this->postJson("{$case}/discharge", ['status' => 'discharged', 'discharged_at' => '2026-11-29 09:55'])->assertOk();
+        $this->assertNull($heldBed());
+        $this->travelTo('2026-11-29 10:10');
+        $this->postJson("{$case}/reopen", ['reason' => 'Closed by mistake again'])->assertOk()->assertJsonPath('status', 'admitted');
+        $this->assertSame(['admitted', null, $stay->bed_id, $stay->bed_id], [$stay->fresh()->status, $stay->fresh()->discharged_at, $stay->fresh()->bed_id, $heldBed()]);
+    }
+
+    /**
+     * A doctor, a nurse and a patient admitted to a bed, on 29 Nov at 9:30 AM.
+     *
+     * @return array{User, User, Admission}
+     */
+    private function ward(): array
+    {
+        $this->travelTo('2026-11-29 09:30');
+        $doctor = User::factory()->create(['role' => 'doctor', 'name' => 'Dr Sample Doctor']);
+        $nurse = User::factory()->create(['role' => 'nurse', 'name' => 'Sample Nurse']);
+        $bed = Bed::create(['ward' => 'General Ward', 'bed_no' => '3', 'daily_charge' => 800]);
+        $stay = Admission::create(['patient_id' => Patient::factory()->create(['name' => 'Sample Patient'])->id, 'doctor_id' => $doctor->id, 'bed_id' => $bed->id, 'admitted_at' => '2026-11-28 08:00', 'status' => 'admitted']);
+
+        return [$doctor, $nurse, $stay];
     }
 
     /**
