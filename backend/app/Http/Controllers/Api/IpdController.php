@@ -353,9 +353,15 @@ class IpdController extends Controller
         return response()->json(null, 204);
     }
 
-    public function show(Admission $admission): JsonResponse
+    public function show(Request $request, Admission $admission): JsonResponse
     {
-        return response()->json($this->present($admission));
+        $case = $this->present($admission);
+        // The print of the bills asks for each pharmacy bill on the case in full, to print it as a bill of its own.
+        if ($request->boolean('pharmacy_bills')) {
+            $case->setAttribute('pharmacy_bills', PharmacyOnIpd::bills($case->charges));
+        }
+
+        return response()->json($case);
     }
 
     /**

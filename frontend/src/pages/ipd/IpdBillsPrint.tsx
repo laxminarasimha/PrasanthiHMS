@@ -1,0 +1,510 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import { useParams, useSearchParams } from 'react-router-dom'
+import { api, shownOnScreen } from '../../api'
+import { HospitalGstin, PaperBar, PaperFooter, PaperMargins, SheetHeader } from '../../components/PrintPaper'
+import { clock, expiryLabel, fullName, longDate, rupees, today } from '../../format'
+import { usePrintPaper, type Paper } from '../../printPaper'
+import type { Admission } from '../../types'
+import {
+  choiceParams,
+  count,
+  pharmacyBills,
+  readChoice,
+  round2,
+  serviceKinds,
+  summaryLines,
+  tickOne,
+  tickPart,
+  type BillChoice,
+  type BillPart,
+  type PharmacyBill,
+  type PharmacyBillFacts,
+  type ServiceKind,
+  wholeBillTitle,
+} from './billParts'
+import { ChargeRow, StayMeta, StayMoney, WholeBillBody } from './IpdPrint'
+
+/** The case as the print reads it: with each pharmacy bill on it in full. */
+type CaseWithBills = Admission & { pharmacy_bills?: PharmacyBillFacts[] }
+/** One bill of the print: its heading, the word after the hospital's name, and what goes under them. */
+type Sheet = { key: string; title: string; suffix?: string; body: ReactNode }
+
+/**
+ * An inpatient's bills, to choose and print (the owner, 2026-11-30): the whole bill as it always printed, a summary
+ * with one line for each charge, the break-up of services by kind, and each pharmacy bill on its own as the counter
+ * made it. Any of them, one or several, each on a page of its own; the choice stays in the address. It only reads the
+ * case, and never opens the print window by itself: the Print button does.
+ */
+export function IpdBillsPrint() {
+  const { id } = useParams()
+  const [params, setParams] = useSearchParams()
+  const paper = usePrintPaper()
+  const [a, setA] = useState<CaseWithBills | null>(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let live = true
+    api
+      .get<CaseWithBills>(`/ipd/admissions/${id}`, {
+        params: { pharmacy_bills: 1 },
+        ...shownOnScreen,
+      })
+      .then(
+        (res) => live && setA(res.data),
+        () => live && setError('The bill could not be opened. Close this tab and open it again from the case.'),
+      )
+    return () => {
+      live = false
+    }
+  }, [id])
+
+  if (error) return <p className="form-error">{error}</p>
+  if (!a || String(a.id) !== id) return <p className="loading">Loading bill…</p>
+
+  const charges = a.charges ?? []
+  const pharmacy = pharmacyBills(charges, a.pharmacy_bills)
+  const kinds = serviceKinds(charges)
+  const choice = readChoice(params, pharmacy, kinds)
+  const choose = (next: BillChoice) => setParams(choiceParams(next, pharmacy, kinds), { replace: true })
+  const has = (part: BillPart) => choice.parts.indexOf(part) !== -1
+  const issued = today()
+
+  // The bills ticked, in the order they print.
+  const sheets: Sheet[] = []
+  if (has('whole'))
+    sheets.push({
+      key: 'whole',
+      title: wholeBillTitle(a),
+      body: <WholeBillBody a={a} paper={paper} />,
+    })
+  if (has('summary'))
+    sheets.push({
+      key: 'summary',
+      title: `${wholeBillTitle(a)}: summary`,
+      body: <SummaryBody a={a} paper={paper} issued={issued} />,
+    })
+  if (has('services')) {
+    const chosen = kinds.filter((k) => choice.kinds.indexOf(k.key) !== -1)
+    if (choice.apart)
+      for (const kind of chosen)
+        sheets.push({
+          key: `services-${kind.key}`,
+          title: `Break-up of services: ${kind.label}`,
+          body: <BreakUpBody a={a} paper={paper} kinds={[kind]} issued={issued} />,
+        })
+    else
+      sheets.push({
+        key: 'services',
+        title: 'Break-up of services',
+        body: <BreakUpBody a={a} paper={paper} kinds={chosen} issued={issued} />,
+      })
+  }
+  if (has('pharmacy'))
+    for (const bill of pharmacy.filter((b) => choice.sales.indexOf(b.id) !== -1))
+      sheets.push({
+        key: `pharmacy-${bill.id}`,
+        title: `Pharmacy bill${bill.facts?.deleted ? ' (deleted)' : ''}`,
+        suffix: 'Pharmacy',
+        body: <PharmacyBillBody a={a} paper={paper} bill={bill} />,
+      })
+
+  const servicesTotal = round2(kinds.reduce((total, k) => total + k.total, 0))
+  const pharmacyTotal = round2(pharmacy.reduce((total, b) => total + b.onIpd, 0))
+
+  return (
+    <div className={`receipt prescription bills-print${paper.letterhead ? ' on-letterhead-paper' : ''}`}>
+      <PaperMargins paper={paper} />
+      <div className="bills-bar no-print">
+        <h1>Print bills</h1>
+        <p className="muted">
+          {fullName(a.patient)} · {a.ipd_no} · admitted {longDate(a.admitted_at)}
+        </p>
+        <PartTick
+          checked={has('whole')}
+          onChange={(on) => choose(tickPart(choice, 'whole', on, pharmacy, kinds))}
+          label="Whole bill"
+          note="Every charge in one list, with the medicines, payments and what is due: the bill as it always printed."
+        />
+        <PartTick
+          checked={has('summary')}
+          onChange={(on) => choose(tickPart(choice, 'summary', on, pharmacy, kinds))}
+          label="Summary"
+          note="One line for each charge (rate × days where it applies), then the discount, payments and what is due."
+        />
+        <PartTick
+          checked={has('services')}
+          disabled={kinds.length === 0}
+          onChange={(on) => choose(tickPart(choice, 'services', on, pharmacy, kinds))}
+          label="Break-up of services"
+          note={kinds.length === 0 ? 'No charges other than pharmacy bills.' : `${count(kinds.length, 'kind')}, ${rupees(servicesTotal)}: each kind with its charges and its own total.`}
+        >
+          {kinds.length > 0 && (
+            <div className="bill-picks">
+              {kinds.map((k) => (
+                <label key={k.key}>
+                  <input type="checkbox" checked={choice.kinds.indexOf(k.key) !== -1} onChange={(e) => choose(tickOne(choice, 'services', k.key, e.target.checked, pharmacy, kinds))} />
+                  <span>
+                    {k.label}{' '}
+                    <span className="muted">
+                      · {count(k.lines.length, 'charge')} · {rupees(k.total)}
+                    </span>
+                  </span>
+                </label>
+              ))}
+              {kinds.length > 1 && (
+                <label className="apart">
+                  <input type="checkbox" checked={choice.apart} onChange={(e) => choose({ ...choice, apart: e.target.checked })} />
+                  <span>Each kind on a page of its own</span>
+                </label>
+              )}
+            </div>
+          )}
+        </PartTick>
+        <PartTick
+          checked={has('pharmacy')}
+          disabled={pharmacy.length === 0}
+          onChange={(on) => choose(tickPart(choice, 'pharmacy', on, pharmacy, kinds))}
+          label="Pharmacy bills"
+          note={pharmacy.length === 0 ? 'No pharmacy bills on this bill.' : `${count(pharmacy.length, 'bill')}, ${rupees(pharmacyTotal)}: each on its own, as the pharmacy made it.`}
+        >
+          {pharmacy.length > 0 && (
+            <div className="bill-picks">
+              {pharmacy.map((b) => (
+                <label key={b.id}>
+                  <input type="checkbox" checked={choice.sales.indexOf(b.id) !== -1} onChange={(e) => choose(tickOne(choice, 'pharmacy', b.id, e.target.checked, pharmacy, kinds))} />
+                  <span>
+                    {b.name.replace(/^Pharmacy bill /, '')}{' '}
+                    <span className="muted">
+                      · {when(b)} · {rupees(b.onIpd)}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          )}
+        </PartTick>
+        <p className="muted small">{sheets.length === 0 ? 'Tick what to print.' : sheets.length === 1 ? 'One bill to print.' : `${count(sheets.length, 'bill')} to print, each on a new page.`}</p>
+      </div>
+      <PaperBar paper={paper} />
+      {sheets.map((sheet, i) => (
+        <section key={sheet.key} className={i > 0 ? 'new-sheet' : undefined} data-sheet>
+          <SheetHeader paper={paper} suffix={sheet.suffix}>
+            <h2>{sheet.title}</h2>
+          </SheetHeader>
+          {sheet.body}
+          <PaperFooter paper={paper} />
+        </section>
+      ))}
+    </div>
+  )
+}
+
+/** When a pharmacy bill was made: the counter's day and time, or the day of its line when the bill itself did not come. */
+const when = (b: PharmacyBill) => (b.facts?.sold_at ? `${longDate(b.facts.sold_at)}, ${clock(b.facts.sold_at)}` : longDate(b.at))
+
+/** One choice of what to print, with what it holds in small type and, under it, its own bills or kinds to tick. */
+function PartTick({
+  checked,
+  disabled,
+  onChange,
+  label,
+  note,
+  children,
+}: {
+  checked: boolean
+  disabled?: boolean
+  onChange: (on: boolean) => void
+  label: string
+  note: string
+  children?: ReactNode
+}) {
+  return (
+    <div className="bill-part">
+      <label className="bill-tick">
+        <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+        <span>
+          <strong>{label}</strong>
+          <small className="muted">{note}</small>
+        </span>
+      </label>
+      {children}
+    </div>
+  )
+}
+
+/** The doctor's name or signature line at the foot of a bill, as on the whole bill. */
+function Signature({ a }: { a: Admission }) {
+  return (
+    <div className="signature">
+      <strong>{a.doctor.signature_text || a.doctor.name}</strong>
+    </div>
+  )
+}
+
+/**
+ * The summary, as the hospital's final bill had it: one line for each charge with its rate and how many (days, for a
+ * daily charge) where every line of it was the same, and what it came to; then the stay's money and its payments.
+ */
+function SummaryBody({ a, paper, issued }: { a: Admission; paper: Paper; issued: string }) {
+  const lines = summaryLines(a.charges ?? [])
+  return (
+    <>
+      <StayMeta a={a} paper={paper} issued={issued} />
+      <table>
+        <thead>
+          <tr>
+            <th className="num">#</th>
+            <th>Particulars</th>
+            <th className="num">Rate</th>
+            <th className="num">Qty</th>
+            <th className="num">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          {lines.map((line, i) => (
+            <tr key={line.key}>
+              <td className="num">{i + 1}</td>
+              <td>
+                {line.label}
+                {line.detail && <small className="block">{line.detail}</small>}
+              </td>
+              <td className="num">{line.rate === null ? '' : rupees(line.rate)}</td>
+              <td className="num">{line.quantity === null ? '' : line.quantity}</td>
+              <td className="num">{rupees(line.amount)}</td>
+            </tr>
+          ))}
+          {lines.length === 0 && (
+            <tr>
+              <td colSpan={5}>No charges yet.</td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+      {/* The money and the signature go to the next page together, never the signature alone. */}
+      <div className="bill-end">
+        <StayMoney a={a} />
+        <Signature a={a} />
+      </div>
+    </>
+  )
+}
+
+/**
+ * The break-up of services: each kind's charges, by date, under its name and with its own total, then the total of
+ * them all. A kind printed on its own page has no band or subtotal of its own: its total is the bill's. Charges and
+ * totals only; the stay's discount and payments are on the summary and the whole bill.
+ */
+function BreakUpBody({ a, paper, kinds, issued }: { a: Admission; paper: Paper; kinds: ServiceKind[]; issued: string }) {
+  const alone = kinds.length === 1
+  return (
+    <>
+      <StayMeta a={a} paper={paper} issued={issued} />
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Charge</th>
+            <th className="num">Qty</th>
+            <th className="num">Rate</th>
+            <th className="num">Amount</th>
+          </tr>
+        </thead>
+        {kinds.map((kind) => (
+          <tbody key={kind.key}>
+            {!alone && (
+              <tr className="bill-group">
+                <td colSpan={5}>
+                  <strong>{kind.label}</strong>
+                </td>
+              </tr>
+            )}
+            {kind.lines.map((c) => (
+              <ChargeRow key={c.id} c={c} medicines={false} />
+            ))}
+            {!alone && (
+              <tr className="bill-group-foot">
+                <td colSpan={4} className="num">
+                  {kind.label}: total
+                </td>
+                <td className="num">
+                  <strong>{rupees(kind.total)}</strong>
+                </td>
+              </tr>
+            )}
+          </tbody>
+        ))}
+      </table>
+      <div className="bill-end">
+        <dl className="totals">
+          <dt className="strong">Total</dt>
+          <dd className="strong">{rupees(round2(kinds.reduce((total, k) => total + k.total, 0)))}</dd>
+        </dl>
+        <Signature a={a} />
+      </div>
+    </>
+  )
+}
+
+/**
+ * A pharmacy bill on the IPD bill, printed on its own as the counter made it: its number and time, each medicine with
+ * batch, expiry, discount and GST, and its own figures down to what it puts on the IPD bill. A bill whose own record
+ * did not come is printed from its lines on the IPD bill, with the medicines under them.
+ */
+function PharmacyBillBody({ a, paper, bill }: { a: Admission; paper: Paper; bill: PharmacyBill }) {
+  const f = bill.facts
+  const sex = a.patient.gender ? a.patient.gender.charAt(0).toUpperCase() : ''
+  return (
+    <>
+      <div className="receipt-meta">
+        <div>
+          <strong>{fullName(a.patient)}</strong>
+          <br />
+          {[a.patient.age_label, sex].filter(Boolean).join(' / ')} · Patient ID: {a.patient.uhid}
+          <br />
+          Mobile: {a.patient.mobile}
+          <br />
+          Doctor: {f?.doctor || a.doctor.name}
+        </div>
+        <div className="right">
+          Bill no: <strong>{f ? f.bill_no : bill.name.replace(/^Pharmacy bill /, '')}</strong>
+          <br />
+          {f?.sold_at ? `${longDate(f.sold_at)} ${clock(f.sold_at)}` : longDate(bill.at)}
+          <br />
+          IPD no: {a.ipd_no}
+          <HospitalGstin paper={paper} />
+        </div>
+      </div>
+      {f ? <PharmacyItems f={f} bill={bill} /> : <PharmacyLines bill={bill} />}
+    </>
+  )
+}
+
+/** The pharmacy bill's medicines and figures, from the counter's own record. */
+function PharmacyItems({ f, bill }: { f: PharmacyBillFacts; bill: PharmacyBill }) {
+  // Whatever of the bill is neither taken back, paid at the counter nor on the IPD bill is still owed at the pharmacy.
+  const dueThere = round2(f.total - f.returned - f.paid - bill.onIpd)
+  const apart = f.returned > 0 || f.paid > 0 || dueThere > 0
+  const backOn = bill.returns.map((r) => longDate(r.on)).filter((day, i, all) => all.indexOf(day) === i)
+  return (
+    <>
+      <div className="bill-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th className="num">#</th>
+              <th>Medicine</th>
+              <th>Batch</th>
+              <th>Expiry</th>
+              <th className="num">Qty</th>
+              <th className="num">Price</th>
+              <th className="num">Disc %</th>
+              <th className="num">GST %</th>
+              <th className="num">Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            {f.items.map((item, i) => (
+              <tr key={i}>
+                <td className="num">{i + 1}</td>
+                <td>{item.name}</td>
+                <td>{item.batch}</td>
+                <td>{item.expiry ? expiryLabel(item.expiry) : ''}</td>
+                <td className="num">
+                  {item.quantity}
+                  {item.returned > 0 && <small className="block">{item.returned} returned</small>}
+                </td>
+                <td className="num">{rupees(item.rate)}</td>
+                <td className="num">{item.discount_percent || ''}</td>
+                <td className="num">{item.gst_percent}</td>
+                <td className="num">{rupees(item.amount)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="bill-end">
+        <dl className="totals bill-summary">
+          <dt>Charges</dt>
+          <dd>{rupees(f.subtotal)}</dd>
+          {f.discount > 0 && (
+            <>
+              <dt>Discount</dt>
+              <dd>−{rupees(f.discount)}</dd>
+            </>
+          )}
+          {f.round_off !== 0 && (
+            <>
+              <dt>Round off</dt>
+              <dd>
+                {f.round_off > 0 ? '+' : '−'}
+                {rupees(Math.abs(f.round_off))}
+              </dd>
+            </>
+          )}
+          <dt className="strong sum-line">Bill total</dt>
+          <dd className="strong sum-line">{rupees(f.total)}</dd>
+          {f.returned > 0 && (
+            <>
+              <dt>Medicines returned</dt>
+              <dd>
+                −{rupees(f.returned)}
+                {backOn.length > 0 && <small className="muted block">on {backOn.join(', ')}</small>}
+              </dd>
+            </>
+          )}
+          {f.paid > 0 && (
+            <>
+              <dt>Paid at the pharmacy</dt>
+              <dd>{rupees(f.paid)}</dd>
+            </>
+          )}
+          {dueThere > 0 && (
+            <>
+              <dt>Due at the pharmacy</dt>
+              <dd>{rupees(dueThere)}</dd>
+            </>
+          )}
+          {apart && (
+            <>
+              <dt className="strong sum-line">On the IPD bill</dt>
+              <dd className="strong sum-line">{rupees(bill.onIpd)}</dd>
+            </>
+          )}
+        </dl>
+        {f.tax > 0 && (
+          <p className="receipt-payments">
+            Includes GST of {rupees(f.tax)} (CGST {rupees(Math.round(f.tax * 50) / 100)} + SGST {rupees(Math.round(f.tax * 50) / 100)}).
+          </p>
+        )}
+      </div>
+    </>
+  )
+}
+
+/** A pharmacy bill printed from its lines on the IPD bill alone, the medicines under them, when its own record did not come. */
+function PharmacyLines({ bill }: { bill: PharmacyBill }) {
+  return (
+    <>
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Charge</th>
+            <th className="num">Qty</th>
+            <th className="num">Rate</th>
+            <th className="num">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          {bill.lines.map((c) => (
+            <ChargeRow key={c.id} c={c} medicines />
+          ))}
+        </tbody>
+      </table>
+      <dl className="totals">
+        <dt className="strong">On the IPD bill</dt>
+        <dd className="strong">{rupees(bill.onIpd)}</dd>
+      </dl>
+    </>
+  )
+}

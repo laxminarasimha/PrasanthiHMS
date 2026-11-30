@@ -64,6 +64,7 @@ const Ipd = page(() => import('./pages/ipd/Ipd'), 'Ipd')
 const IpdCase = page(() => import('./pages/ipd/IpdCase'), 'IpdCase')
 const IpdChartPrint = page(() => import('./pages/ipd/IpdChartPrint'), 'IpdChartPrint')
 const IpdPrint = page(() => import('./pages/ipd/IpdPrint'), 'IpdPrint')
+const IpdBillsPrint = page(() => import('./pages/ipd/IpdBillsPrint'), 'IpdBillsPrint')
 const IpdReceiptPrint = page(() => import('./pages/ipd/IpdReceiptPrint'), 'IpdReceiptPrint')
 const IpdReports = page(() => import('./pages/ipd/IpdReports'), 'IpdReports')
 const IpdSummaryPrint = page(() => import('./pages/ipd/IpdSummaryPrint'), 'IpdSummaryPrint')
@@ -187,7 +188,7 @@ export default function App() {
           <Route path="/workforce/payslips/:id/print" element={<PrintOnly><PayslipPrint /></PrintOnly>} />
           <Route path="/workforce/me/payslips/:id/print" element={<PrintOnly><MyPayslipPrint /></PrintOnly>} />
           <Route path="/workforce/consultants/:id/print" element={<PrintOnly><ConsultantPrint /></PrintOnly>} />
-          <Route path="/ipd/:id/print" element={<PrintOnly><IpdPrint /></PrintOnly>} />
+          <Route path="/ipd/:id/print" element={<PrintOnly><IpdBillsPrint /></PrintOnly>} />
           <Route path="/ipd/:id/bills/:billId/print" element={<PrintOnly><IpdPrint /></PrintOnly>} />
           <Route path="/ipd/:id/receipt/:paymentId" element={<PrintOnly><IpdReceiptPrint /></PrintOnly>} />
           <Route path="/ipd/:id/summary/print" element={<PrintOnly><IpdSummaryPrint /></PrintOnly>} />

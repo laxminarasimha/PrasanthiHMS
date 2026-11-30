@@ -31,4 +31,6 @@ export const PATIENT_MONEY_SCREENS = [
   'components/PharmacyDay.tsx',
   'pages/ipd/Ipd.tsx',
   'pages/ipd/IpdCase.tsx',
+  'pages/ipd/IpdPrint.tsx',
+  'pages/ipd/IpdBillsPrint.tsx',
 ]
