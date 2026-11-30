@@ -1128,35 +1128,100 @@ describe('the case sheet print', () => {
         expect(kept.textContent).toContain('The latest 2 of the stay’s 412 observations were read for this chart: the case sheet’s diabetic chart prints them all.')
       })
 
-      it('keeps on the chart, with its readings and note, a round of the first day chosen that the TPR sheet does not print', async () => {
-        // From = To = 25 Nov. The 02:00 round of the 25th belongs to the fluid day of the 24th (8 AM to 8 AM), which the
-        // TPR sheet leaves out whole; the 10:00 one prints there.
+      describe('printed from a later day', () => {
+        // A round at 2:00 AM on the 25th: the server files it in the fluid day of the 24th (8 AM to 8 AM), as on paper.
         const night = { id: 21, recorded_at: '2026-11-25 02:00', temperature_f: 101.2, pulse: 112, bp_systolic: 90, bp_diastolic: 60, resp_rate: 24, spo2: 95, blood_sugar: null, pain_score: null, notes: 'Sample rigors, doctor told', recorder: nandini }
         const morning = { id: 2, recorded_at: '2026-11-25 10:00', temperature_f: null, pulse: 84, bp_systolic: null, bp_diastolic: null, resp_rate: null, spo2: null, blood_sugar: null, pain_score: null, notes: null, recorder: nandini }
         const nightRow = tprRow('2026-11-25 02:00', { vital_id: 21, bp: '90/60', pulse: 112, resp_rate: 24, temperature_f: 101.2, spo2: 95, notes: 'Sample rigors, doctor told' })
         const withNight: Rounds = { ...rounds, days: [{ ...rounds.days[0], rows: [...rounds.days[0].rows, nightRow] }, rounds.days[1]] }
-        answers = withNursing({ '/ipd/admissions/5/chart': { ...chart, vitals: [morning, night] }, '/ipd/admissions/5/chart/rounds': withNight })
-        const root = await booklet('?parts=chart,tpr&from=2026-11-25&to=2026-11-25')
-        const tprSheet = sheetTitled(root, 'TPR and intake / output chart')!
-        expect(tprSheet.textContent).toContain('25 Nov 10:00')
-        expect(tprSheet.textContent).not.toContain('101.2')
-        const chartSheet = sheetTitled(root, 'Inpatient chart')!
-        expect(chartSheet.textContent).toContain('Sample rigors, doctor told')
-        const table = sectionOf(chartSheet, 'Observations').querySelector('table')!
-        expect([...table.querySelectorAll('thead th')].map((th) => th.textContent)).toEqual(['Time', 'Temp °F', 'Pulse', 'BP', 'Resp', 'SpO₂', 'Sugar', 'Pain', 'Note', 'By'])
-        // The 02:00 round with its readings and note; the 10:00 one, on the TPR sheet, not printed twice.
-        expect([...table.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent))).toEqual([
-          ['25 Nov 2026 2:00 AM', '101.2', '112', '90/60', '24', '95', '', '', 'Sample rigors, doctor told', 'Sample Nandini'],
-        ])
-        expect(chartSheet.textContent).toContain('Temperature, pulse, BP, breathing and SpO₂ print on the TPR and intake / output chart. Rounds before the TPR chart’s first fluid day are listed here.')
+        const dayLines = (sheet: HTMLElement) => [...sheet.querySelectorAll('.tpr-log tr.log-day')].map((tr) => tr.textContent)
 
-        // From the 24th, the TPR sheet prints that round: the chart leaves it to it, and says nothing more.
-        cleanup()
-        const whole = await booklet('?parts=chart,tpr&from=2026-11-24&to=2026-11-25')
-        expect(sheetTitled(whole, 'TPR and intake / output chart')!.textContent).toContain('101.2')
-        const wholeChart = sheetTitled(whole, 'Inpatient chart')!
-        expect(wholeChart.textContent).not.toContain('first fluid day')
-        expect(sectionOf(wholeChart, 'Observations').querySelector('table')).toBeNull()
+        it('prints on the TPR sheet, with its whole fluid day, a round of the first day chosen before 8 AM that the chart’s latest readings leave out', async () => {
+          // The chart read only the stay's latest observation of 412; the rounds are read whole.
+          answers = withNursing({ '/ipd/admissions/5/chart': { ...chart, vitals: [morning], counts: { vitals: 412, fluids: 0 } }, '/ipd/admissions/5/chart/rounds': withNight })
+          const root = await booklet('?parts=chart,tpr&from=2026-11-25&to=2026-11-25')
+          const tprSheet = sheetTitled(root, 'TPR and intake / output chart')!
+          expect(tprSheet.textContent).toContain('101.2')
+          expect(tprSheet.textContent).toContain('Sample rigors, doctor told')
+          // The fluid day of the 24th runs to 8 AM on the 25th: it prints whole, from its start, with the total
+          // the server sent, and then the 25th's own day.
+          expect(dayLines(tprSheet)).toEqual(['24 Nov 2026 · 9:00 AM to 8:00 AM 25 Nov', '25 Nov 2026 · 8:00 AM to 8:00 AM 26 Nov'])
+          expect(tprSheet.querySelector('.tpr-log tr.log-total td')?.textContent).toBe('Total, 24 Nov 9:00 AM to 25 Nov 8:00 AM · in 700 · out 350 · balance +350 ml')
+          // The chart leaves every round to it, and its lines name where the rest of what it could not read prints.
+          const chartSheet = sheetTitled(root, 'Inpatient chart')!
+          expect(sectionOf(chartSheet, 'Observations').querySelector('table')).toBeNull()
+          expect(chartSheet.textContent).not.toContain('Sample rigors, doctor told')
+          expect(chartSheet.textContent).toContain('Temperature, pulse, BP, breathing and SpO₂ print on the TPR and intake / output chart.')
+          expect(chartSheet.textContent).toContain('The latest 1 of the stay’s 412 observations were read for this chart: the case sheet’s pain assessment and diabetic chart print them all.')
+        })
+
+        it('leaves that round to the TPR sheet when the chart holds it too, so it prints once', async () => {
+          answers = withNursing({ '/ipd/admissions/5/chart': { ...chart, vitals: [morning, night] }, '/ipd/admissions/5/chart/rounds': withNight })
+          const root = await booklet('?parts=chart,tpr&from=2026-11-25&to=2026-11-25')
+          const tprSheet = sheetTitled(root, 'TPR and intake / output chart')!
+          expect(tprSheet.textContent).toContain('25 Nov 02:00')
+          expect(tprSheet.textContent).toContain('Sample rigors, doctor told')
+          const chartSheet = sheetTitled(root, 'Inpatient chart')!
+          expect(sectionOf(chartSheet, 'Observations').querySelector('table')).toBeNull()
+          expect(chartSheet.textContent).not.toContain('Sample rigors, doctor told')
+          expect(chartSheet.textContent).not.toContain('listed here')
+        })
+
+        it('keeps on the chart, with its readings and note, a round the TPR sheet does not print', async () => {
+          // The rounds were read before the 12:00 round was charted, the chart after: the TPR sheet prints what
+          // it read, and the chart keeps the one round it does not hold.
+          const noon = { id: 23, recorded_at: '2026-11-25 12:00', temperature_f: 100.4, pulse: 96, bp_systolic: 110, bp_diastolic: 70, resp_rate: 20, spo2: 97, blood_sugar: null, pain_score: null, notes: 'Sample chill, sponged', recorder: nandini }
+          answers = withNursing({ '/ipd/admissions/5/chart': { ...chart, vitals: [noon, morning, night] }, '/ipd/admissions/5/chart/rounds': withNight })
+          const root = await booklet('?parts=chart,tpr&from=2026-11-25&to=2026-11-25')
+          expect(sheetTitled(root, 'TPR and intake / output chart')!.textContent).not.toContain('Sample chill, sponged')
+          const chartSheet = sheetTitled(root, 'Inpatient chart')!
+          const table = sectionOf(chartSheet, 'Observations').querySelector('table')!
+          expect([...table.querySelectorAll('thead th')].map((th) => th.textContent)).toEqual(['Time', 'Temp °F', 'Pulse', 'BP', 'Resp', 'SpO₂', 'Sugar', 'Pain', 'Note', 'By'])
+          // That round with its readings and note; the 02:00 and 10:00 ones, on the TPR sheet, not printed twice.
+          expect([...table.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent))).toEqual([
+            ['25 Nov 2026 12:00 PM', '100.4', '96', '110/70', '20', '97', '', '', 'Sample chill, sponged', 'Sample Nandini'],
+          ])
+          expect(chartSheet.textContent).toContain('Temperature, pulse, BP, breathing and SpO₂ print on the TPR and intake / output chart. Rounds not on the TPR chart are listed here.')
+        })
+
+        it('keeps the pain, fall-risk, diabetic, IV and nurse notes pages to the days chosen, as before', async () => {
+          answers = withNursing()
+          const root = await booklet('?parts=pain,morse,diabetic,tpr,iv,nursing&from=2026-11-25&to=2026-11-25')
+          // The TPR sheet takes the fluid day of the 24th, which runs to 8 AM on the 25th, with the 25th's own.
+          expect(dayLines(sheetTitled(root, 'TPR and intake / output chart')!)).toEqual(['24 Nov 2026 · 9:00 AM to 8:00 AM 25 Nov', '25 Nov 2026 · 8:00 AM to 8:00 AM 26 Nov'])
+          // The other pages keep their own days: the pain scores of the 24th stay off, the fall-risk score, the sugar
+          // readings and the nurse note of the 25th print, and the IV chart only what ran on the 25th.
+          expect(sheetsOf(root).map((s) => s.querySelector('h2')?.textContent)).toEqual(['Fall risk assessment', 'Diabetic chart', 'TPR and intake / output chart', 'Intravenous fluid infusion chart', 'Nurse notes'])
+          expect(root.querySelector('.booklet-bar')?.textContent).toContain('Nothing on these days: pain assessment.')
+          expect([...sheetTitled(root, 'Fall risk assessment')!.querySelectorAll('.morse-log tbody tr.log-row')].map((tr) => tr.querySelector('td')?.textContent)).toEqual(['25 Nov 09:30after a fall'])
+          expect([...sheetTitled(root, 'Diabetic chart')!.querySelectorAll('.dm-log tbody tr.log-row')].map((tr) => [...tr.querySelectorAll('td')].slice(0, 2).map((td) => td.textContent))).toEqual([
+            ['25 Nov', '06:00'],
+            ['25 Nov', '22:00'],
+          ])
+          const ivSheet = sheetTitled(root, 'Intravenous fluid infusion chart')!
+          expect(ivSheet.querySelector('.iv-fluids')).toBeNull()
+          expect([...ivSheet.querySelectorAll('.iv-drugs tbody td')].map((td) => td.textContent).slice(0, 3)).toEqual(['25 Nov', 'Inj Sample Metronidazole 100 ml', '10:00 – running'])
+          expect([...sheetTitled(root, 'Nurse notes')!.querySelectorAll('.nn-log tbody tr.log-row')].map((tr) => tr.querySelector('td')?.textContent)).toEqual(['25 Nov 20:00'])
+        })
+
+        it('counts the pages of the fluid day it reaches back into, as the printer lays them out', async () => {
+          answers = withNursing()
+          const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+          // As in the count of the whole stay: whose sheet it is and its heading take 500 px, and each day of the
+          // log is 600 px under a 40 px heading, here as many days as the sheet shows.
+          const height = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+            const days = this.querySelectorAll('tbody.log-keep').length
+            const px = this.hasAttribute('data-sheet') ? 540 + 600 * days : this.matches('table.log-table') ? 40 + 600 * days : this.tagName === 'THEAD' ? 40 : this.matches('tbody.log-keep') ? 600 : 0
+            return { height: px } as DOMRect
+          })
+          const root = await booklet('?parts=tpr&from=2026-11-25&to=2026-11-25')
+          await wait(600)
+          // The day of the 24th and the 25th's: neither fits beside the other, so three pages.
+          expect(root.querySelector('.booklet-bar')?.textContent).toContain('About 3 A4 pages.')
+          expect(root.querySelectorAll('.tpr-log tbody.log-keep')).toHaveLength(2)
+          width.mockRestore()
+          height.mockRestore()
+        })
       })
 
       it('keeps a urine check on the chart, and says under its fluid days what their intake leaves out', async () => {

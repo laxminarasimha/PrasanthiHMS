@@ -288,8 +288,9 @@ export function IpdBookletPrint() {
   const painPrinted = pain !== null
   const sugarPrinted = sugar !== null
   const observations: ObservationsShown = !tprShown ? 'all' : painPrinted && sugarPrinted ? 'none' : painPrinted ? 'sugar' : sugarPrinted ? 'pain' : 'sugar_pain'
-  // The rounds the TPR sheet prints, by reading: the chart leaves it only these. A round of the first day chosen before
-  // 8 AM belongs to the fluid day before, which the sheet leaves out whole, so the chart keeps it with its readings.
+  // The rounds the TPR sheet prints, by reading: the chart leaves it only these, and keeps any other with its readings
+  // (one charted after the rounds were read). The sheet holds every round of the days chosen that its read found: a
+  // round of the first day before 8 AM prints there, with the whole fluid day it belongs to.
   const onTprSheet = new Set<number>(tpr && tprShown ? tpr.days.flatMap((day) => day.rows.flatMap((row) => (row.vital_id === null ? [] : [row.vital_id]))) : [])
   // One set of initials for the whole case sheet: a person reads the same on the medicine record, the TPR sheet and
   // the pain sheet, and each sheet's key names only those on it.

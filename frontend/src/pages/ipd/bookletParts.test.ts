@@ -324,13 +324,20 @@ describe('keeping the nursing pages to some days of the stay', () => {
     count: 4,
   }
 
-  it('keeps whole fluid days by their own date, both days of one date, so no day’s total is ever cut', () => {
+  it('keeps every whole fluid day that runs into the days chosen, midnight to midnight, both days of one date, so no day’s total is ever cut', () => {
     const kept = tprBetween(rounds, '2026-11-24', '2026-11-25')
     expect(kept.days.map((day) => day.from)).toEqual(['2026-11-24 02:00', '2026-11-24 08:00', '2026-11-25 08:00'])
-    // The rows from midnight to 8 AM of the 25th went with the day of the 24th, as on paper: the 25th alone is its own day.
-    expect(tprBetween(rounds, '2026-11-25', '2026-11-25').days.map((day) => day.from)).toEqual(['2026-11-25 08:00'])
-    // The pain scores go by their own day, a 7:30 AM score on the day it was scored.
+    // The rows from midnight to 8 AM of the 25th are on the day of the 24th, as on paper: printed from the 25th, that
+    // day comes too, whole, as the server sent it. The short first day, over at 8 AM on the 24th, does not.
+    const fromThe25th = tprBetween(rounds, '2026-11-25', '2026-11-25')
+    expect(fromThe25th.days.map((day) => day.from)).toEqual(['2026-11-24 08:00', '2026-11-25 08:00'])
+    expect(fromThe25th.days[0]).toBe(rounds.days[1])
+    // A day that starts after the last day chosen is left out: the 25th's starts at 8 AM on the 25th.
+    expect(tprBetween(rounds, '2026-11-24', '2026-11-24').days.map((day) => day.from)).toEqual(['2026-11-24 02:00', '2026-11-24 08:00'])
+    expect(tprBetween(rounds, '2026-11-26', '2026-11-26').days.map((day) => day.from)).toEqual(['2026-11-25 08:00', '2026-11-26 08:00'])
+    // The pain scores go by their own day, a 7:30 AM score on the day it was scored, whatever fluid days print.
     expect(kept.pain.map((row) => row.vital_id)).toEqual([1, 2])
+    expect(fromThe25th.pain.map((row) => row.vital_id)).toEqual([2])
     expect(painBetween(rounds.pain, '2026-11-26', '2026-11-26').map((row) => row.vital_id)).toEqual([3])
     // The answer as it came is left as it was.
     expect(rounds.days).toHaveLength(4)

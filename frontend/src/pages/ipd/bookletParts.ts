@@ -2,6 +2,7 @@ import type { Paper } from '../../printPaper'
 import type { Admission, AdmissionNote, DischargeSummary, LabOrder } from '../../types'
 import type { Chart } from './IpdChartPrint'
 import type { Mar } from './marTypes'
+import { fluidDayEnd, nextDate } from './nursingPrint'
 import type { InfusionRow, MorseScore, PainRow, Rounds, SugarRow } from './nursingTypes'
 
 /** The heading of a printed discharge summary: a summary not yet approved says so on paper. */
@@ -264,10 +265,11 @@ export function fluidDateOf(at: string, days: { date: string; from?: string }[])
 
 /**
  * The chart of the chosen days. An order is kept while it ran on any of them (started by the last day and not stopped
- * before the first), with only the doses given on those days. Intake and output are kept by whole fluid days, as the
- * TPR and intake / output chart keeps them, when the server names each day by its window (8 AM to 8 AM): the entries
- * printed are then always those the day totals printed add up. A server that does not, sends calendar days, and they
- * are kept by their own date.
+ * before the first), with only the doses given on those days. Intake and output are kept by whole fluid days dated on
+ * the chosen days, when the server names each day by its window (8 AM to 8 AM): the entries printed are then always
+ * those the day totals printed add up. A server that does not, sends calendar days, and they are kept by their own
+ * date. The TPR and intake / output chart also keeps the fluid day that holds the first day's early hours; while it
+ * prints, the chart leaves intake and output to it.
  */
 export function chartBetween(chart: Chart, from: string, to: string): Chart {
   const byWindow = chart.fluid_days.length > 0 && chart.fluid_days.every((d) => Boolean(d.from))
@@ -300,12 +302,18 @@ export function marBetween(mar: Mar, from: string, to: string): Mar {
 }
 
 /**
- * The TPR and intake / output chart of the chosen days: whole fluid days (8 AM to 8 AM), kept by their own date, so a
- * day's total is never cut. Its rows from midnight to 8 AM go with the day before, as on paper, and a fluid day that
- * started before the first day chosen is left out whole. The pain scores are kept by their own day.
+ * The TPR and intake / output chart of the chosen days: every fluid day (8 AM to 8 AM, the first from the admission)
+ * that runs into them, from midnight of the first day chosen to midnight after the last, printed whole, so a day is
+ * never cut and its total stays as the server sent it. A round of the first day before 8 AM belongs to the fluid day
+ * before, as on paper, which then prints with it. The pain scores are kept by their own day.
  */
 export function tprBetween(rounds: Rounds, from: string, to: string): Rounds {
-  return { ...rounds, days: rounds.days.filter((day) => day.date >= from && day.date <= to), pain: painBetween(rounds.pain, from, to) }
+  const opens = `${from} 00:00`
+  const closes = `${nextDate(to)} 00:00`
+  // A day runs from its start, left out, to the next start, kept (an entry at 8:00 AM closes the day ending then): it
+  // runs into the days chosen when it starts before the midnight after the last and ends at or after the first's.
+  const days = rounds.days.filter((day) => day.from < closes && fluidDayEnd(day.from, rounds.day_starts) >= opens)
+  return { ...rounds, days, pain: painBetween(rounds.pain, from, to) }
 }
 
 /** The pain scores recorded on the chosen days. */
