@@ -26,6 +26,8 @@ const KIND_LABEL: Record<string, string> = {
  */
 /** What the top bar's search box says, longest first: the first that fits the box is shown. */
 const TOP_BAR_PROMPTS = ['Patient, bill, medicine…', 'Patient, bill…', 'Search', 'Find'] as const
+/** The same on the front desk's screens, where the box finds patients only. */
+const DESK_PROMPTS = ['Find a patient: name, mobile or ID', 'Find a patient…', 'Patient…', 'Find'] as const
 
 export function PatientSearch({ onPick, placeholder, className = 'patient-search' }: { onPick?: (p: Patient) => void; placeholder?: string; className?: string }) {
   const navigate = useNavigate()
@@ -34,17 +36,20 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
   // On the pharmacy's billing screen the search is for whom the bill is for.
   const billing = !onPick && pathname === '/pharmacy'
   // The front desk's own screens: there a found patient is served, not read about. Its day list keeps its day and filters.
-  const atDesk = !onPick && !billing && Boolean(user?.can_front_desk) && (pathname === '/front-desk' || pathname.startsWith('/front-desk/'))
+  const onDesk = !onPick && !billing && (pathname === '/front-desk' || pathname.startsWith('/front-desk/'))
+  const atDesk = onDesk && Boolean(user?.can_front_desk)
   const desk = pathname === '/front-desk' ? { pathname, search } : '/front-desk'
   // Anyone who works the desk can add the person from the top bar's search, on any screen.
   const mayAdd = !onPick && !billing && Boolean(user?.can_front_desk)
   const [query, setQuery] = useState('')
   const [found, setFound] = useState<{ query: string; patients: Patient[] } | null>(null)
-  // The other things found, only in the top bar's own search (not on the counter, nor where a screen picks a patient).
-  const wide = !onPick && !billing
+  // The other things found (bills, lab orders, medicines, doctors, staff, reps), only in the top bar's own search: not on
+  // the counter, nor where a screen picks a patient, nor on the front desk's screens, where the desk looks for patients
+  // and nothing else (the owner, 2026-11-30).
+  const wide = !onPick && !billing && !onDesk
   // The top bar's box says what it finds in as many words as fit it: wide on a tablet, narrow on a laptop or a phone.
   const field = useRef<HTMLInputElement>(null)
-  const prompt = useFittingPrompt(field, TOP_BAR_PROMPTS)
+  const prompt = useFittingPrompt(field, onDesk ? DESK_PROMPTS : TOP_BAR_PROMPTS)
   const [others, setOthers] = useState<{ query: string; items: Found[] } | null>(null)
   const [doctor, setDoctor] = useState<number | null>(null)
   const [open, setOpen] = useState(false)
@@ -118,7 +123,7 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
       <input
         ref={field}
         type="search"
-        placeholder={placeholder ?? (billing ? 'Find a patient to bill' : wide ? prompt : 'Find a patient')}
+        placeholder={placeholder ?? (billing ? 'Find a patient to bill' : wide || onDesk ? prompt : 'Find a patient')}
         value={query}
         onFocus={() => {
           setOpen(true)
