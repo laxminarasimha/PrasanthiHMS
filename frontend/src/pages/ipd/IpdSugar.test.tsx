@@ -207,6 +207,23 @@ describe('the sugar round: the reading', () => {
     expect(screen.getByText('This patient is no longer admitted.')).toBeTruthy()
   })
 
+  it('reads the list again after a reading got no reply, keeping what was typed, and says to check it before saving again (W11)', async () => {
+    const saved: SugarRow = { at: '2026-11-29 06:00', vital_id: 9, grbs: 286, grbs_mark: null, urine_sugar: null, urine_ketones: null, by: A, insulin: [], removable: true }
+    let answer = sheet([])
+    show(chartOf(), () => Promise.resolve({ data: answer }))
+    const looks = () => get.mock.calls.filter((c) => c[0] === SUGAR).length
+    await waitFor(() => expect(looks()).toBe(1))
+    await typeGrbs('286')
+    // The reading went in; the reply was lost on the way back.
+    answer = sheet([saved])
+    post.mockRejectedValue({ message: 'Network Error' })
+    fireEvent.click(within(await form()).getByRole('button', { name: 'Save the reading' }))
+    expect(await screen.findByText(/ Check the list below before saving again\.$/)).toBeTruthy()
+    await waitFor(() => expect(looks()).toBe(2))
+    expect(await within(screen.getByRole('table')).findByText('286')).toBeTruthy()
+    expect((within(await form()).getByLabelText('GRBS (mg/dL)') as HTMLInputElement).value).toBe('286')
+  })
+
   it('asks before a typed reading is lost on leaving the part', async () => {
     show()
     await typeGrbs('286')

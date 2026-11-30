@@ -150,7 +150,15 @@ export function IpdSugar({ chart, url, offset, write, send, quiet, fromLink }: C
       return sendHere(() => api.post(`${url}/sugar`, sugarBody(typed)))
     })
     if (!sent) return
-    if (!sent.ok) return setErrors(sent.errors)
+    if (!sent.ok) {
+      if (sent.status !== null && sent.status < 500) return setErrors(sent.errors)
+      // No reply, or the server failing: the reading may be in. The list is read again and what was typed stays, so
+      // the nurse looks there before saving it a second time.
+      const said = (sent.errors._ ?? 'No reply came back from the server.').trim()
+      setErrors({ ...sent.errors, _: `${said}${/[.!?]$/.test(said) ? '' : '.'} Check the list below before saving again.` })
+      void readLog()
+      return
+    }
     clear()
     setNotice('Reading saved.')
     void readLog()
