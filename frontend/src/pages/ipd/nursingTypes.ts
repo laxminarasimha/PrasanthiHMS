@@ -462,6 +462,11 @@ export type WardNursing = {
   /** A fact that could not be worked out: "check by hand", never "nothing due". */
   failed: { vitals: boolean; fall_risk: boolean; handover: boolean }
 }
+/**
+ * What GET /ipd/ward adds beside the beds for the login reading it: the shift handovers ("YYYY-MM-DD HH:mm") of which it
+ * took any note, on any stay (one gone home since included). Left out when it could not be worked out.
+ */
+export type WardForViewer = { took?: string[] }
 
 /** GET /ipd/nursing-times; PUT the same (fluid_day_starts may only be sent as it is: fixed in this release). */
 export type NursingTimes = {

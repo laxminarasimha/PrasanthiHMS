@@ -56,7 +56,8 @@ final class WardNursing
 
     /**
      * The same facts, with the handover notes still to be taken as they were read (To do asks NursingTimes::toTake() of
-     * each, the rule the Taken button follows), and who gave or took each shift handover, by its time.
+     * each, the rule the Taken button follows), and who gave or took each shift handover, by its time, on any stay (one
+     * gone home since included).
      *
      * @param  Collection<int, Admission>  $admitted
      * @param  array<string, mixed>  $settings
@@ -92,7 +93,11 @@ final class WardNursing
             ];
         }
 
-        [$gave, $took] = $notes === null ? [[], []] : self::shiftHands($notes);
+        // Who gave and who took each shift handover, over every stay that may hold one still to be taken, those gone home
+        // since included: a nurse whose only note for 8 PM was on a patient who has left is still the one going off (or
+        // coming on), as the Taken button reckons it. Should that read fail, the admitted stays' own notes stand in.
+        [$gave, $took] = DoseSlots::safely(fn () => self::shiftHands(self::shiftNotes($now)), null)
+            ?? ($notes === null ? [[], []] : self::shiftHands($notes));
 
         return ['beds' => $beds, 'notes' => $notes === null ? collect() : $notes->keyBy('id'), 'gave' => $gave, 'took' => $took];
     }
@@ -402,6 +407,26 @@ final class WardNursing
             ->whereNotNull("{$t}.handover_for")->where("{$t}.handover_for", '>=', $now->subHours(self::TAKE_LOOK_HOURS)->format('Y-m-d H:i:s'))
             ->orderBy("{$t}.handover_for")->orderBy("{$t}.id")
             ->get(array_map(fn (string $c) => "{$t}.{$c}", ['id', 'admission_id', 'kind', 'noted_at', 'body', 'details', 'fell_at', 'created_by', 'updated_by', 'handover_for', 'handover_kind', 'handover_at', 'taken_by', 'taken_at', 'taken_mark']));
+    }
+
+    /**
+     * The shift handover notes of the last TAKE_LOOK_HOURS on every stay admitted now or gone home within them, for who
+     * gave and who took each (never what they say), in one query whatever the number of stays. The stays are named by a
+     * subquery, so the notes are found by their (stay, handover) index.
+     *
+     * @return Collection<int, AdmissionNote>
+     */
+    private static function shiftNotes(CarbonImmutable $now): Collection
+    {
+        $t = 'admission_notes';
+        $from = $now->subHours(self::TAKE_LOOK_HOURS)->format('Y-m-d H:i:s');
+
+        return AdmissionNote::query()
+            ->whereIn("{$t}.admission_id", fn ($stays) => $stays->select('admissions.id')->from('admissions')
+                ->where(fn ($q) => $q->where('admissions.status', 'admitted')->orWhere('admissions.discharged_at', '>=', $from)))
+            ->where("{$t}.kind", 'nursing')->whereNotNull("{$t}.handover_for")->where("{$t}.handover_for", '>=', $from)
+            ->where(fn (Builder $q) => $q->whereNull("{$t}.handover_kind")->orWhere("{$t}.handover_kind", 'shift'))
+            ->get(array_map(fn (string $c) => "{$t}.{$c}", ['handover_for', 'handover_kind', 'created_by', 'taken_by']));
     }
 
     /**

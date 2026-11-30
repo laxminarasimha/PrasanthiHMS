@@ -9,6 +9,7 @@ import { useKeptInAddress } from '../../rangeInAddress'
 import { clockOffset, roundClock, serverMs } from './chartClock'
 import { serverDay } from './marGrid'
 import type { Ward, WardBed } from './marTypes'
+import type { WardForViewer } from './nursingTypes'
 import { bedNow, groupsOf, handoverCount, handoverWords, tookFor, WARD_SHOWS, type BedNow, type WardShow } from './wardDue'
 
 /** How often the ward is read again while it is in view. */
@@ -35,7 +36,7 @@ export function IpdWard() {
   const [params] = useSearchParams()
   const [show, setShow] = useState<WardShow | ''>(() => shownIn(params.get('show')))
   useKeptInAddress({ show })
-  const [ward, setWard] = useState<Ward | null>(null)
+  const [ward, setWard] = useState<(Ward & WardForViewer) | null>(null)
   const [offset, setOffset] = useState(0)
   const [deviceNow, setDeviceNow] = useState(0)
   const [failed, setFailed] = useState<'denied' | 'lost' | null>(null)
@@ -46,7 +47,7 @@ export function IpdWard() {
     if (refused.current) return
     api
       // The Ward view says itself when it could not be brought up to date, so the app-wide notice leaves it out.
-      .get<Ward>('/ipd/ward', shownOnScreen)
+      .get<Ward & WardForViewer>('/ipd/ward', shownOnScreen)
       .then((res) => {
         // An answer this screen cannot read is not shown as an empty ward.
         if (!res.data || !Array.isArray(res.data.beds)) return
@@ -103,7 +104,9 @@ export function IpdWard() {
 
   const nowMs = deviceNow > 0 ? deviceNow + offset : serverMs(ward.now)
   const today = serverDay(nowMs)
-  const viewer = { userId: user?.id, took: tookFor(ward, user?.id) }
+  // The handovers this login took a note of, on any stay (one gone home since included), as the server reckons them for
+  // To do; read from the cards only when the answer does not say.
+  const viewer = { userId: user?.id, took: Array.isArray(ward.took) ? ward.took : tookFor(ward, user?.id) }
   const nows = new Map<number, BedNow>(ward.beds.map((bed) => [bed.admission_id, bedNow(bed, nowMs, today, viewer, show)]))
   const nowOf = (bed: WardBed) => nows.get(bed.admission_id) as BedNow
   const listedUnder = (s: WardShow) => ward.beds.filter((bed) => nowOf(bed).shows.indexOf(s) !== -1).length

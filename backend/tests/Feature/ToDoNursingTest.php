@@ -316,6 +316,43 @@ class ToDoNursingTest extends TestCase
         $this->assertNotNull($this->rowOf($this->line('handover_take', $this->other), $one));
     }
 
+    public function test_a_handover_given_or_taken_on_a_stay_gone_home_since_still_says_who_is_going_off_and_who_is_coming_on(): void
+    {
+        $home = $this->stay($this->bed('General Ward', '5'), 'Sample Gone Home');
+        $staying = $this->stay($this->bed('General Ward', '6'), 'Sample Staying');
+        $third = $this->stay($this->bed('General Ward', '8'), 'Sample Third');
+        $nurseC = User::factory()->create(['role' => 'nurse', 'name' => 'Sample Nurse C']);
+        $nurseD = User::factory()->create(['role' => 'nurse', 'name' => 'Sample Nurse D']);
+        // Marked as the endpoints mark them, the times as Carbon values.
+        $give = function (Admission $stay, User $by, string $at): AdmissionNote {
+            $this->travelTo($at);
+            $note = AdmissionNote::create(['admission_id' => $stay->id, 'kind' => 'nursing', 'noted_at' => $at, 'body' => 'Sample handover: settled, drip running.', 'created_by' => $by->id]);
+            $note->forceFill(['handover_for' => Carbon::parse('2026-11-29 20:00'), 'handover_kind' => 'shift', 'handover_at' => Carbon::parse($at)])->save();
+
+            return $note->fresh();
+        };
+        $mine = $give($home, $this->nurse, '2026-11-29 19:45');
+        $theirs = $give($staying, $nurseC, '2026-11-29 19:46');
+        $this->travelTo('2026-11-29 20:05');
+        $this->taken($mine, $this->other, '2026-11-29 20:05');
+        // Bed 5 goes home at 8:10 PM, its note given by Sample Nurse A and taken by Sample Nurse B.
+        $home->update(['status' => 'discharged', 'discharged_at' => '2026-11-29 20:10']);
+        $this->travelTo('2026-11-29 20:15');
+
+        // Sample Nurse A gave an 8 PM handover: she is going off duty, and is not asked to take bed 6's note, on To do,
+        // on the Ward card, or by the Taken button.
+        $this->assertNull($this->rowOf($this->line('handover_take'), $staying));
+        $this->assertSame([], collect($this->getJson('/api/ipd/ward')->assertOk()->json('beds'))->firstWhere('admission_id', $staying->id)['nursing']['to_take']);
+        $this->assertSame([], collect($this->getJson("/api/ipd/admissions/{$staying->id}/notes")->assertOk()->json())->firstWhere('id', $theirs->id)['handover_actions']);
+        // Sample Nurse B took an 8 PM note: she is coming on duty, and is not asked to write bed 8's; the Ward view says so.
+        $this->assertNull($this->rowOf($this->line('handover_write', $this->other), $third));
+        $this->assertSame(['2026-11-29 20:00'], $this->getJson('/api/ipd/ward')->assertOk()->json('took'));
+        // Anyone else is asked as before.
+        $this->assertNotNull($this->rowOf($this->line('handover_take', $nurseD), $staying));
+        $this->assertSame([], $this->getJson('/api/ipd/ward')->assertOk()->json('took'));
+        $this->assertNotNull($this->rowOf($this->line('handover_write', $nurseC), $third));
+    }
+
     public function test_a_note_marked_for_8_pm_is_still_to_take_after_the_times_change_at_7_55_pm(): void
     {
         $stay = $this->stay($this->bed('General Ward', '3'), 'Sample Patient');

@@ -366,7 +366,10 @@ export function bedNow(bed: WardBed, nowMs: number, today: string, viewer: WardV
   }
 }
 
-/** The shift handovers of which this person took any note, from every bed's handover now: they are not asked to write those. */
+/**
+ * The shift handovers of which this person took any note, from every bed's handover now: they are not asked to write
+ * those. Only a stand-in for the server's own list (`took`, which also counts a patient gone home since).
+ */
 export function tookFor(ward: Ward, userId: number | undefined): string[] {
   if (userId === undefined) return []
   const took: string[] = []
