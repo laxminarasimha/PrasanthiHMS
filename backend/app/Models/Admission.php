@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
     'branch_id', 'patient_id', 'doctor_id', 'payer_id', 'bed_id', 'admitted_at', 'discharged_at', 'status', 'reason',
     'auto_bed_charge', 'is_day_care', 'attendant_name', 'attendant_phone', 'aadhaar_no', 'gst_no', 'discharge_summary', 'discount', 'created_by', 'bill_approved_at', 'bill_approved_by', 'consultation_id',
     'attendant_relation', 'attendant_address', 'attendant_same_address', 'department', 'referred_by', 'referral_doctor_id', 'is_mlc',
+    'reopened_at', 'dm_item_id',
 ])]
 class Admission extends Model
 {
@@ -42,6 +43,9 @@ class Admission extends Model
             // Whether the attendant lives at the patient's address, as the desk answered it. Null until it is asked, never read as "yes".
             'attendant_same_address' => 'boolean',
             'papers_printed_at' => 'datetime:Y-m-d H:i', 'papers_signed_at' => 'datetime:Y-m-d H:i', 'papers_signed_hashes' => 'array',
+            // When the case was last reopened, by the server's clock; and the health-summary condition someone chose as
+            // the diabetes on the diabetic chart (a pointer to it, read live, never a copy).
+            'reopened_at' => 'datetime:Y-m-d H:i', 'dm_item_id' => 'integer',
         ];
     }
 
@@ -151,6 +155,15 @@ class Admission extends Model
     public function getDueAttribute(): float
     {
         return round($this->net - $this->paid, 2);
+    }
+
+    /**
+     * The stay's latest fall-risk score (Morse), by when it was scored. Read only through a query guarded by
+     * DoseSlots::safely(), never eagerly with the case: a missing table must lose only the pill, never the case.
+     */
+    public function fallRisk(): HasOne
+    {
+        return $this->hasOne(AdmissionScore::class)->ofMany(['scored_at' => 'max', 'id' => 'max'], fn ($query) => $query->where('scale', 'morse'));
     }
 
     /** Every bed of this stay, in order: where the patient was, from when, until when. */
