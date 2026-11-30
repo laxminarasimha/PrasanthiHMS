@@ -38,8 +38,10 @@ export type MarDose = {
   intake_id?: number | null
   /** The sugar reading an insulin dose was decided on. */
   vital_id?: number | null
-  /** By the ender, on the day the end was entered, with no intake row. */
+  /** By the ender, on the day the end was entered, with no intake row, or one the ender made that day (end_takes_intake). */
   end_removable?: boolean
+  /** Taking the end back takes its intake entry too (DELETE …/end with with_intake): asked first. */
+  end_takes_intake?: boolean
   /** Ended, not linked, the case open or the bottle ended by the discharge. */
   intake_addable?: boolean
 }

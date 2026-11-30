@@ -243,8 +243,10 @@ export type InfusionRow = {
   order_stopped?: { at: string; by: Who } | null
   /** This login may remove the start now. */
   removable: boolean
-  /** By the ender, on the day the end was entered, with no intake row. */
+  /** By the ender, on the day the end was entered, with no intake row, or one the ender made that day (end_takes_intake). */
   end_removable: boolean
+  /** Taking the end back takes its intake entry too (DELETE …/end with with_intake): asked first. */
+  end_takes_intake?: boolean
   /** Ended, not linked, the case open or the bottle ended by the discharge. */
   intake_addable: boolean
 }

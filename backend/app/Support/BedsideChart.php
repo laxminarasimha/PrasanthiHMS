@@ -118,7 +118,7 @@ final class BedsideChart
             : $query->orderByRaw('stopped_at is not null')->orderBy('kind', 'desc')->orderBy('id')->get();
 
         $doses = new Collection($orders->flatMap(fn (AdmissionOrder $order) => $order->doses->all())->all());
-        foreach (['ender:id,name', 'intake:id,admission_dose_id', 'rates.changer:id,name'] as $relation) {
+        foreach (['ender:id,name', 'intake:id,admission_dose_id,recorded_by,created_at', 'rates.changer:id,name'] as $relation) {
             DoseSlots::safely(fn () => $doses->load($relation), null);
         }
 

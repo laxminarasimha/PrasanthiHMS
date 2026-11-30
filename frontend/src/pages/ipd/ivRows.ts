@@ -258,7 +258,22 @@ export type Bottle = {
   volume_ml: number | null
   intake_id: number | null
   end_removable: boolean
+  /** Taking the end back takes its intake entry too: asked first, then said to the server (with_intake). */
+  end_takes_intake: boolean
   intake_addable: boolean
+}
+
+/**
+ * What is asked before an end is taken back: the end alone, or, when the intake entry made from the bottle goes with
+ * it (made by who entered the end, that day), "Its 1,500 ml is on the intake: take that off too?" (R2).
+ */
+export function takeBackQuestion(b: { volume_ml: number | null; end_takes_intake?: boolean }): { title: string; body: string; yes: string } {
+  if (!b.end_takes_intake) return { title: 'Take back this end?', body: 'The bottle reads as running again, and the volume written with its end goes with it. Only if it was recorded by mistake.', yes: 'Take back the end' }
+  return {
+    title: `${b.volume_ml !== null ? `Its ${b.volume_ml.toLocaleString('en-IN')} ml` : 'Its volume'} is on the intake: take that off too?`,
+    body: 'The end is taken back, and its entry comes off the TPR and I/O chart with it. The bottle reads as running again. Only if they were recorded by mistake.',
+    yes: 'Take back the end and the intake',
+  }
 }
 
 export function bottleFrom(orders: ChartOrder[], mar: Mar | null | undefined, doseId: number, rows: InfusionRow[] = [], open = true): Bottle | null {
@@ -277,6 +292,7 @@ export function bottleFrom(orders: ChartOrder[], mar: Mar | null | undefined, do
       volume_ml: entry.volume_ml ?? null,
       intake_id: entry.intake_id ?? null,
       end_removable: Boolean(entry.end_removable),
+      end_takes_intake: Boolean(entry.end_removable && entry.end_takes_intake),
       intake_addable: Boolean(entry.intake_addable),
     }
   }
@@ -294,6 +310,7 @@ export function bottleFrom(orders: ChartOrder[], mar: Mar | null | undefined, do
       volume_ml: row.volume_ml,
       intake_id: row.intake_id,
       end_removable: row.end_removable,
+      end_takes_intake: Boolean(row.end_removable && row.end_takes_intake),
       intake_addable: row.intake_addable,
     }
   }
@@ -311,6 +328,7 @@ export function bottleFrom(orders: ChartOrder[], mar: Mar | null | undefined, do
     volume_ml: d.volume_ml ?? null,
     intake_id: d.intake?.id ?? null,
     end_removable: false,
+    end_takes_intake: false,
     intake_addable: open && Boolean(d.ended_at) && !d.intake,
   }
 }

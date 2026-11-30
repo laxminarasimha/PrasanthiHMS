@@ -5,7 +5,7 @@ import { Popup } from '../../components/Popup'
 import { ask } from '../../questions'
 import { useSendOnce } from '../../sendOnce'
 import { addDays, inputValue, serverMs, serverStamp, shortDate, slotWord, stamp, whenAt } from './chartClock'
-import { bottleFrom, laterStartLine, notBefore, plainVolume, RATE_UNITS, rateOf, runningLine, startCells, startChoiceLabel, stoppedLine, typedWhileRunning, type Bottle, type RateUnit, type StartCell } from './ivRows'
+import { bottleFrom, laterStartLine, notBefore, plainVolume, RATE_UNITS, rateOf, runningLine, startCells, startChoiceLabel, stoppedLine, takeBackQuestion, typedWhileRunning, type Bottle, type RateUnit, type StartCell } from './ivRows'
 import { actionsFor, asNeededLine, cellOf, dayBox, entryLine, isBottle, lastGivenLine, orderLine, otherOrderLine, removeQuestion, serverDay, stateAt, timeBox, type BedsideChart, type DoseTarget, type Sent } from './marGrid'
 import type { DoseBody, Mar, MarAction, MarDose } from './marTypes'
 import { URINE_KETONES, URINE_SUGAR, type EndBody, type InfusionRow, type IntakeBody, type RateBody, type SugarMark, type UrineKetones, type UrineSugar } from './nursingTypes'
@@ -640,8 +640,9 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
                 Add to intake…
               </button>
             )}
+            {/* The intake entry the ender made from it that day goes with it, once asked (R2). */}
             {!running && b.end_removable && (
-              <button type="button" className="btn ghost" disabled={saving} onClick={() => void bottleWrite(`undo-${b.id}`, () => api.delete(`${url}/doses/${b.id}/end`), { title: 'Take back this end?', body: `The bottle reads as running again, and the volume written with its end goes with it. Only if it was recorded by mistake.`, yes: 'Take back the end' })}>
+              <button type="button" className="btn ghost" disabled={saving} onClick={() => void bottleWrite(`undo-${b.id}`, () => (b.end_takes_intake ? api.delete(`${url}/doses/${b.id}/end`, { data: { with_intake: true } }) : api.delete(`${url}/doses/${b.id}/end`)), takeBackQuestion(b))}>
                 {saving && pressed === `undo-${b.id}` ? 'Taking back…' : 'Take back the end'}
               </button>
             )}

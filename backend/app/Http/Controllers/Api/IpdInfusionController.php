@@ -121,23 +121,30 @@ class IpdInfusionController extends Controller
      * DELETE …/chart/doses/{dose}/end: an end recorded by mistake taken back, by who recorded it, on the day it was
      * entered (a bottle that ended at 11:50 PM, entered at 12:20 AM, is taken back that day), while nothing of it is on
      * the intake. As Finished, it may be done once the patient has gone home. The volume typed with it goes with it.
+     * Sent with with_intake, it also takes off the intake entry made from the bottle, when that person made it on the
+     * day the end was entered (asked first on the screen): the one slip put right together, also after discharge.
      */
     public function undo(Request $request, Admission $admission, AdmissionDose $dose): JsonResponse
     {
         ChartRules::mustChart($request);
         $order = $this->bottleOf($admission, $dose);
+        $withIntake = $request->boolean('with_intake');
         $what = null;
-        DB::transaction(function () use ($request, $order, $dose, $admission, &$what) {
+        DB::transaction(function () use ($request, $order, $dose, $admission, $withIntake, &$what) {
             $locked = $this->hold($dose);
             if ($locked->ended_at === null) {
                 throw ValidationException::withMessages(['entry' => 'This bottle has no end recorded.']);
             }
             ChartRules::mustBeOwnAndRecentAt($request, $locked->ended_entered_at, $locked->ended_by);
-            if (AdmissionFluid::where('admission_dose_id', $locked->id)->exists()) {
+            $intake = AdmissionFluid::where('admission_dose_id', $locked->id)->first();
+            if ($intake && ! ($withIntake && InfusionChart::intakeGoesWithEnd($intake->recorded_by, $intake->created_at, $locked->ended_by, $locked->ended_entered_at))) {
                 throw ValidationException::withMessages(['entry' => 'This bottle’s volume is on the intake: remove that intake entry on the TPR and I/O chart first.']);
             }
+            // The intake entry's own words are never written here: its kind and amount only.
+            $gone = $intake ? AdmissionFluid::whereKey($intake->id)->delete() : 0;
             $what = "IPD {$admission->ipd_no}: Took back a bottle’s end · {$order->title} · started {$locked->given_at->format('j M g:i A')} · end {$locked->ended_at->format('j M g:i A')}"
-                .($locked->volume_ml !== null ? " · {$locked->volume_ml} ml" : '');
+                .($locked->volume_ml !== null ? " · {$locked->volume_ml} ml" : '')
+                .($gone > 0 ? " · with its intake entry, {$intake->kind} {$intake->amount_ml} ml" : '');
             $locked->update(['ended_at' => null, 'ended_by' => null, 'ended_entered_at' => null, 'volume_ml' => null]);
         });
         AuditLog::record('ipd.infusion_end_removed', $admission->patient_id, $admission, $what);

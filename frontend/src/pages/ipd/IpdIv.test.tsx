@@ -422,6 +422,18 @@ describe('the log of every bottle', () => {
     await waitFor(() => expect(del).toHaveBeenCalledWith(`${URL}/doses/70/end`))
   })
 
+  it('takes back an end whose intake entry goes with it only once asked, and tells the server so (R2)', async () => {
+    const both = row({ ended_at: '2026-11-29 10:30', ended_by: A, volume_ml: 1500, intake_id: 31, removable: false, end_removable: true, end_takes_intake: true })
+    show(running('2026-11-29 11:00'), sheet([both]))
+    const table = await screen.findByRole('table')
+    fireEvent.click(within(table).getByRole('button', { name: 'Take back the end' }))
+    const question = await screen.findByRole('alertdialog', { name: 'Its 1,500 ml is on the intake: take that off too?' })
+    expect(document.activeElement).toBe(within(question).getByRole('button', { name: 'Keep it' }))
+    del.mockResolvedValue({ data: running('2026-11-29 11:01') })
+    fireEvent.click(within(question).getByRole('button', { name: 'Take back the end and the intake' }))
+    await waitFor(() => expect(del).toHaveBeenCalledWith(`${URL}/doses/70/end`, { data: { with_intake: true } }))
+  })
+
   it('shows a refused removal in the server’s words, and reads the log again', async () => {
     show(running(), sheet([row()]))
     const table = await screen.findByRole('table')

@@ -22,6 +22,7 @@ import {
   startChoiceLabel,
   stillRunningWords,
   stoppedLine,
+  takeBackQuestion,
   typedWhileRunning,
 } from './ivRows'
 import type { ChartDose, ChartFluid, ChartOrder } from './marGrid'
@@ -300,6 +301,22 @@ describe('a bottle as the window shows it', () => {
   it('takes the IV sheet’s row when the chart’s two days do not hold it', () => {
     const bottle = bottleFrom([order], null, 70, [row({ ended_at: '2026-11-29 10:30', volume_ml: 300, end_removable: true, intake_addable: true })])
     expect(bottle).toMatchObject({ id: 70, orderId: 1, ended_at: '2026-11-29 10:30', volume_ml: 300, end_removable: true, intake_addable: true })
+  })
+
+  it('says when taking the end back takes its intake entry too, from the chart’s entry or the sheet’s row, and asks it so (R2)', () => {
+    const entry: MarDose = { id: 70, given_at: '2026-11-29 06:05', status: 'given', remarks: null, dose_given: null, slot: '06:00', slot_on: '2026-11-29', placed: false, giver: A, given_by: 9, created_at: '2026-11-29 06:05', removable: false, rate: '100 ml/hr', rates: [], ended_at: '2026-11-29 10:30', ender: A, volume_ml: 1500, intake_id: 12, end_removable: true, end_takes_intake: true, intake_addable: false }
+    expect(bottleFrom([order], marOf({ '06:00': cell('2026-11-29 06:00', { state: 'done', doses: [entry] }) }), 70)?.end_takes_intake).toBe(true)
+    expect(bottleFrom([order], null, 70, [row({ ended_at: '2026-11-29 10:30', volume_ml: 1500, intake_id: 12, end_removable: true, end_takes_intake: true })])?.end_takes_intake).toBe(true)
+    expect(bottleFrom([order], null, 70, [row({ ended_at: '2026-11-29 10:30', end_removable: true })])?.end_takes_intake).toBe(false)
+    expect(bottleFrom([order], null, 70)?.end_takes_intake).toBe(false)
+
+    expect(takeBackQuestion({ volume_ml: 500 })).toEqual({ title: 'Take back this end?', body: 'The bottle reads as running again, and the volume written with its end goes with it. Only if it was recorded by mistake.', yes: 'Take back the end' })
+    expect(takeBackQuestion({ volume_ml: 1500, end_takes_intake: true })).toEqual({
+      title: 'Its 1,500 ml is on the intake: take that off too?',
+      body: 'The end is taken back, and its entry comes off the TPR and I/O chart with it. The bottle reads as running again. Only if they were recorded by mistake.',
+      yes: 'Take back the end and the intake',
+    })
+    expect(takeBackQuestion({ volume_ml: null, end_takes_intake: true }).title).toBe('Its volume is on the intake: take that off too?')
   })
 
   it('else reads the chart’s own list, offering nothing it cannot tell: no end taken back, the intake only while the stay is open', () => {

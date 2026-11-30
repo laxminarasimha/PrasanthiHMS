@@ -9,6 +9,8 @@ use App\Models\AdmissionFluid;
 use App\Models\AdmissionOrder;
 use App\Models\User;
 use App\Support\DoseSlots;
+use App\Support\InfusionChart;
+use Carbon\CarbonImmutable;
 use Tests\TestCase;
 
 /**
@@ -233,6 +235,30 @@ class DoseSlotsInfusionTest extends TestCase
         $closed = fn (string $discharged) => $this->cell($this->mar([$order], '2026-11-29', '2026-11-30', $this->stay('discharged', $discharged)), '2026-11-29', $order, '14:00')['doses'][0];
         $this->assertSame([true, false], [$closed('2026-11-30 00:10')['intake_addable'], $closed('2026-11-30 00:10')['removable']]);
         $this->assertFalse($closed('2026-11-29 23:00')['intake_addable']);
+    }
+
+    public function test_a_bottles_end_is_offered_back_with_the_intake_entry_its_ender_made_that_day_and_with_no_other(): void
+    {
+        $this->travelTo('2026-11-30 00:30');
+        $done = $this->bottle('2026-11-29 14:05', '14:00', '2026-11-29 23:50', ['given_by' => 7, 'created_at' => '2026-11-29 14:06', 'ended_by' => 7, 'ended_entered_at' => '2026-11-30 00:20', 'volume_ml' => 500]);
+        $order = $this->saline([$done]);
+        $entry = fn (int $viewer = 7) => $this->cell($this->mar([$order], '2026-11-29', '2026-11-30', null, $viewer), '2026-11-29', $order, '14:00')['doses'][0];
+        $intake = fn (int $by, string $made) => $done->setRelation('intake', (new AdmissionFluid)->forceFill(['id' => 40, 'admission_dose_id' => $done->id, 'recorded_by' => $by, 'created_at' => $made]));
+
+        // Put on the intake by the nurse who entered the end, as she entered it: offered back to her, the intake with it.
+        $intake(7, '2026-11-30 00:20:05');
+        $this->assertSame([40, true, true, false], [$entry()['intake_id'], $entry()['end_removable'], $entry()['end_takes_intake'], $entry()['removable']]);
+        $this->assertSame([false, false], [$entry(8)['end_removable'], $entry(8)['end_takes_intake']]);
+        // Put there by another nurse: the end stays with it.
+        $intake(8, '2026-11-30 00:25:00');
+        $this->assertSame([false, false], [$entry()['end_removable'], $entry()['end_takes_intake']]);
+        // Nothing on the intake: offered back alone.
+        $done->unsetRelation('intake');
+        $this->assertSame([true, false], [$entry()['end_removable'], $entry()['end_takes_intake']]);
+        // The rule itself: that person, on the day the end was entered.
+        $this->assertFalse(InfusionChart::intakeGoesWithEnd(7, CarbonImmutable::parse('2026-11-29 23:59'), 7, CarbonImmutable::parse('2026-11-30 00:20')));
+        $this->assertFalse(InfusionChart::intakeGoesWithEnd(null, CarbonImmutable::parse('2026-11-30 00:21'), 7, CarbonImmutable::parse('2026-11-30 00:20')));
+        $this->assertTrue(InfusionChart::intakeGoesWithEnd('7', CarbonImmutable::parse('2026-11-30 09:00'), 7, CarbonImmutable::parse('2026-11-30 00:20')));
     }
 
     public function test_the_check_before_another_bottle_names_the_one_running_of_this_order_or_of_the_same_fluid(): void
