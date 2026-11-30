@@ -11,6 +11,7 @@ import { AdmissionSheet, IpdAdmissionPagesPrint } from './AdmissionPagesPrint'
 import { sheetLanguage } from './bookletParts'
 import { IpdBookletPrint } from './IpdBookletPrint'
 import type { Mar, MarCell, MarDose } from './marTypes'
+import type { InfusionRow, IvSheet, Rounds, Scores, SugarSheet, TprRow } from './nursingTypes'
 
 let answers: Record<string, unknown> = {}
 const get = vi.fn((url: string) => (url in answers ? Promise.resolve({ data: answers[url] }) : Promise.reject(Object.assign(new Error(`No answer for ${url}`), { response: { status: 404 } }))))
@@ -457,6 +458,16 @@ async function open(path: string, route: string, element: ReactElement) {
 }
 /** What the page asked the server for, besides the hospital's heading, the print preferences and signature pictures. */
 const asked = () => get.mock.calls.map(([url]) => url).filter((url) => url !== '/clinic' && url !== '/billing-preferences' && !url.startsWith('/users/'))
+/**
+ * A part's tick on the case sheet's bar, found by its label: each later stage adds parts in the booklet's order, so
+ * a tick is never found by where it sits.
+ */
+const tickOf = (root: HTMLElement, label: string) => {
+  const found = [...root.querySelectorAll<HTMLElement>('.part-tick')].find((tick) => tick.querySelector('span')?.firstChild?.textContent === label)
+  if (!found) throw new Error(`No tick "${label}"`)
+  return found
+}
+const tickBox = (root: HTMLElement, label: string) => tickOf(root, label).querySelector('input') as HTMLInputElement
 const printed = () => window.dispatchEvent(new Event('beforeprint'))
 
 describe('the admission pages print', () => {
@@ -629,11 +640,15 @@ describe('the case sheet print', () => {
     const root = await booklet()
     expect(asked().sort()).toEqual(['/documents/7', '/forms/9', '/ipd/admissions/5', '/ipd/admissions/5/booklet', '/ipd/admissions/5/notes', '/lab/orders/11', '/lab/settings'])
     const ticks = [...root.querySelectorAll<HTMLInputElement>('.part-tick input')]
-    expect(ticks.map((t) => t.checked)).toEqual([true, true, true, false, false, false, true])
-    expect(ticks.map((t) => t.disabled)).toEqual([false, false, false, true, true, true, false])
-    expect(root.querySelector('.part-tick:nth-of-type(4)')?.textContent).toContain('For doctors and nurses')
+    // Every part this page knows of, in the booklet's order; the nursing pages, which this server's answer does not
+    // name, read as empty, never ticked.
+    expect(ticks).toHaveLength(13)
+    const ticked = ['Admission pages', 'Notes', 'Lab reports', 'Certificates, letters and forms']
+    expect(ticks.filter((t) => t.checked).map((t) => t.parentElement?.querySelector('span')?.firstChild?.textContent)).toEqual(ticked)
+    expect(ticks.filter((t) => !t.disabled).map((t) => t.parentElement?.querySelector('span')?.firstChild?.textContent)).toEqual(ticked)
+    expect(tickOf(root, 'Chart: observations, medicines, intake and output').textContent).toContain('For doctors and nurses')
     // The medicine record is read under the chart's own rule.
-    expect(root.querySelector('.part-tick:nth-of-type(6)')?.textContent).toBe('Medication administration recordFor doctors and nurses')
+    expect(tickOf(root, 'Medication administration record').textContent).toBe('Medication administration recordFor doctors and nurses')
 
     const sections = [...root.querySelectorAll('section[data-sheet]')]
     expect(sections.map((s) => s.querySelector('h2')?.textContent)).toEqual(['Admission booklet', 'Patient information record', 'General consent', 'Notes', 'Laboratory report', 'Medical certificate', 'Sample checklist'])
@@ -667,14 +682,13 @@ describe('the case sheet print', () => {
   it('reads a part when it is ticked, once, and keeps the choice in the address', async () => {
     answers = everything()
     const root = await booklet('?parts=admission')
-    const notesTick = root.querySelectorAll<HTMLInputElement>('.part-tick input')[1]
-    fireEvent.click(notesTick)
+    fireEvent.click(tickBox(root, 'Notes'))
     await settle()
     expect(address).toBe('/ipd/5/booklet?parts=admission%2Cnotes')
     expect(root.querySelectorAll('section[data-sheet]')).toHaveLength(4)
-    fireEvent.click(root.querySelectorAll<HTMLInputElement>('.part-tick input')[1])
+    fireEvent.click(tickBox(root, 'Notes'))
     await settle()
-    fireEvent.click(root.querySelectorAll<HTMLInputElement>('.part-tick input')[1])
+    fireEvent.click(tickBox(root, 'Notes'))
     await settle()
     expect(get.mock.calls.filter(([url]) => url === '/ipd/admissions/5/notes')).toHaveLength(1)
   })
@@ -755,7 +769,7 @@ describe('the case sheet print', () => {
       answers = withRecord({ '/ipd/admissions/5': admission({}, { allergies: 'Sample penicillin' }) })
       const root = await booklet()
       expect(get.mock.calls.filter(([url]) => url === '/ipd/admissions/5/chart/mar')).toHaveLength(1)
-      expect(root.querySelector('.part-tick:nth-of-type(6)')?.textContent).toBe('Medication administration record1 medicine')
+      expect(tickOf(root, 'Medication administration record').textContent).toBe('Medication administration record1 medicine')
       const sheets = sheetsOf(root)
       expect(sheets.map((s) => s.querySelector('h2')?.textContent).slice(4)).toEqual(['Laboratory report', 'Inpatient chart', 'Discharge summary', 'Medication administration record', 'Medical certificate', 'Sample checklist'])
       expect(sheets.map((s) => s.className).slice(5, 8)).toEqual(['chart-print new-sheet', 'new-sheet', 'mar-sheet new-sheet'])
@@ -817,7 +831,7 @@ describe('the case sheet print', () => {
       expect(chartSheet.textContent).toContain('Inj Sample Ceftriaxone')
       expect(chartSheet.textContent).toContain('Nil by mouth')
       expect(root.querySelector('.booklet-bar .form-error')?.textContent).toContain('Not loaded: medication administration record.')
-      expect(root.querySelector('.part-tick:nth-of-type(6)')?.textContent).toContain('Could not be loaded')
+      expect(tickOf(root, 'Medication administration record').textContent).toContain('Could not be loaded')
     })
 
     it('leaves the medicines on the chart when the record has nothing on the days chosen', async () => {
@@ -833,11 +847,376 @@ describe('the case sheet print', () => {
       delete older.mar
       answers = withRecord({ '/ipd/admissions/5/booklet': { ...readable, parts: older } })
       const root = await booklet()
-      const ticks = [...root.querySelectorAll<HTMLInputElement>('.part-tick input')]
-      expect(ticks).toHaveLength(7)
-      expect([ticks[5].checked, ticks[5].disabled]).toEqual([false, true])
+      expect(root.querySelectorAll('.part-tick input')).toHaveLength(13)
+      expect([tickBox(root, 'Medication administration record').checked, tickBox(root, 'Medication administration record').disabled]).toEqual([false, true])
       expect(asked()).not.toContain('/ipd/admissions/5/chart/mar')
       expect(sheetTitled(root, 'Inpatient chart')?.textContent).toContain('Inj Sample Ceftriaxone')
+    })
+
+    describe('and the nursing pages', () => {
+      const nandini = { id: 12, name: 'Sample Nandini' }
+      const nursingParts = {
+        ...readable.parts,
+        pain: { ready: true, readable: true, count: 1 },
+        morse: { ready: true, readable: true, count: 1 },
+        diabetic: { ready: true, readable: true, count: 2 },
+        tpr: { ready: true, readable: true, count: 3 },
+        iv: { ready: true, readable: true, count: 2 },
+        nursing: { ready: true, readable: true, count: 1 },
+      }
+      const totals = { iv: 500, oral_rt: 200, other_in: 0, intake: 700, output: 350, others: 0, out: 350, balance: 350 }
+      const tprRow = (at: string, over: Partial<TprRow> = {}): TprRow => ({ at, vital_id: null, bp: null, pulse: null, resp_rate: null, temperature_f: null, spo2: null, io: {}, other_in: 0, fluids: [], pain: null, notes: null, by: [nandini], late: false, entered_at: at, after_discharge: false, removable: false, ...over })
+      const rounds: Rounds = {
+        day_starts: '08:00',
+        columns: [],
+        days: [
+          {
+            date: '2026-11-24',
+            from: '2026-11-24 09:00',
+            to: '2026-11-25 08:00',
+            whole: false,
+            rows: [
+              tprRow('2026-11-24 10:00', { vital_id: 1, bp: '120/80', pulse: 88, resp_rate: 18, temperature_f: 99.1, spo2: 98, io: { iv: 500, oral_rt: 200 }, fluids: [{ id: 1, direction: 'in', kind: 'IV fluid', column: 'iv', amount_ml: 500, notes: null, dose_id: null }, { id: 2, direction: 'in', kind: 'Oral', column: 'oral_rt', amount_ml: 200, notes: null, dose_id: null }] }),
+              tprRow('2026-11-25 06:00', { io: { output: 350 }, fluids: [{ id: 3, direction: 'out', kind: 'Urine', column: 'output', amount_ml: 350, notes: null, dose_id: null }] }),
+            ],
+            totals,
+            not_counted: [{ dose_id: 41, order_id: 6, title: 'Sample NS 500 ml', why: 'not_added', at: '2026-11-24 15:00', volume_ml: 500 }],
+          },
+          { date: '2026-11-25', from: '2026-11-25 08:00', to: '2026-11-26 08:00', whole: true, rows: [tprRow('2026-11-25 10:00', { vital_id: 2, pulse: 84 })], totals: { ...totals, iv: 0, oral_rt: 0, intake: 0, output: 0, out: 0, balance: 0 }, not_counted: [] },
+        ],
+        pain: [
+          { vital_id: 1, at: '2026-11-24 10:00', scale: 'nrs', detail: null, score: 4, by: nandini, removable: false },
+          { vital_id: 3, at: '2026-11-24 14:00', scale: 'flacc', detail: { face: 1, legs: 1, activity: 0, cry: 1, consolability: 0 }, score: 3, by: nandini, removable: false },
+        ],
+        open: true,
+        now: '2026-11-29 09:00',
+        count: 3,
+      }
+      const scores: Scores = {
+        // The booklet's six risk factors, as the server defines them (AdmissionScore::MORSE).
+        scale: {
+          items: [
+            { key: 'falls', label: 'History of Falls', answers: [{ key: 'yes', label: 'Yes', points: 25 }, { key: 'no', label: 'No', points: 0 }] },
+            { key: 'secondary', label: 'Secondary Diagnosis', answers: [{ key: 'yes', label: 'Yes', points: 15 }, { key: 'no', label: 'No', points: 0 }] },
+            { key: 'aid', label: 'Ambulatory Aid', answers: [{ key: 'furniture', label: 'Furniture', points: 30 }, { key: 'crutches', label: 'Crutches/Cane/Walker', points: 15 }, { key: 'none', label: 'None / Bedrest / Wheel Chair', points: 0 }] },
+            { key: 'iv', label: 'IV / Heparin Lock', answers: [{ key: 'yes', label: 'Yes', points: 20 }, { key: 'no', label: 'No', points: 0 }] },
+            { key: 'gait', label: 'Gait / Transferring', answers: [{ key: 'impaired', label: 'Impaired', points: 20 }, { key: 'weak', label: 'Weak', points: 10 }, { key: 'normal', label: 'Normal / Bedrest / Immobile', points: 0 }] },
+            { key: 'mental', label: 'Mental Status', answers: [{ key: 'forgets', label: 'Forgets Limitations', points: 15 }, { key: 'oriented', label: 'Oriented to Own Ability', points: 0 }] },
+          ],
+          bands: [
+            { key: 'low', from: 0, to: 24, label: 'Low Risk' },
+            { key: 'moderate', from: 25, to: 44, label: 'Moderate Risk' },
+            { key: 'high', from: 45, to: null, label: 'High Risk' },
+          ],
+        },
+        scores: [
+          {
+            id: 1,
+            scored_at: '2026-11-25 09:30',
+            items: [
+              { key: 'falls', answer: 'yes', points: 25 },
+              { key: 'secondary', answer: 'no', points: 0 },
+              { key: 'aid', answer: 'none', points: 0 },
+              { key: 'iv', answer: 'no', points: 0 },
+              { key: 'gait', answer: 'impaired', points: 20 },
+              { key: 'mental', answer: 'oriented', points: 0 },
+            ],
+            total: 45,
+            band: 'high',
+            occasion: 'fall',
+            remarks: 'Sample bed rails up',
+            by: nurse,
+            removable: false,
+          },
+        ],
+        hints: {},
+        due: null,
+        open: true,
+        now: '2026-11-29 09:00',
+      }
+      const sugar: SugarSheet = {
+        dm: { since: { item_id: 4, title: 'Type 2 diabetes', since: '2018' }, home: [] },
+        rows: [
+          {
+            at: '2026-11-25 06:00',
+            vital_id: 5,
+            grbs: 286,
+            grbs_mark: null,
+            urine_sugar: '++',
+            urine_ketones: 'Nil',
+            by: nandini,
+            insulin: [{ dose_id: 51, order_id: 7, title: 'Inj Sample Actrapid', group: 'insulin', dose_given: '8 units', dose: null, route: 'SC', status: 'given', remarks: null, given_by: nurse, at: '2026-11-25 06:10', removable: false }],
+            removable: false,
+          },
+          { at: '2026-11-25 22:00', vital_id: 6, grbs: null, grbs_mark: 'HI', urine_sugar: null, urine_ketones: null, by: nurse, insulin: [], removable: true },
+        ],
+        open: true,
+        now: '2026-11-29 09:00',
+      }
+      const infusion = (dose_id: number, side: 'fluid' | 'drug', title: string, started_at: string, ended_at: string | null): InfusionRow => ({ dose_id, order_id: dose_id, title, dose: null, route: 'IV', instructions: null, side, started_at, started_by: nurse, rate: '100 ml/hr', rates: [], ended_at, ended_by: ended_at ? nandini : null, volume_ml: ended_at ? 500 : null, intake_id: null, remarks: null, removable: false, end_removable: false, intake_addable: false })
+      const iv: IvSheet = { rows: [infusion(41, 'fluid', 'Sample NS 500 ml', '2026-11-24 11:00', '2026-11-24 15:00'), infusion(42, 'drug', 'Inj Sample Metronidazole 100 ml', '2026-11-25 10:00', null)], open: true, now: '2026-11-29 09:00' }
+      const handover = { ...notes[0], handover_for: '2026-11-25 20:00', handover_kind: 'shift' as const, handover_at: '2026-11-25 20:00', taker: null, taken_at: null }
+      const sugarChart = { ...chart, vitals: [...chart.vitals, { id: 7, recorded_at: '2026-11-25 22:00', temperature_f: null, pulse: null, bp_systolic: null, bp_diastolic: null, resp_rate: null, spo2: null, blood_sugar: null, blood_sugar_mark: 'HI' as const, pain_score: null, notes: 'Sample meter HI', recorder: nurse }] }
+      const withNursing = (over: Record<string, unknown> = {}) =>
+        withRecord({
+          '/ipd/admissions/5/booklet': { ...readable, parts: nursingParts },
+          '/ipd/admissions/5/notes': [handover, notes[1]],
+          '/ipd/admissions/5/chart': sugarChart,
+          '/ipd/admissions/5/chart/rounds': rounds,
+          '/ipd/admissions/5/chart/scores': scores,
+          '/ipd/admissions/5/chart/sugar': sugar,
+          '/ipd/admissions/5/chart/iv': iv,
+          ...over,
+        })
+      const callsTo = (url: string) => get.mock.calls.filter(([asked]) => asked === url).length
+      /** The chart sheet's own section under this heading. */
+      const sectionOf = (sheet: HTMLElement, heading: string) => [...sheet.querySelectorAll('section h3')].find((h3) => h3.textContent === heading)?.parentElement as HTMLElement
+
+      it('reads each from where its screen reads it, once: the TPR and pain sheets one read of the rounds, the notes and nurse notes one of the notes', async () => {
+        answers = withNursing()
+        await booklet()
+        for (const url of ['rounds', 'scores', 'sugar', 'iv'].map((source) => `/ipd/admissions/5/chart/${source}`)) expect(callsTo(url)).toBe(1)
+        expect(callsTo('/ipd/admissions/5/notes')).toBe(1)
+      })
+
+      it('prints them in the booklet’s order: pain and fall risk on one sheet after the admission pages, the nurse’s pages after the chart', async () => {
+        answers = withNursing()
+        const root = await booklet()
+        expect(sheetsOf(root).map((s) => s.querySelector('h2')?.textContent)).toEqual([
+          'Admission booklet',
+          'Patient information record',
+          'General consent',
+          'Pain and fall risk assessment',
+          'Notes',
+          'Laboratory report',
+          'Inpatient chart',
+          'Diabetic chart',
+          'TPR and intake / output chart',
+          'Intravenous fluid infusion chart',
+          'Nurse notes',
+          'Discharge summary',
+          'Medication administration record',
+          'Medical certificate',
+          'Sample checklist',
+        ])
+        expect(sheetTitled(root, 'Pain and fall risk assessment')?.className).toBe('log-sheet pain-sheet morse-sheet new-sheet')
+        expect(tickOf(root, 'TPR and intake / output').textContent).toBe('TPR and intake / output3 entries')
+        expect(tickOf(root, 'Nurse notes and handover').textContent).toBe('Nurse notes and handover1 nursing note')
+      })
+
+      it('prints each nursing page with whose it is on every printed page, its rows dated, its names typed', async () => {
+        answers = withNursing()
+        const root = await booklet()
+        const tpr = sheetTitled(root, 'TPR and intake / output chart')!
+        expect(tpr.querySelector('.tpr-log th.log-whose')?.textContent).toBe('TPR and intake / output chart · Mr Sample Ravi Kumar · PH00012 · IP00005Initials key: SN2 = Sample Nandini')
+        expect([...tpr.querySelectorAll('.tpr-log thead tr:last-child th')].map((th) => th.textContent)).toEqual(['Date & Time', 'BPmmHg', 'PR/min', 'RR/min', 'Temp°F', 'SpO₂%', 'IVml', 'Oral / RTml', 'Total inmlTotal (IV+Oral/RT)', 'UrinemlOutput', 'Other outputmlTotal / Others'])
+        const first = tpr.querySelectorAll('.tpr-log tbody')[0]
+        expect(first.querySelector('tr.log-day')?.textContent).toBe('24 Nov 2026 · 9:00 AM to 8:00 AM 25 Nov')
+        expect([...first.querySelectorAll('tr.log-row')[0].querySelectorAll('td')].map((td) => td.textContent)).toEqual(['24 Nov 10:00 SN2', '120/80', '88', '18', '99.1', '98', '500', '200', '700', '', ''])
+        expect(first.querySelector('tr.log-total td')?.textContent).toBe('Total, 24 Nov 9:00 AM to 25 Nov 8:00 AM · in 700 · out 350 · balance +350 ml')
+        expect(first.querySelector('tr.log-total + tr.log-note')?.textContent).toBe('Not in this total: Sample NS 500 ml finished 3:00 PM, 500 ml, not added to intake.')
+        expect(tpr.querySelectorAll('.tpr-log tbody.log-keep')).toHaveLength(2)
+
+        const pain = sheetTitled(root, 'Pain and fall risk assessment')!
+        expect([...pain.querySelectorAll('.pain-nrs tbody td')].map((td) => td.textContent)).toEqual(['24 Nov 10:00', '4', 'Uncomfortable', 'SN2'])
+        expect(pain.querySelector('.morse-log tbody tr.log-row')?.textContent).toContain('High Risk')
+        // Each answer with the points it scored, as stored; what made it due in the time's cell; the nurse by name.
+        expect([...pain.querySelectorAll('.morse-log tbody tr.log-row td')].map((td) => td.textContent)).toEqual(['25 Nov 09:30after a fall', 'Yes25', 'No0', 'None / Bedrest / Wheel Chair0', 'No0', 'Impaired20', 'Oriented to Own Ability0', '45', 'High Risk', 'Sample Nurse'])
+        expect(pain.querySelector('.morse-log .morse-high')?.textContent).toBe('High Risk')
+        expect(pain.querySelector('.morse-log tr.log-note')?.textContent).toBe('Remarks: Sample bed rails up')
+        // Whose sheet it is prints once at its head, not again for the fall-risk half.
+        expect(pain.querySelectorAll('.receipt-meta')).toHaveLength(1)
+
+        const diabetic = sheetTitled(root, 'Diabetic chart')!
+        expect(diabetic.querySelector('.dm-since')?.textContent).toBe('DM since: Type 2 diabetes, since 2018From the health summary')
+        expect(diabetic.querySelectorAll('.dm-drugs tr.dm-blank')).toHaveLength(5)
+        expect([...diabetic.querySelectorAll('.dm-log tbody tr.log-row')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent))).toEqual([
+          // The insulin was given ten minutes after the reading it was recorded on: its own time prints under the dose.
+          ['25 Nov', '06:00', '++', 'Nil', '286', 'Inj Sample Actrapid', '8 unitsat 06:10', 'GRBS: Sample Nandini · SC · Sample Nurse'],
+          ['25 Nov', '22:00', '', '', 'HI', '', '', 'Sample Nurse'],
+        ])
+
+        const ivSheet = sheetTitled(root, 'Intravenous fluid infusion chart')!
+        expect([...ivSheet.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['IV fluids', 'IV medications'])
+        expect([...ivSheet.querySelectorAll('.iv-fluids tbody td')].map((td) => td.textContent)).toEqual(['24 Nov 11:00', 'Sample NS 500 ml', '100 ml/hr from 11:00 AM', 'Sample Nurse', '15:00 · Sample Nandini', '500 ml'])
+        expect([...ivSheet.querySelectorAll('.iv-drugs tbody td')].map((td) => td.textContent)).toEqual(['25 Nov', 'Inj Sample Metronidazole 100 ml', '10:00 – running', 'Sample Nurse', '100 ml/hr from 10:00 AM'])
+
+        const nurseNotes = sheetTitled(root, 'Nurse notes')!
+        expect([...nurseNotes.querySelectorAll('.nn-log thead tr:last-child th')].map((th) => th.textContent)).toEqual(['Date & Time', 'Nurse notes', 'Hand-over given', 'Hand-over taken'])
+        expect([...nurseNotes.querySelectorAll('.nn-log tbody td')].map((td) => td.textContent)).toEqual(['25 Nov 20:00', 'BP: 120/80 · Pulse (/min): 84Sample night note— Sample Nurse', 'Sample Nurse, 8:00 PMfor the 8 PM handover', 'Not marked taken'])
+      })
+
+      it('fits every log within the 182 mm the paper leaves, each column given its width by the print rules', async () => {
+        answers = withNursing()
+        const root = await booklet()
+        // Each rule ".booklet .<table> col.<column> { width: Nmm; }" of printSheets.css, read as the browser would match it.
+        const css = readFileSync(join(__dirname, '..', '..', 'printSheets.css'), 'utf8')
+        const widths = [...css.matchAll(/\.booklet \.([\w-]+) col\.([\w-]+) \{ width: ([\d.]+)mm; \}/g)].map((m) => ({ table: m[1], col: m[2], mm: Number(m[3]) }))
+        const logs = [...root.querySelectorAll<HTMLTableElement>('table.log-table')].filter((table) => table.querySelector('col'))
+        const sums = logs.map((table) => {
+          const cols = [...table.querySelectorAll('col')].map((col) => widths.find((w) => table.classList.contains(w.table) && col.classList.contains(w.col))?.mm)
+          expect(cols.every((mm) => mm !== undefined)).toBe(true)
+          return [[...table.classList].filter((name) => name !== 'log-table').join(' '), cols.reduce<number>((sum, mm) => sum + (mm ?? 0), 0)] as const
+        })
+        // Every log of the six pages: the FLACC and 0-10 logs and the FLACC scale, the Morse scale and log, the diabetic
+        // drugs and log, the TPR chart, both IV tables and the nurse notes.
+        expect(sums.map(([name]) => name).sort()).toEqual(['dm-drugs', 'dm-log', 'iv-log iv-drugs', 'iv-log iv-fluids', 'morse-legend', 'morse-log', 'nn-log', 'pain-legend', 'pain-log pain-flacc', 'pain-log pain-nrs', 'tpr-log'])
+        expect(sums.filter(([, mm]) => mm > 182)).toEqual([])
+        // Each uses the width the paper gives it, as the booklet's own pages do.
+        expect(sums.filter(([, mm]) => mm < 180)).toEqual([])
+      })
+
+      it('counts a log’s pages as the printer lays them out: its heading again on each page, and a day moved whole to the next', async () => {
+        answers = withNursing()
+        const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+        // Plain paper leaves about 1,047 px a page. Whose sheet it is and its heading take 500 px; the log's two days
+        // are 600 px each under a 40 px heading: 1,740 px in all, under two pages by height alone, but the first day
+        // does not fit beside the heading, and the second not beside the first.
+        const height = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+          const px = this.hasAttribute('data-sheet') ? 1740 : this.matches('table.log-table') ? 1240 : this.tagName === 'THEAD' ? 40 : this.matches('tbody.log-keep') ? 600 : 0
+          return { height: px } as DOMRect
+        })
+        const root = await booklet('?parts=tpr')
+        await wait(600)
+        expect(root.querySelector('.booklet-bar')?.textContent).toContain('About 3 A4 pages.')
+        width.mockRestore()
+        height.mockRestore()
+      })
+
+      it('prints a FLACC score item by item under the booklet’s FLACC scale, and its total as the server worked it out', async () => {
+        answers = withNursing()
+        const root = await booklet('?parts=pain')
+        const pain = sheetTitled(root, 'Pain assessment scale')!
+        expect([...pain.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Pain scale: 0–5 years (FLACC)', 'Pain scale: above 5 years (numeric rating, 0–10)'])
+        expect([...pain.querySelectorAll('.pain-legend:not(.pain-scale) tbody tr')].map((tr) => tr.querySelector('td')?.textContent)).toEqual(['Face', 'Legs', 'Activity', 'Cry', 'Consolability'])
+        expect([...pain.querySelectorAll('.pain-flacc tbody td')].map((td) => td.textContent)).toEqual(['24 Nov 14:00', '1', '1', '0', '1', '0', '3', 'SN'])
+      })
+
+      it('leaves to the TPR sheet the chart’s rounds, intake and output, and to the nurse notes the nursing notes, so nothing prints twice', async () => {
+        answers = withNursing()
+        const root = await booklet()
+        const chartSheet = sheetTitled(root, 'Inpatient chart')!
+        expect(chartSheet.textContent).toContain('Temperature, pulse, BP, breathing and SpO₂ print on the TPR and intake / output chart, the pain scores on the pain assessment and the sugar readings on the diabetic chart.')
+        expect(chartSheet.textContent).toContain('Every intake and output entry, and each fluid day’s total, print on the TPR and intake / output chart.')
+        expect(sectionOf(chartSheet, 'Observations').querySelectorAll('table')).toHaveLength(0)
+        // Its other orders stay, and its medicines go to the medicine record as before.
+        expect(chartSheet.textContent).toContain('Sample soft diet')
+        const notesSheet = sheetTitled(root, 'Notes')!
+        expect([...notesSheet.querySelectorAll('.print-note p:first-child')].map((p) => p.textContent)).toEqual(['10:00 AM · Clinical · Dr Sample Rao'])
+        expect(notesSheet.textContent).toContain('Nursing notes and handovers: see the nurse notes.')
+      })
+
+      it('keeps on the chart, beside the TPR sheet, the sugar readings and pain scores whose own sheets do not print', async () => {
+        answers = withNursing()
+        const root = await booklet('?parts=chart,tpr')
+        const chartSheet = sheetTitled(root, 'Inpatient chart')!
+        expect(chartSheet.textContent).toContain('Temperature, pulse, BP, breathing and SpO₂ print on the TPR and intake / output chart.')
+        const table = sectionOf(chartSheet, 'Observations').querySelector('table')!
+        expect([...table.querySelectorAll('thead th')].map((th) => th.textContent)).toEqual(['Time', 'Sugar', 'Pain', 'Note', 'By'])
+        expect([...table.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent))).toEqual([['25 Nov 2026 10:00 PM', 'HI', '', 'Sample meter HI', 'Sample Nurse']])
+        // With the diabetic chart ticked too, only the pain scores stay (none on these days): no table.
+        cleanup()
+        const both = await booklet('?parts=chart,tpr,diabetic')
+        expect(sectionOf(sheetTitled(both, 'Inpatient chart')!, 'Observations').querySelector('table')).toBeNull()
+        // With the pain scores printed on their own page, the chart keeps the sugar readings alone, and its line about
+        // the readings it could not hold names the page that prints them all.
+        cleanup()
+        answers = withNursing({ '/ipd/admissions/5/chart': { ...sugarChart, counts: { vitals: 412, fluids: 0 } } })
+        const sugarOnly = await booklet('?parts=chart,tpr,pain')
+        const kept = sectionOf(sheetTitled(sugarOnly, 'Inpatient chart')!, 'Observations')
+        expect([...kept.querySelectorAll('thead th')].map((th) => th.textContent)).toEqual(['Time', 'Sugar', 'Note', 'By'])
+        expect(kept.textContent).toContain('The latest 2 of the stay’s 412 observations were read for this chart: the case sheet’s diabetic chart prints them all.')
+      })
+
+      it('keeps a urine check on the chart, and says under its fluid days what their intake leaves out', async () => {
+        const urine = { id: 8, recorded_at: '2026-11-25 07:00', temperature_f: null, pulse: null, bp_systolic: null, bp_diastolic: null, resp_rate: null, spo2: null, blood_sugar: null, urine_sugar: '++', urine_ketones: 'Nil', pain_score: null, notes: null, recorder: nurse }
+        const fluid = { id: 1, recorded_at: '2026-11-25 06:00', direction: 'out' as const, kind: 'Urine', amount_ml: 350, notes: null, recorder: nandini }
+        const chartWithDays = {
+          ...sugarChart,
+          vitals: [...sugarChart.vitals, urine],
+          fluids: [fluid],
+          fluid_days: [{ date: '2026-11-24', in: 0, out: 350, balance: -350, from: '2026-11-24 09:00', to: '2026-11-25 08:00', whole: false, not_counted: [{ dose_id: 41, order_id: 6, title: 'Sample NS 500 ml', why: 'running' as const, at: '2026-11-24 15:00', volume_ml: null }] }],
+        }
+        answers = withNursing({ '/ipd/admissions/5/chart': chartWithDays })
+        const root = await booklet('?parts=chart')
+        const chartSheet = sheetTitled(root, 'Inpatient chart')!
+        const rows = [...sectionOf(chartSheet, 'Observations').querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent))
+        expect(rows.find((cells) => cells[0] === '25 Nov 2026 7:00 AM')?.[6]).toBe('Urine sugar ++ · ketones Nil')
+        const io = sectionOf(chartSheet, 'Intake and output')
+        expect(io.querySelector('tbody td')?.textContent).toBe('24 Nov, 9:00 AM to 8:00 AM 25 Nov')
+        expect(io.textContent).toContain('Not in these totals: 24 Nov, 9:00 AM to 8:00 AM 25 Nov: Sample NS 500 ml running since 3:00 PM, counted when finished.')
+        // Beside the TPR sheet with the diabetic chart not printed, the urine check is kept with the sugar readings.
+        cleanup()
+        const beside = await booklet('?parts=chart,tpr')
+        const keptRows = [...sectionOf(sheetTitled(beside, 'Inpatient chart')!, 'Observations').querySelectorAll('tbody tr')].map((tr) => tr.querySelector('td')?.textContent)
+        expect(keptRows).toEqual(['25 Nov 2026 7:00 AM', '25 Nov 2026 10:00 PM'])
+      })
+
+      it('keeps the chart as it always was when the TPR sheet does not print, and says what its latest readings leave out', async () => {
+        answers = withNursing({ '/ipd/admissions/5/chart': { ...sugarChart, counts: { vitals: 412, fluids: 0 } } })
+        const root = await booklet('?parts=chart')
+        const chartSheet = sheetTitled(root, 'Inpatient chart')!
+        expect([...sectionOf(chartSheet, 'Observations').querySelectorAll('thead th')].map((th) => th.textContent)).toEqual(['Time', 'Temp °F', 'Pulse', 'BP', 'Resp', 'SpO₂', 'Sugar', 'Pain', 'Note', 'By'])
+        expect(chartSheet.textContent).toContain('The latest 2 of the stay’s 412 observations were read for this chart: the case sheet’s TPR and intake / output chart prints them all.')
+        // The nursing pages' reads are never made for a part not ticked.
+        expect(asked()).not.toContain('/ipd/admissions/5/chart/rounds')
+      })
+
+      it('prints the pain scale and the fall-risk score each on its own sheet when only one of them prints', async () => {
+        answers = withNursing()
+        const root = await booklet('?parts=morse')
+        expect(sheetsOf(root).map((s) => [s.querySelector('h2')?.textContent, s.className])).toEqual([['Fall risk assessment', 'log-sheet morse-sheet']])
+        cleanup()
+        const pain = await booklet('?parts=pain')
+        expect(sheetsOf(pain).map((s) => [s.querySelector('h2')?.textContent, s.className])).toEqual([['Pain assessment scale', 'log-sheet pain-sheet']])
+        // Whose initials they are: on the pain sheet alone, Sample Nandini is the only SN.
+        expect(pain.querySelector('.pain-nrs th.log-whose')?.textContent).toBe('Pain assessment · Mr Sample Ravi Kumar · PH00012 · IP00005Initials key: SN = Sample Nandini')
+      })
+
+      it('gives each person one set of initials across the medicine record, the TPR sheet and the pain sheet', async () => {
+        answers = withNursing()
+        const root = await booklet()
+        // Sample Nurse (8) gave the medicines; Sample Nandini (12) charted the rounds: one SN, the other SN2, on every sheet.
+        expect(sheetTitled(root, 'Medication administration record')?.querySelector('.mar-key')?.textContent).toBe('Initials key: SN = Sample Nurse')
+        expect(sheetTitled(root, 'TPR and intake / output chart')?.querySelector('.log-key')?.textContent).toBe('Initials key: SN2 = Sample Nandini')
+        expect(sheetTitled(root, 'Pain and fall risk assessment')?.querySelector('.log-key')?.textContent).toBe('Initials key: SN2 = Sample Nandini')
+      })
+
+      it('says which ticked pages have nothing on the days chosen, TPR and IV in their own capitals', async () => {
+        answers = withNursing()
+        const root = await booklet('?parts=tpr,iv,morse,nursing&from=2026-11-27')
+        // The run started on the 25th has no end recorded: it is kept for these days, so the IV chart still prints it.
+        expect(sheetsOf(root).map((s) => s.querySelector('h2')?.textContent)).toEqual(['Intravenous fluid infusion chart'])
+        expect(root.querySelector('.booklet-bar')?.textContent).toContain('Nothing on these days: fall risk (Morse); TPR and intake / output; nurse notes and handover.')
+        cleanup()
+        answers = withNursing({ '/ipd/admissions/5/chart/iv': { ...iv, rows: iv.rows.slice(0, 1) } })
+        const quiet = await booklet('?parts=tpr,iv,morse,nursing&from=2026-11-27')
+        expect(quiet.querySelector('.booklet-bar')?.textContent).toContain('Nothing on these days: fall risk (Morse); TPR and intake / output; IV fluid infusion chart; nurse notes and handover.')
+        expect(quiet.querySelector('.booklet-bar')?.textContent).toContain('The TPR and intake / output chart keeps whole fluid days, 8 AM to 8 AM.')
+      })
+
+      it('prints the IV chart from a bottle that ran on the days chosen, though it started before them', async () => {
+        answers = withNursing()
+        const root = await booklet('?parts=iv&from=2026-11-27')
+        expect([...root.querySelectorAll('.iv-drugs tbody td')].map((td) => td.textContent).slice(0, 3)).toEqual(['25 Nov', 'Inj Sample Metronidazole 100 ml', '10:00 – running'])
+      })
+
+      it('never asks for a nursing page this login may not read, and says who they are for; the nurse notes stay open', async () => {
+        const closed = Object.fromEntries(Object.entries(nursingParts).map(([key, part]) => [key, ['pain', 'morse', 'diabetic', 'tpr', 'iv', 'chart', 'mar'].includes(key) ? { ...part, ready: false, readable: false, count: 0 } : part]))
+        answers = withNursing({ '/ipd/admissions/5/booklet': { ...readable, parts: closed } })
+        const root = await booklet()
+        for (const source of ['rounds', 'scores', 'sugar', 'iv', 'mar']) expect(asked()).not.toContain(`/ipd/admissions/5/chart/${source}`)
+        for (const label of ['Pain assessment', 'Fall risk (Morse)', 'Diabetic chart', 'TPR and intake / output', 'IV fluid infusion chart']) expect(tickOf(root, label).textContent).toBe(`${label}For doctors and nurses`)
+        expect(sheetTitled(root, 'Nurse notes')).toBeDefined()
+      })
+
+      it('says a nursing page could not be loaded, and still prints the others', async () => {
+        answers = Object.fromEntries(Object.entries(withNursing()).filter(([url]) => url !== '/ipd/admissions/5/chart/rounds'))
+        const root = await booklet('?parts=pain,tpr,iv')
+        expect(root.querySelector('.booklet-bar .form-error')?.textContent).toBe('Not loaded: pain assessment, TPR and intake / output. Close this tab and open the case sheet again.')
+        expect(tickOf(root, 'TPR and intake / output').textContent).toContain('Could not be loaded')
+        expect(sheetsOf(root).map((s) => s.querySelector('h2')?.textContent)).toEqual(['Intravenous fluid infusion chart'])
+      })
     })
   })
 })
@@ -847,7 +1226,45 @@ describe('the words of the new print files', () => {
   const TELUGU = new RegExp(`[${String.fromCharCode(0x0c00)}-${String.fromCharCode(0x0c7f)}]`)
 
   it('have no Telugu written by us: the hospital enters its own', () => {
-    const files = ['pages/ipd/AdmissionPagesPrint.tsx', 'pages/ipd/AdmissionPagesPrint.test.tsx', 'pages/ipd/IpdBookletPrint.tsx', 'pages/ipd/NotesSheet.tsx', 'pages/ipd/MarSheet.tsx', 'pages/ipd/marPrint.ts', 'pages/ipd/marPrint.test.ts', 'pages/ipd/bookletParts.ts', 'pages/ipd/bookletParts.test.ts', 'pages/ipd/noteWords.ts', 'pages/labReportPlan.ts', 'pages/printSplit.test.tsx', 'printSheets.css']
+    const files = [
+      'pages/ipd/AdmissionPagesPrint.tsx',
+      'pages/ipd/AdmissionPagesPrint.test.tsx',
+      'pages/ipd/IpdBookletPrint.tsx',
+      'pages/ipd/NotesSheet.tsx',
+      'pages/ipd/MarSheet.tsx',
+      'pages/ipd/marPrint.ts',
+      'pages/ipd/marPrint.test.ts',
+      'pages/ipd/bookletParts.ts',
+      'pages/ipd/bookletParts.test.ts',
+      'pages/ipd/noteWords.ts',
+      'pages/labReportPlan.ts',
+      'pages/printSplit.test.tsx',
+      'printSheets.css',
+      // The nursing pages (case sheet stage 3): the booklet has no Telugu on them.
+      'pages/ipd/IpdChartPrint.tsx',
+      'pages/ipd/CaseSheetMeta.tsx',
+      'pages/ipd/nursingPrint.ts',
+      'pages/ipd/nursingPrint.test.ts',
+      'pages/ipd/painScales.ts',
+      'pages/ipd/TprSheet.tsx',
+      'pages/ipd/tprPrint.ts',
+      'pages/ipd/tprPrint.test.ts',
+      'pages/ipd/PainSheet.tsx',
+      'pages/ipd/painPrint.ts',
+      'pages/ipd/painPrint.test.ts',
+      'pages/ipd/MorseSheet.tsx',
+      'pages/ipd/morsePrint.ts',
+      'pages/ipd/morsePrint.test.ts',
+      'pages/ipd/IvSheet.tsx',
+      'pages/ipd/ivPrint.ts',
+      'pages/ipd/ivPrint.test.ts',
+      'pages/ipd/SugarSheet.tsx',
+      'pages/ipd/sugarPrint.ts',
+      'pages/ipd/sugarPrint.test.ts',
+      'pages/ipd/NurseNotesSheet.tsx',
+      'pages/ipd/nurseNotesPrint.ts',
+      'pages/ipd/nurseNotesPrint.test.ts',
+    ]
     const telugu = files.filter((file) => TELUGU.test(readFileSync(join(__dirname, '..', '..', file), 'utf8')))
     expect(telugu).toEqual([])
   })

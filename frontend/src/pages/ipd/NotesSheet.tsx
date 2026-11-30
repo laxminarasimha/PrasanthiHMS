@@ -7,9 +7,11 @@ const at = (value: string) => `${longDate(value)} ${clock(value)}`
 /**
  * The notes of a stay on paper, for the case sheet: whose they are, then each day's clinical, nursing and operation
  * notes, oldest first, each with its time, kind and author, its boxes and its words. A note is never cut across pages.
+ * When the case sheet prints the nurse notes too (`nursingApart`), the nursing notes print there, with their
+ * handovers, and are left out here, so no note prints twice.
  */
-export function NotesBody({ a, notes }: { a: Admission; notes: AdmissionNote[] }) {
-  const oldestFirst = [...notes].sort((x, y) => x.noted_at.localeCompare(y.noted_at) || x.id - y.id)
+export function NotesBody({ a, notes, nursingApart = false }: { a: Admission; notes: AdmissionNote[]; nursingApart?: boolean }) {
+  const oldestFirst = [...notes].filter((n) => !nursingApart || n.kind !== 'nursing').sort((x, y) => x.noted_at.localeCompare(y.noted_at) || x.id - y.id)
   const days = [...new Set(oldestFirst.map((n) => n.noted_at.slice(0, 10)))]
 
   return (
@@ -31,6 +33,7 @@ export function NotesBody({ a, notes }: { a: Admission; notes: AdmissionNote[] }
         </div>
       </div>
 
+      {nursingApart && <p>Nursing notes and handovers: see the nurse notes.</p>}
       {days.length === 0 && <p>No notes written on these days.</p>}
       {days.map((day) => (
         <section key={day}>

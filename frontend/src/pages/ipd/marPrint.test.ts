@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dayLabel, marPrint, OTHER_NOTE, PLACED_NOTE } from './marPrint'
+import { dayLabel, initialsKey, initialsMap, marPrint, marRecorders, OTHER_NOTE, PLACED_NOTE, recorderKey, recorderOf } from './marPrint'
 import type { Mar, MarCell, MarDay, MarDose, MarOrder, MarRow, MarState } from './marTypes'
 
 // ---- Made-up answers, in the shapes the server sends ----
@@ -352,6 +352,75 @@ describe('the medication administration record on paper', () => {
     const plan = marPrint(record([order(1)], [day('2026-11-28', [row(1, { cells: { '12:00': cell('2026-11-28', '12:00', 'done', [tick('2026-11-28', '12:00', '2026-11-28 12:05')]) } })])]))
     expect(plan.columns).toEqual(['06:00', '10:00', '12:00', '14:00', '18:00', '22:00'])
     expect(boxAt(plan, 0, '12:00').marks.map((m) => m.time)).toEqual(['12:05'])
+  })
+
+  it('says a time held off while a bottle of its order ran was not asked because the bottle was still running, never that a dose was given', () => {
+    // TDS 06/14/22 IV fluid: the 09:00 bottle, filed in the 06:00 time, still ran at 14:00 (case sheet stage 3).
+    const fluid = order(9, { title: 'Sample NS 500 ml', dose: '500 ml', frequency: 'TDS', ticks: ['06:00', '14:00', '22:00'] })
+    const start = tick('2026-11-28', '06:00', '2026-11-28 09:00')
+    const plan = marPrint(
+      record(
+        [fluid],
+        [
+          day('2026-11-28', [
+            row(9, {
+              cells: {
+                '06:00': cell('2026-11-28', '06:00', 'done', [start]),
+                '14:00': cell('2026-11-28', '14:00', 'covered', [], { running: true, covered_by: { dose_id: start.id, at: start.given_at, slot: '06:00', slot_on: '2026-11-28' } }),
+                '22:00': cell('2026-11-28', '22:00', 'missed'),
+              },
+            }),
+          ]),
+          day('2026-11-29', [row(9, { cells: { '06:00': cell('2026-11-29', '06:00', 'covered', [], { running: true, covered_by: { dose_id: start.id, at: start.given_at, slot: '06:00', slot_on: '2026-11-28' } }) } })]),
+        ],
+      ),
+    )
+    expect(boxAt(plan, 0, '06:00').marks.map((m) => `${m.initials} ${m.time}`)).toEqual(['SN 09:00'])
+    expect(boxAt(plan, 0, '14:00')).toEqual({ none: false, marks: [], see: 1 })
+    expect(boxAt(plan, 1, '06:00')).toEqual({ none: false, marks: [], see: 2 })
+    expect(plan.notes).toEqual([
+      { n: 1, text: '14:00 not asked: the bottle started 9:00 AM was still running.' },
+      { n: 2, text: '06:00 not asked: the bottle started 28 Nov 9:00 AM was still running.' },
+    ])
+    // A time asked as usual, with nothing recorded, is left blank as before.
+    expect(boxAt(plan, 0, '22:00')).toEqual({ none: false, marks: [], see: null })
+    // A running time with no dose named still says it was a bottle.
+    const unnamed = marPrint(record([fluid], [day('2026-11-28', [row(9, { cells: { '14:00': cell('2026-11-28', '14:00', 'covered', [], { running: true }) } })])]))
+    expect(unnamed.notes).toEqual([{ n: 1, text: '14:00 not asked: a bottle was still running.' }])
+  })
+
+  it('takes the case sheet’s initials, so one person reads the same on every sheet, and keys only those on this record', () => {
+    // On the TPR sheet both recorded, so Sample Nandini (12) is SN2 there; on the record only she gave a dose.
+    const labels = initialsMap([recorderOf(nurse), recorderOf(nandini), { id: null, name: null }])
+    const plan = marPrint(record([order(1)], [day('2026-11-28', [row(1, { cells: { '10:00': cell('2026-11-28', '10:00', 'done', [tick('2026-11-28', '10:00', '2026-11-28 10:00', { giver: nandini, given_by: nandini.id })]) } })])]), labels)
+    expect(boxAt(plan, 0, '10:00').marks.map((m) => m.initials)).toEqual(['SN2'])
+    expect(plan.key).toEqual([{ initials: 'SN2', name: 'Sample Nandini' }])
+    // Alone, the record tells apart only those on it, as it always has.
+    expect(marPrint(record([order(1)], [day('2026-11-28', [row(1, { cells: { '10:00': cell('2026-11-28', '10:00', 'done', [tick('2026-11-28', '10:00', '2026-11-28 10:00', { giver: nandini, given_by: nandini.id })]) } })])])).key).toEqual([{ initials: 'SN', name: 'Sample Nandini' }])
+  })
+
+  it('works out one set of initials for everyone on the sheets printed, by staff number, and names whom it knows only by number', () => {
+    const labels = initialsMap([{ id: 12, name: null }, { id: 12, name: 'Sample Nandini' }, recorderOf(nurse), recorderOf(doctor), recorderOf(undefined, 30), { id: null, name: null }])
+    expect([...labels.entries()].sort()).toEqual([
+      ['none', '?2'],
+      ['u12', 'SN2'],
+      ['u2', 'SR'],
+      ['u30', '?'],
+      ['u8', 'SN'],
+    ])
+    expect(recorderKey(recorderOf(undefined, null))).toBe('none')
+    expect(initialsKey([recorderOf(nandini), recorderOf(nurse), recorderOf(nandini)], labels)).toEqual([
+      { initials: 'SN', name: 'Sample Nurse' },
+      { initials: 'SN2', name: 'Sample Nandini' },
+    ])
+    // Everyone who recorded on the record's days: in each box, the STAT box and the PRN and other lanes.
+    const stat = order(2, { timing: 'stat', ticks: [], ticks_from: null })
+    const people = marRecorders(record([order(1), stat], [day('2026-11-28', [row(1, { cells: { '10:00': cell('2026-11-28', '10:00', 'done', [tick('2026-11-28', '10:00', '2026-11-28 10:00')]) }, prn: [dose('2026-11-28 12:00', { giver: doctor, given_by: doctor.id })] }), row(2, { stat: cell('2026-11-28', 'STAT', 'done', [tick('2026-11-28', 'STAT', '2026-11-28 09:00', { giver: null, given_by: 30 })]) })])]))
+    expect(people).toEqual([
+      { id: 8, name: 'Sample Nurse' },
+      { id: 2, name: 'Dr Sample Rao' },
+      { id: 30, name: null },
+    ])
   })
 
   it('leaves out a day with no medicine on it, and writes days the short way', () => {

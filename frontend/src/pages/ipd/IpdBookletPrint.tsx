@@ -12,15 +12,72 @@ import { FormBody } from '../FormPrint'
 import { LabReportBody } from '../LabReportPrint'
 import { labReportPlan } from '../labReportPlan'
 import { AdmissionNotice, AdmissionSheet } from './AdmissionPagesPrint'
-import { admissionSheets, chartBetween, chosenParts, dayOf, labBetween, marBetween, notesBetween, PART_LABEL, PART_ORDER, sheetLanguage, sheetTitle, sheetsFor, summaryTitle, withEveryPart, type BookletContents, type PartKey } from './bookletParts'
-import { ChartBody, type Chart } from './IpdChartPrint'
+import {
+  admissionSheets,
+  CHART_RULE_PARTS,
+  chartBetween,
+  chosenParts,
+  dayOf,
+  ivBetween,
+  labBetween,
+  marBetween,
+  morseBetween,
+  notesBetween,
+  nursingBetween,
+  painBetween,
+  PART_LABEL,
+  PART_ORDER,
+  PART_WORDS,
+  sheetLanguage,
+  sheetTitle,
+  sheetsFor,
+  sheetsForGroups,
+  sugarBetween,
+  summaryTitle,
+  tprBetween,
+  withEveryPart,
+  type BookletContents,
+  type PartKey,
+} from './bookletParts'
+import { ChartBody, type Chart, type ObservationsShown } from './IpdChartPrint'
 import { SummaryBody } from './IpdSummaryPrint'
+import { IvBody } from './IvSheet'
 import { MarBody } from './MarSheet'
+import { initialsMap, marRecorders, type Recorder } from './marPrint'
 import type { Mar } from './marTypes'
+import { MorseBody } from './MorseSheet'
 import { NotesBody } from './NotesSheet'
+import { NurseNotesBody } from './NurseNotesSheet'
+import { cappedOf, observationsKept, startWords } from './nursingPrint'
+import type { IvSheet, Rounds, Scores, SugarSheet } from './nursingTypes'
+import { painRecorders } from './painPrint'
+import { PainBody } from './PainSheet'
+import { DiabeticBody } from './SugarSheet'
+import { TprBody } from './TprSheet'
+import { tprRecorders } from './tprPrint'
 
 /** The parts that are fetched when they are first ticked: the admission pages come with the case itself. */
 type Fetched = Exclude<PartKey, 'admission'>
+/**
+ * Where each part is read from, each in its own place as its screen reads it. Parts printed from one read share it,
+ * and it is asked for once: the TPR sheet and the pain sheet from the rounds, the notes and the nurse notes from the
+ * notes.
+ */
+type Source = 'notes' | 'summary' | 'chart' | 'mar' | 'lab' | 'papers' | 'rounds' | 'iv' | 'sugar' | 'scores'
+const SOURCE_OF: Record<Fetched, Source> = {
+  pain: 'rounds',
+  morse: 'scores',
+  notes: 'notes',
+  lab: 'lab',
+  chart: 'chart',
+  diabetic: 'sugar',
+  tpr: 'rounds',
+  iv: 'iv',
+  nursing: 'notes',
+  summary: 'summary',
+  mar: 'mar',
+  papers: 'papers',
+}
 type Loaded = {
   notes?: AdmissionNote[]
   summary?: DischargeSummary
@@ -28,6 +85,10 @@ type Loaded = {
   lab?: { settings: LabSettings; orders: LabOrder[] }
   mar?: Mar
   papers?: { documents: PrintedDocument[]; forms: FormRecord[] }
+  rounds?: Rounds
+  iv?: IvSheet
+  sugar?: SugarSheet
+  scores?: Scores
 }
 /** One sheet of the print: its heading (and the heading's language), what goes under it, and the class its printed rules hang on. */
 type Sheet = { key: string; title: string; lang?: 'en' | 'te'; className?: string; lab?: LabSettings; body: ReactNode }
@@ -36,9 +97,10 @@ const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? on
 
 /**
  * The case sheet: the parts of the booklet the system holds so far, printed one after another in the booklet's order,
- * from one page. Each part is ticked or not, and the notes, the chart, the medicine record and the lab reports can be
+ * from one page. Each part is ticked or not, and every part but the admission pages, the summary and the papers can be
  * kept to some days of the stay; both stay in the address. Each part is read where it always is, and only when it is
- * ticked, so a part this login may not read is never asked for. It never opens the print dialog by itself.
+ * ticked, so a part this login may not read is never asked for; parts printed from one read ask for it once. It never
+ * opens the print dialog by itself.
  */
 export function IpdBookletPrint() {
   const { id } = useParams()
@@ -46,12 +108,12 @@ export function IpdBookletPrint() {
   const [params, setParams] = useSearchParams()
   const paper = usePrintPaper()
   const root = useRef<HTMLDivElement>(null)
-  const asked = useRef(new Set<Fetched>())
+  const asked = useRef(new Set<Source>())
   const [contents, setContents] = useState<BookletContents | null>(null)
   const [a, setA] = useState<Admission | null>(null)
   const [error, setError] = useState('')
   const [loaded, setLoaded] = useState<Loaded>({})
-  const [failed, setFailed] = useState<Fetched[]>([])
+  const [failed, setFailed] = useState<Source[]>([])
   const [pages, setPages] = useState<number | null>(null)
 
   useEffect(() => {
@@ -72,21 +134,30 @@ export function IpdBookletPrint() {
 
   useEffect(() => {
     if (!contents) return
-    const wanted = chosenKey.split(',')
+    const wanted = new Set(
+      chosenKey
+        .split(',')
+        .filter((key): key is Fetched => key !== '' && key !== 'admission')
+        .map((key) => SOURCE_OF[key]),
+    )
     const base = `/ipd/admissions/${id}`
-    const once = <K extends Fetched>(key: K, ask: () => Promise<Loaded[K]>) => {
-      if (!wanted.includes(key) || asked.current.has(key)) return
-      asked.current.add(key)
+    const once = <K extends Source>(source: K, ask: () => Promise<Loaded[K]>) => {
+      if (!wanted.has(source) || asked.current.has(source)) return
+      asked.current.add(source)
       ask().then(
-        (data) => setLoaded((was) => ({ ...was, [key]: data }) as Loaded),
-        () => setFailed((was) => [...was, key]),
+        (data) => setLoaded((was) => ({ ...was, [source]: data }) as Loaded),
+        () => setFailed((was) => [...was, source]),
       )
     }
     once('notes', () => api.get<AdmissionNote[]>(`${base}/notes`).then((res) => res.data))
     once('summary', () => api.get<DischargeSummary>(`${base}/summary`).then((res) => res.data))
     once('chart', () => api.get<Chart>(`${base}/chart`).then((res) => res.data))
-    // The whole stay's record, read once; the days chosen are kept on this page, as for the other parts.
+    // The whole stay's records, each read once; the days chosen are kept on this page, as for the other parts.
     once('mar', () => api.get<Mar>(`${base}/chart/mar`).then((res) => res.data))
+    once('rounds', () => api.get<Rounds>(`${base}/chart/rounds`).then((res) => res.data))
+    once('scores', () => api.get<Scores>(`${base}/chart/scores`).then((res) => res.data))
+    once('sugar', () => api.get<SugarSheet>(`${base}/chart/sugar`).then((res) => res.data))
+    once('iv', () => api.get<IvSheet>(`${base}/chart/iv`).then((res) => res.data))
     once('lab', () =>
       Promise.all([api.get<LabSettings>('/lab/settings'), ...contents.parts.lab.orders.map((order) => api.get<LabOrder>(`/lab/orders/${order}`))]).then(([settings, ...orders]) => ({
         settings: settings.data as LabSettings,
@@ -115,8 +186,21 @@ export function IpdBookletPrint() {
         return
       }
       let total = 0
+      const height = (node: Element) => node.getBoundingClientRect().height
       element.querySelectorAll<HTMLElement>('[data-sheet]').forEach((sheet) => {
-        total += sheetsFor(sheet.getBoundingClientRect().height, { letterhead, top, bottom })
+        // A nursing page's ruled logs are counted as the printer lays them out: their heading rows again on every page,
+        // and each day (or nurse note) kept whole where it fits.
+        const logs = [...sheet.querySelectorAll<HTMLTableElement>('table.log-table')]
+        if (logs.length === 0) {
+          total += sheetsFor(height(sheet), { letterhead, top, bottom })
+          return
+        }
+        const measured = logs.map((table) => ({
+          head: table.tHead ? height(table.tHead) : 0,
+          groups: [...table.tBodies].flatMap((body) => (body.classList.contains('log-keep') ? [height(body)] : [...body.rows].map(height))),
+        }))
+        const inLogs = logs.reduce((sum, table) => sum + height(table), 0)
+        total += sheetsForGroups(height(sheet) - inLogs, measured, { letterhead, top, bottom })
       })
       // A lab report that starts each department or test on a page of its own.
       setPages(total + element.querySelectorAll('[data-sheet] section.new-page').length)
@@ -138,23 +222,36 @@ export function IpdBookletPrint() {
       { replace: true },
     )
   const tick = (key: PartKey, on: boolean) => change('parts', PART_ORDER.filter((k) => (k === key ? on : chosen.includes(k))).join(','))
+  const failedPart = (key: PartKey) => key !== 'admission' && failed.includes(SOURCE_OF[key])
 
   const status = (key: PartKey): string => {
     const part = contents.parts[key]
-    if (!part.readable) return key === 'chart' || key === 'mar' ? 'For doctors and nurses' : 'Your login cannot see these'
-    if (key !== 'admission' && failed.includes(key)) return 'Could not be loaded'
+    if (!part.readable) return CHART_RULE_PARTS.includes(key) ? 'For doctors and nurses' : 'Your login cannot see these'
+    if (failedPart(key)) return 'Could not be loaded'
     switch (key) {
       case 'admission': {
         const papers = a.papers
         if (!papers) return 'Cover and information record'
         return [papers.declaration ? `Declaration ${papers.declaration.doc_no}` : 'Declaration not recorded yet', papers.general ? `general consent ${papers.general.doc_no}` : 'general consent not issued yet'].join(' · ')
       }
+      case 'pain':
+        return part.ready ? count(contents.parts.pain.count, 'pain score') : 'None recorded yet'
+      case 'morse':
+        return part.ready ? count(contents.parts.morse.count, 'assessment') : 'None recorded yet'
       case 'notes':
         return part.ready ? count(contents.parts.notes.count, 'note') : 'None written yet'
       case 'lab':
         return part.ready ? count(contents.parts.lab.orders.length, 'lab order') : 'No tests in this stay'
       case 'chart':
         return part.ready ? count(contents.parts.chart.count, 'entry', 'entries') : 'Nothing charted yet'
+      case 'diabetic':
+        return part.ready ? count(contents.parts.diabetic.count, 'entry', 'entries') : 'No sugar readings yet'
+      case 'tpr':
+        return part.ready ? count(contents.parts.tpr.count, 'entry', 'entries') : 'Nothing charted yet'
+      case 'iv':
+        return part.ready ? count(contents.parts.iv.count, 'bottle or run', 'bottles and runs') : 'No infusions recorded'
+      case 'nursing':
+        return part.ready ? count(contents.parts.nursing.count, 'nursing note') : 'None written yet'
       case 'summary':
         return !part.ready ? 'Not written yet' : contents.parts.summary.approved ? 'Approved' : 'Draft, not yet approved'
       case 'mar':
@@ -166,53 +263,150 @@ export function IpdBookletPrint() {
     }
   }
 
+  // What each part has on the days chosen, once it has come, worked out before any sheet is built: a part may leave
+  // to another sheet what that sheet prints, so no fact is printed twice, and none is lost.
+  const has = (key: PartKey) => chosen.includes(key)
+  // The medicine record: while it prints, the chart leaves its medicines to it; if it could not be read, or has nothing
+  // on these days, the chart lists them as before.
+  const mar = has('mar') && loaded.mar ? marBetween(loaded.mar, from, to) : null
+  const marShown = mar !== null && mar.days.some((day) => day.rows.length > 0)
+  // The TPR and intake / output chart, whole fluid days: while it prints, the chart leaves the rounds to it.
+  const rounds = loaded.rounds
+  const tpr = has('tpr') && rounds ? tprBetween(rounds, from, to) : null
+  const tprShown = tpr !== null && tpr.days.some((day) => day.rows.length > 0)
+  const pain = has('pain') && rounds ? painBetween(rounds.pain, from, to) : null
+  const painShown = pain !== null && pain.length > 0
+  const morse = has('morse') && loaded.scores ? morseBetween(loaded.scores.scores, from, to) : null
+  const morseShown = morse !== null && morse.length > 0
+  const sugar = has('diabetic') && loaded.sugar ? sugarBetween(loaded.sugar.rows, from, to) : null
+  const sugarShown = sugar !== null && sugar.length > 0
+  const iv = has('iv') && loaded.iv ? ivBetween(loaded.iv.rows, from, to) : null
+  const nursing = has('nursing') && loaded.notes ? nursingBetween(loaded.notes, from, to) : null
+  const nursingShown = nursing !== null && nursing.length > 0
+  // Beside the TPR sheet, the chart keeps the sugar readings and pain scores whose own sheet is not printed with it
+  // (not ticked, or not read): those sheets print every one of the days chosen.
+  const painPrinted = pain !== null
+  const sugarPrinted = sugar !== null
+  const observations: ObservationsShown = !tprShown ? 'all' : painPrinted && sugarPrinted ? 'none' : painPrinted ? 'sugar' : sugarPrinted ? 'pain' : 'sugar_pain'
+  // One set of initials for the whole case sheet: a person reads the same on the medicine record, the TPR sheet and
+  // the pain sheet, and each sheet's key names only those on it.
+  const recorders: Recorder[] = []
+  if (mar && marShown) recorders.push(...marRecorders(mar))
+  if (tpr && tprShown) recorders.push(...tprRecorders(tpr.days))
+  if (pain && painShown) recorders.push(...painRecorders(pain))
+  const labels = initialsMap(recorders)
+
   const sheets: Sheet[] = []
   const held: string[] = []
   // Parts ticked with nothing in them on the days chosen: no sheet is printed for them.
-  const nothing: string[] = []
-  // The medicine record of the days chosen, once it has come. While it prints, the chart leaves its medicines to it, so
-  // no dose is printed twice; if it could not be read, or has nothing on these days, the chart lists them as before.
-  const mar = chosen.includes('mar') && loaded.mar ? marBetween(loaded.mar, from, to) : null
-  const marShown = mar !== null && mar.days.some((day) => day.rows.length > 0)
-  if (chosen.includes('admission')) {
-    for (const sheet of admissionSheets(a)) sheets.push({ key: `admission-${sheet}`, title: sheetTitle(sheet, a), lang: sheetLanguage(sheet, a), className: 'admission-sheet', body: <AdmissionSheet sheet={sheet} a={a} /> })
-  }
-  if (chosen.includes('notes') && loaded.notes) {
-    const shown = notesBetween(loaded.notes, from, to)
-    if (shown.length > 0) sheets.push({ key: 'notes', title: 'Notes', body: <NotesBody a={a} notes={shown} /> })
-    else nothing.push(PART_LABEL.notes)
-  }
-  if (chosen.includes('lab') && loaded.lab) {
-    const { settings } = loaded.lab
-    const orders = labBetween(loaded.lab.orders, from, to)
-    if (orders.length === 0) nothing.push(PART_LABEL.lab)
-    for (const order of orders) {
-      const plan = labReportPlan([order], settings)
-      if (plan.canPrint) {
-        sheets.push({ key: `lab-${order.id}`, title: 'Laboratory report', className: 'lab-report', lab: settings, body: <LabReportBody plan={plan} settings={settings} tabular={settings.tabular_print} /> })
-      } else {
-        held.push(`${order.order_no}: left out, ${plan.unpaid ? 'its bill is not paid yet' : settings.approval_required ? 'no test approved yet' : 'no test reported yet'}`)
+  const nothing: PartKey[] = []
+  const morseBody = (meta: boolean) => loaded.scores && morse && <MorseBody a={a} scale={loaded.scores.scale} scores={morse} meta={meta} />
+  // Each part's sheets, built in the booklet's order by walking PART_ORDER, so the order never follows the code's.
+  const build: Record<PartKey, () => void> = {
+    admission: () => {
+      for (const sheet of admissionSheets(a)) sheets.push({ key: `admission-${sheet}`, title: sheetTitle(sheet, a), lang: sheetLanguage(sheet, a), className: 'admission-sheet', body: <AdmissionSheet sheet={sheet} a={a} /> })
+    },
+    // The pain scale and the fall-risk score share one sheet when both print, as on the booklet's page.
+    pain: () => {
+      if (pain === null) return
+      if (!painShown) nothing.push('pain')
+      else if (morseShown)
+        sheets.push({
+          key: 'pain-morse',
+          title: 'Pain and fall risk assessment',
+          className: 'log-sheet pain-sheet morse-sheet',
+          body: (
+            <>
+              <PainBody a={a} rows={pain} labels={labels} />
+              {morseBody(false)}
+            </>
+          ),
+        })
+      else sheets.push({ key: 'pain', title: 'Pain assessment scale', className: 'log-sheet pain-sheet', body: <PainBody a={a} rows={pain} labels={labels} /> })
+    },
+    morse: () => {
+      if (morse === null) return
+      if (!morseShown) nothing.push('morse')
+      else if (!painShown) sheets.push({ key: 'morse', title: 'Fall risk assessment', className: 'log-sheet morse-sheet', body: morseBody(true) })
+    },
+    notes: () => {
+      if (!loaded.notes) return
+      const shown = notesBetween(loaded.notes, from, to)
+      // While the nurse notes print, the nursing notes are theirs: none printed twice, and no "nothing" said for them.
+      const kept = nursingShown ? shown.filter((note) => note.kind !== 'nursing') : shown
+      if (kept.length > 0) sheets.push({ key: 'notes', title: 'Notes', body: <NotesBody a={a} notes={shown} nursingApart={nursingShown} /> })
+      else if (shown.length === 0) nothing.push('notes')
+    },
+    lab: () => {
+      if (!loaded.lab) return
+      const { settings } = loaded.lab
+      const orders = labBetween(loaded.lab.orders, from, to)
+      if (orders.length === 0) nothing.push('lab')
+      for (const order of orders) {
+        const plan = labReportPlan([order], settings)
+        if (plan.canPrint) {
+          sheets.push({ key: `lab-${order.id}`, title: 'Laboratory report', className: 'lab-report', lab: settings, body: <LabReportBody plan={plan} settings={settings} tabular={settings.tabular_print} /> })
+        } else {
+          held.push(`${order.order_no}: left out, ${plan.unpaid ? 'its bill is not paid yet' : settings.approval_required ? 'no test approved yet' : 'no test reported yet'}`)
+        }
       }
-    }
+    },
+    chart: () => {
+      if (!loaded.chart) return
+      const chart = chartBetween(loaded.chart, from, to)
+      const orders = marShown ? chart.orders.filter((o) => o.kind !== 'medicine') : chart.orders
+      // What will print: the readings kept, the graphs (drawn from two readings on), the orders and, without the TPR
+      // sheet, the intake and output.
+      const readings = observationsKept(chart.vitals, observations).length + (chart.vitals.length >= 2 ? 1 : 0)
+      if (readings + orders.length + (tprShown ? 0 : chart.fluids.length) > 0)
+        sheets.push({ key: 'chart', title: 'Inpatient chart', className: 'chart-print', body: <ChartBody a={a} chart={chart} medicines={!marShown} observations={observations} fluids={!tprShown} capped={cappedOf(loaded.chart, from)} /> })
+      else nothing.push('chart')
+    },
+    diabetic: () => {
+      if (sugar === null || !loaded.sugar) return
+      if (sugarShown) sheets.push({ key: 'diabetic', title: 'Diabetic chart', className: 'log-sheet dm-sheet', body: <DiabeticBody a={a} dm={loaded.sugar.dm} rows={sugar} /> })
+      else nothing.push('diabetic')
+    },
+    tpr: () => {
+      if (tpr === null || !rounds) return
+      const lastFrom = rounds.days.reduce<string | null>((was, day) => (was === null || day.from > was ? day.from : was), null)
+      if (tprShown)
+        sheets.push({
+          key: 'tpr',
+          title: 'TPR and intake / output chart',
+          className: 'log-sheet tpr-sheet',
+          body: <TprBody a={a} days={tpr.days} options={{ labels, open: rounds.open, dayStarts: rounds.day_starts, lastFrom, dischargedAt: a.discharged_at }} />,
+        })
+      else nothing.push('tpr')
+    },
+    iv: () => {
+      if (iv === null || !loaded.iv) return
+      if (iv.length > 0) sheets.push({ key: 'iv', title: 'Intravenous fluid infusion chart', className: 'log-sheet iv-sheet', body: <IvBody a={a} rows={iv} open={loaded.iv.open} /> })
+      else nothing.push('iv')
+    },
+    nursing: () => {
+      if (nursing === null) return
+      if (nursingShown) sheets.push({ key: 'nursing', title: 'Nurse notes', className: 'log-sheet nn-sheet', body: <NurseNotesBody a={a} notes={nursing} /> })
+      else nothing.push('nursing')
+    },
+    summary: () => {
+      if (loaded.summary?.id) sheets.push({ key: 'summary', title: summaryTitle(loaded.summary), body: <SummaryBody a={a} s={loaded.summary} /> })
+    },
+    mar: () => {
+      if (!mar) return
+      if (marShown) sheets.push({ key: 'mar', title: 'Medication administration record', className: 'mar-sheet', body: <MarBody a={a} mar={mar} labels={labels} /> })
+      else nothing.push('mar')
+    },
+    papers: () => {
+      if (!loaded.papers) return
+      for (const doc of loaded.papers.documents) sheets.push({ key: `document-${doc.id}`, title: doc.title, className: 'letter', body: <DocumentBody doc={doc} /> })
+      for (const record of loaded.papers.forms) sheets.push({ key: `form-${record.id}`, title: record.name, body: <FormBody record={record} /> })
+    },
   }
-  if (chosen.includes('chart') && loaded.chart) {
-    const chart = chartBetween(loaded.chart, from, to)
-    const orders = marShown ? chart.orders.filter((o) => o.kind !== 'medicine') : chart.orders
-    if (chart.vitals.length + orders.length + chart.fluids.length > 0) sheets.push({ key: 'chart', title: 'Inpatient chart', className: 'chart-print', body: <ChartBody a={a} chart={chart} medicines={!marShown} /> })
-    else nothing.push(PART_LABEL.chart)
-  }
-  if (chosen.includes('summary') && loaded.summary?.id) {
-    sheets.push({ key: 'summary', title: summaryTitle(loaded.summary), body: <SummaryBody a={a} s={loaded.summary} /> })
-  }
-  if (mar) {
-    if (marShown) sheets.push({ key: 'mar', title: 'Medication administration record', className: 'mar-sheet', body: <MarBody a={a} mar={mar} /> })
-    else nothing.push(PART_LABEL.mar)
-  }
-  if (chosen.includes('papers') && loaded.papers) {
-    for (const doc of loaded.papers.documents) sheets.push({ key: `document-${doc.id}`, title: doc.title, className: 'letter', body: <DocumentBody doc={doc} /> })
-    for (const record of loaded.papers.forms) sheets.push({ key: `form-${record.id}`, title: record.name, body: <FormBody record={record} /> })
-  }
-  const waiting = chosen.filter((key): key is Fetched => key !== 'admission' && !loaded[key] && !failed.includes(key))
+  for (const key of PART_ORDER) if (has(key)) build[key]()
+  const waiting = chosen.filter((key): key is Fetched => key !== 'admission' && !loaded[SOURCE_OF[key]] && !failedPart(key))
+  const notLoaded = chosen.filter(failedPart)
+  const fluidDay = startWords(rounds?.day_starts ?? '08:00')
 
   return (
     <div ref={root} className={`receipt prescription booklet${paper.letterhead ? ' on-letterhead-paper' : ''}`}>
@@ -240,9 +434,11 @@ export function IpdBookletPrint() {
             <span className="field-label">To</span>
             <input type="date" value={to} min={contents.stay.from} max={contents.stay.to} onChange={(e) => change('to', e.target.value)} />
           </label>
-          <span className="muted small">The days apply to the notes, the chart, the medicine record and the lab reports.</span>
+          <span className="muted small">
+            The days apply to every part but the admission pages, the summary and the papers. The TPR and intake / output chart keeps whole fluid days, {fluidDay} to {fluidDay}.
+          </span>
         </div>
-        {nothing.length > 0 && <p className="muted small">Nothing on these days: {nothing.map((label) => label.toLowerCase()).join('; ')}.</p>}
+        {nothing.length > 0 && <p className="muted small">Nothing on these days: {nothing.map((key) => PART_WORDS[key]).join('; ')}.</p>}
         {held.length > 0 && (
           <ul className="small">
             {held.map((line) => (
@@ -251,9 +447,9 @@ export function IpdBookletPrint() {
           </ul>
         )}
         <p className="muted small">
-          {waiting.length > 0 ? `Still loading: ${waiting.map((key) => PART_LABEL[key].toLowerCase()).join(', ')}.` : pages === null ? 'Page count shows on a wider screen.' : `About ${count(pages, 'A4 page')}.`}
+          {waiting.length > 0 ? `Still loading: ${waiting.map((key) => PART_WORDS[key]).join(', ')}.` : pages === null ? 'Page count shows on a wider screen.' : `About ${count(pages, 'A4 page')}.`}
         </p>
-        {failed.length > 0 && <p className="form-error">Not loaded: {failed.map((key) => PART_LABEL[key].toLowerCase()).join(', ')}. Close this tab and open the case sheet again.</p>}
+        {notLoaded.length > 0 && <p className="form-error">Not loaded: {notLoaded.map((key) => PART_WORDS[key]).join(', ')}. Close this tab and open the case sheet again.</p>}
       </div>
       {chosen.includes('admission') && <AdmissionNotice a={a} printsItself={false} />}
       <PaperBar paper={paper} />
