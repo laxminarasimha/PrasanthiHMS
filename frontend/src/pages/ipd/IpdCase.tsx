@@ -25,6 +25,8 @@ import { AdmissionPapersCard } from './AdmissionPapersCard'
 import { personWithRelation } from './admissionPapers'
 import { chartsIpd } from '../../access'
 import { CASE_KEYS, caseTabsFor, caseViewOf, usualCaseTab, usualChartPart, type CaseTab } from './caseTabs'
+import { ask } from '../../questions'
+import { useSendOnce } from '../../sendOnce'
 
 const CLOSE_OPTIONS = ['discharged', 'lama', 'dama', 'absconded', 'died'].map((s) => ({
   value: s,
@@ -55,7 +57,7 @@ export function IpdCase() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   /** True while something is being saved, so the money buttons cannot be pressed a second time meanwhile. */
-  const [busy, setBusy] = useState(false)
+  const [busy, once] = useSendOnce()
   const [reopening, setReopening] = useState('')
   const [leftAt, setLeftAt] = useState<{ at: string; reason: string } | null>(null)
   const [charge, setCharge] = useState({ ipd_service_id: '', description: '', charged_on: today(), quantity: '1', unit_price: '', discount: '', remarks: '' })
@@ -122,21 +124,22 @@ export function IpdCase() {
   const unbilledUpTo = unbilled.filter((c) => !billUpTo || c.charged_on <= billUpTo)
   const canEdit = Boolean(user?.can_ipd)
 
-  // Sends one change, then shows the updated case or the reason it was refused.
-  const run = async (request: Promise<{ data: Admission }>, done?: string) => {
-    setNotice('')
-    setBusy(true)
-    try {
-      apply((await request).data)
-      if (done) setNotice(done)
-      return true
-    } catch (err) {
-      setError(Object.values(fieldErrors(err))[0])
-      return false
-    } finally {
-      setBusy(false)
-    }
-  }
+  // Sends one change, then shows the updated case or the reason it was refused. One at a time: while a change is on
+  // its way the buttons show it, and a second press (a double click on Record payment, Enter twice) sends nothing.
+  const run = async (request: () => Promise<{ data: Admission }>, done?: string) =>
+    (await once(async () => {
+      setNotice('')
+      try {
+        apply((await request()).data)
+        if (done) setNotice(done)
+        return true
+      } catch (err) {
+        setError(Object.values(fieldErrors(err))[0])
+        return false
+      }
+    })) ?? false
+  /** Who the case is, under each question asked about it. */
+  const whose = `${admission.patient.name} · ${admission.ipd_no}`
 
   /** Typing a service's name picks it and fills its rate; anything else is a charge described by hand. */
   const pickCharge = (text: string) => {
@@ -147,7 +150,7 @@ export function IpdCase() {
   const addCharge = async (e: FormEvent) => {
     e.preventDefault()
     const body = { ...charge, ipd_service_id: charge.ipd_service_id || null, discount: charge.discount || 0, remarks: charge.remarks || null }
-    const ok = await run(editingCharge ? api.put(`${url}/charges/${editingCharge}`, body) : api.post(`${url}/charges`, body), editingCharge ? 'Charge corrected.' : undefined)
+    const ok = await run(() => (editingCharge ? api.put(`${url}/charges/${editingCharge}`, body) : api.post(`${url}/charges`, body)), editingCharge ? 'Charge corrected.' : undefined)
     if (ok) {
       setCharge((c) => ({ ...c, ipd_service_id: '', description: '', quantity: '1', unit_price: '', discount: '', remarks: '' }))
       setEditingCharge(null)
@@ -170,7 +173,7 @@ export function IpdCase() {
 
   const addPayment = async (e: FormEvent) => {
     e.preventDefault()
-    const ok = await run(api.post(`${url}/payments`, { ...pay, reference: pay.reference || null, remarks: pay.remarks || null }))
+    const ok = await run(() => api.post(`${url}/payments`, { ...pay, reference: pay.reference || null, remarks: pay.remarks || null }))
     if (ok) setPay((p) => ({ ...p, amount: '', reference: '', remarks: '', paid_on: today() }))
   }
 
@@ -425,7 +428,7 @@ export function IpdCase() {
                     )}
                     {/* A line for medicines taken back at the pharmacy leaves with the pharmacy bill's own line, not by itself. */}
                     {!billLocked && !c.admission_bill_id && c.source_type !== 'pharmacy_return' && (
-                      <button className="link danger" onClick={() => window.confirm(`Remove "${c.description}" from the bill?`) && run(api.delete(`${url}/charges/${c.id}`))}>
+                      <button className="link danger" disabled={busy} onClick={async () => (await ask({ title: 'Remove this charge from the case?', sub: whose, body: `${c.description}${c.quantity > 1 ? ` × ${c.quantity}` : ''}, ${rupees(c.amount)}, comes off the case.`, yes: 'Remove charge', no: 'Keep it', danger: true })) && run(() => api.delete(`${url}/charges/${c.id}`))}>
                         Remove
                       </button>
                     )}
@@ -501,8 +504,10 @@ export function IpdCase() {
                 const template = templates.find((t) => String(t.id) === e.target.value)
                 // Dated like a single charge: by the charge date beside it, which is today unless an earlier day is chosen.
                 const on = charge.charged_on && charge.charged_on < today() ? charge.charged_on : null
-                if (template && window.confirm(`Add the ${template.items.length} service(s) in "${template.name}" to this bill${on ? `, dated ${longDate(on)}` : ''}?`))
-                  run(api.post(`${url}/templates/${template.id}`, { charged_on: on }), `"${template.name}" added to the bill.`)
+                if (template)
+                  void ask({ title: `Add “${template.name}” to the case?`, sub: whose, body: `Its ${template.items.length} ${template.items.length === 1 ? 'service goes' : 'services go'} on${on ? `, dated ${longDate(on)}` : ''}.`, yes: 'Add the services', no: 'Go back' }).then(
+                    (yes) => yes && run(() => api.post(`${url}/templates/${template.id}`, { charged_on: on }), `"${template.name}" added to the bill.`),
+                  )
               }}
               aria-label="Add a bill template"
             >
@@ -529,7 +534,7 @@ export function IpdCase() {
                     <small className="muted"> · {longDate(o.date)}</small>
                   </span>
                   <span className="mono">{rupees(o.due)} due</span>
-                  <button type="button" className="link" disabled={busy} onClick={() => run(api.post(`${url}/transfer`, { type: o.type, id: o.id }), `${o.label} was added to the IPD bill.`)}>
+                  <button type="button" className="link" disabled={busy} onClick={() => run(() => api.post(`${url}/transfer`, { type: o.type, id: o.id }), `${o.label} was added to the IPD bill.`)}>
                     Add to IPD bill
                   </button>
                 </li>
@@ -570,7 +575,7 @@ export function IpdCase() {
                             Print
                           </a>
                           {canEdit && !billLocked && (
-                            <button className="link danger" onClick={() => window.confirm(`Cancel bill ${b.bill_no}? Its charges stay on the case and can be billed again. The number will not be reused.`) && run(api.delete(`${url}/bills/${b.id}`), `Bill ${b.bill_no} cancelled.`)}>
+                            <button className="link danger" disabled={busy} onClick={async () => (await ask({ title: `Cancel bill ${b.bill_no}?`, sub: whose, body: 'Its charges stay on the case and can be billed again. The number is not used again.', yes: 'Cancel the bill', no: 'Keep the bill', danger: true })) && run(() => api.delete(`${url}/bills/${b.id}`), `Bill ${b.bill_no} cancelled.`)}>
                               Cancel
                             </button>
                           )}
@@ -595,7 +600,7 @@ export function IpdCase() {
                   className="btn"
                   disabled={unbilledUpTo.length === 0}
                   onClick={async () => {
-                    const ok = await run(api.post(`${url}/bills`, { up_to: billUpTo || null, notes: billNote || null }), 'Bill made. Print it from the list.')
+                    const ok = await run(() => api.post(`${url}/bills`, { up_to: billUpTo || null, notes: billNote || null }), 'Bill made. Print it from the list.')
                     if (ok) {
                       setBillUpTo('')
                       setBillNote('')
@@ -668,7 +673,7 @@ export function IpdCase() {
                 </button>
               )}
               {user?.can_approve_ipd && (
-                <button type="button" className="link danger" title="Remove an entry made by mistake" onClick={() => window.confirm('Delete this entry? Use this only for a mistake; money handed back should be entered as a refund.') && run(api.delete(`${url}/payments/${p.id}`), 'Entry deleted.')}>
+                <button type="button" className="link danger" title="Remove an entry made by mistake" disabled={busy} onClick={async () => (await ask({ title: `Delete this ${p.type === 'refund' ? 'refund' : 'payment'} of ${rupees(p.amount)}?`, sub: whose, body: 'Use this only for an entry made by mistake: money handed back is entered as a refund.', yes: 'Delete the entry', no: 'Keep it', danger: true })) && run(() => api.delete(`${url}/payments/${p.id}`), 'Entry deleted.')}>
                   Delete
                 </button>
               )}
@@ -685,7 +690,7 @@ export function IpdCase() {
             className="action-box"
             onSubmit={async (e) => {
               e.preventDefault()
-              const ok = await run(api.put(`${url}/payments/${fixing.id}`, { mode: fix.mode, reference: fix.reference.trim() || null, reason: fix.reason }), `Recorded as ${modeLabel(fix.mode)} now. The change is kept in the record with your reason.`)
+              const ok = await run(() => api.put(`${url}/payments/${fixing.id}`, { mode: fix.mode, reference: fix.reference.trim() || null, reason: fix.reason }), `Recorded as ${modeLabel(fix.mode)} now. The change is kept in the record with your reason.`)
               if (ok) setFixing(null)
             }}
           >
@@ -762,7 +767,7 @@ export function IpdCase() {
                 className="row"
                 onSubmit={(e) => {
                   e.preventDefault()
-                  run(api.put(url, { discount: discount || 0 }))
+                  run(() => api.put(url, { discount: discount || 0 }))
                 }}
               >
                 <input className="qty" type="number" min={0} step="0.01" value={discount} disabled={billLocked} onChange={(e) => setDiscount(e.target.value)} aria-label="Discount" />
@@ -781,7 +786,7 @@ export function IpdCase() {
           <div className="row gap-top">
             <span className="grow">{billLocked ? <span className="pill ok">Bill approved</span> : <span className="muted small">Bill not yet approved</span>}</span>
             {user?.can_approve_ipd && (
-              <button className="btn ghost small-btn" onClick={() => run(api.post(`${url}/approve-bill`, { approved: !billLocked }), billLocked ? 'Approval withdrawn; the bill can be changed again.' : 'Bill approved and locked.')}>
+              <button className="btn ghost small-btn" onClick={() => run(() => api.post(`${url}/approve-bill`, { approved: !billLocked }), billLocked ? 'Approval withdrawn; the bill can be changed again.' : 'Bill approved and locked.')}>
                 {billLocked ? 'Withdraw approval' : 'Approve bill'}
               </button>
             )}
@@ -797,7 +802,7 @@ export function IpdCase() {
               className="row gap-top"
               onSubmit={(e) => {
                 e.preventDefault()
-                run(api.put(url, { bed_id: bedId || null }), 'Bed updated.')
+                run(() => api.put(url, { bed_id: bedId || null }), 'Bed updated.')
               }}
             >
               <select value={bedId} onChange={(e) => setBedId(e.target.value)} aria-label="Bed">
@@ -821,7 +826,7 @@ export function IpdCase() {
                 type="checkbox"
                 checked={Boolean(admission.is_day_care)}
                 disabled={busy || billLocked}
-                onChange={(e) => run(api.put(url, { is_day_care: e.target.checked }), e.target.checked ? 'Marked as day care: the bed is charged at its day-care rate.' : 'No longer day care: the bed is charged at its usual rate.')}
+                onChange={(e) => run(() => api.put(url, { is_day_care: e.target.checked }), e.target.checked ? 'Marked as day care: the bed is charged at its day-care rate.' : 'No longer day care: the bed is charged at its usual rate.')}
               />
               <span>
                 Day care
@@ -837,7 +842,7 @@ export function IpdCase() {
                 type="checkbox"
                 checked={admission.auto_bed_charge ?? true}
                 disabled={busy || billLocked}
-                onChange={(e) => run(api.put(url, { auto_bed_charge: e.target.checked }), e.target.checked ? 'The bed charge will be added each day from the next day of stay.' : 'No more bed charges will be added for this patient. Lines already on the bill stay.')}
+                onChange={(e) => run(() => api.put(url, { auto_bed_charge: e.target.checked }), e.target.checked ? 'The bed charge will be added each day from the next day of stay.' : 'No more bed charges will be added for this patient. Lines already on the bill stay.')}
               />
               <span>
                 Add the bed charge to the bill each day
@@ -874,8 +879,9 @@ export function IpdCase() {
                 e.preventDefault()
                 // One press should not end a stay, least of all under the wrong outcome.
                 const outcome = CLOSE_OPTIONS.find((o) => o.value === closing.status)?.label ?? closing.status
-                if (!window.confirm(`Close this case as "${outcome}"?\n\nThe bed is freed and the patient leaves the list of inpatients.`)) return
-                run(api.post(`${url}/discharge`, { ...closing, discharged_at: closing.discharged_at.replace('T', ' ') }), 'Case closed and bed freed.')
+                void ask({ title: `Close ${admission.patient.name}’s case as “${outcome}”?`, sub: admission.ipd_no, body: 'The bed is freed and the patient leaves the list of inpatients.', yes: `Close the case as ${outcome}`, no: 'Go back', danger: true }).then(
+                  (yes) => yes && run(() => api.post(`${url}/discharge`, { ...closing, discharged_at: closing.discharged_at.replace('T', ' ') }), 'Case closed and bed freed.'),
+                )
               }}
             >
               <div className="grid gap-top">
@@ -920,7 +926,7 @@ export function IpdCase() {
                   onClose={() => setLeftAt(null)}
                   onSubmit={async (e) => {
                     e.preventDefault()
-                    if (await run(api.post(`${url}/discharge-time`, { discharged_at: leftAt.at.replace('T', ' '), reason: leftAt.reason }), 'Discharge time corrected. The bed and the daily bed charges follow the new time.')) setLeftAt(null)
+                    if (await run(() => api.post(`${url}/discharge-time`, { discharged_at: leftAt.at.replace('T', ' '), reason: leftAt.reason }), 'Discharge time corrected. The bed and the daily bed charges follow the new time.')) setLeftAt(null)
                   }}
                   foot={
                     <>
@@ -949,7 +955,7 @@ export function IpdCase() {
                   className="gap-top"
                   onSubmit={async (e) => {
                     e.preventDefault()
-                    if (await run(api.post(`${url}/reopen`, { reason: reopening }), 'Case reopened. Check the bed, and close it again when the patient leaves.')) setReopening('')
+                    if (await run(() => api.post(`${url}/reopen`, { reason: reopening }), 'Case reopened. Check the bed, and close it again when the patient leaves.')) setReopening('')
                   }}
                 >
                   <p className="muted small">Closed by mistake, or under the wrong outcome? Reopen it and close it again correctly. The reason is kept in the record.</p>

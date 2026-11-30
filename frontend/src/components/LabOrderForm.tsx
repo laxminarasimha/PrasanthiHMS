@@ -6,6 +6,8 @@ import { PatientPicker } from './PatientPicker'
 import { ReferredBy } from './ReferredBy'
 import { EarlierDate } from './EarlierDate'
 import { earlier } from '../earlierDay'
+import { Popup } from './Popup'
+import { PanelClose, SidePanel } from './SidePanel'
 
 type Props = {
   tests: LabCatalogueTest[]
@@ -121,21 +123,9 @@ export function LabOrderForm({ tests, packages = [], visit, admission, patient: 
     }
   }
 
-  return (
-    <form className={admission ? 'modal popup wide' : 'card panel'} onSubmit={submit} noValidate>
-      <div className="panel-head">
-        <div>
-          <h2>{admission ? 'Order lab tests' : 'New lab order'}</h2>
-          {admission && (
-            <span className="muted">
-              {admission.patient.name} · {admission.patient.uhid} · IPD {admission.ipdNo}
-            </span>
-          )}
-        </div>
-        <button type="button" className="btn ghost" onClick={onClose}>
-          Close
-        </button>
-      </div>
+  // The order's contents, the same in both frames below.
+  const body = (
+    <>
 
       {admission ? (
         <p className="muted">The lab is told at once, with the ward and bed. The lab bill goes on this patient’s IPD bill by itself, so nothing is paid at the lab.</p>
@@ -211,6 +201,25 @@ export function LabOrderForm({ tests, packages = [], visit, admission, patient: 
           {saving ? 'Saving…' : admission ? 'Order tests' : 'Create order'}
         </button>
       </div>
-    </form>
+    </>
+  )
+  // From an IPD case: a window over the case. In the lab: a side panel beside the day's list.
+  if (admission) {
+    return (
+      <Popup size="wide" title="Order lab tests" sub={`${admission.patient.name} · ${admission.patient.uhid} · IPD ${admission.ipdNo}`} onClose={onClose} onSubmit={submit}>
+        {body}
+      </Popup>
+    )
+  }
+  return (
+    <SidePanel as="form" className="card panel" onSubmit={submit} noValidate onClose={onClose}>
+      <div className="panel-head">
+        <div>
+          <h2>New lab order</h2>
+        </div>
+        <PanelClose />
+      </div>
+      {body}
+    </SidePanel>
   )
 }

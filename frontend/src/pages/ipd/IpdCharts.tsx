@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { AxiosError } from 'axios'
 import { api, fieldErrors, shownOnScreen } from '../../api'
 import { ObservationGraphs } from '../../components/ObservationGraphs'
-import { longDate, nowLocal, today } from '../../format'
+import { clock, longDate, nowLocal, today } from '../../format'
 import { useChoiceInAddress } from '../../rangeInAddress'
 import { addDays, at, clockOffset, mine, stamp } from './chartClock'
 import { CHART_PARTS, type ChartPart } from './caseTabs'
 import { IpdMar } from './IpdMar'
 import { serverDay, type BedsideChart, type Sent } from './marGrid'
 import type { Mar } from './marTypes'
+import { ask } from '../../questions'
 
 const blankVitals = () => ({ recorded_at: nowLocal(), temperature_f: '', pulse: '', bp_systolic: '', bp_diastolic: '', resp_rate: '', spo2: '', blood_sugar: '', pain_score: '', notes: '' })
 
@@ -351,7 +352,7 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
                     <td>{v.recorder?.name ?? '—'}</td>
                     <td className="num">
                       {write && mine(userId, v.recorded_by, v.created_at) && (
-                        <button className="link danger" onClick={() => window.confirm('Remove this entry? Only do this if it was entered by mistake.') && run(() => api.delete(`${url}/vitals/${v.id}`))}>
+                        <button className="link danger" onClick={async () => (await ask({ title: `Remove the vitals of ${longDate(v.recorded_at)}, ${clock(v.recorded_at)}?`, body: 'Only for an entry made by mistake.', yes: 'Remove the entry', no: 'Keep it', danger: true })) && run(() => api.delete(`${url}/vitals/${v.id}`))}>
                           Remove
                         </button>
                       )}
@@ -466,7 +467,7 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
                     <td>{f.recorder?.name ?? '—'}</td>
                     <td className="num">
                       {write && mine(userId, f.recorded_by, f.created_at) && (
-                        <button className="link danger" onClick={() => window.confirm('Remove this entry? Only do this if it was entered by mistake.') && run(() => api.delete(`${url}/fluids/${f.id}`))}>
+                        <button className="link danger" onClick={async () => (await ask({ title: `Remove the intake / output entry of ${longDate(f.recorded_at)}, ${clock(f.recorded_at)}?`, body: 'Only for an entry made by mistake.', yes: 'Remove the entry', no: 'Keep it', danger: true })) && run(() => api.delete(`${url}/fluids/${f.id}`))}>
                           Remove
                         </button>
                       )}

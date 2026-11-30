@@ -4,6 +4,7 @@ import { SelectField, TextField } from '../../components/Field'
 import { longDate, rupees, today } from '../../format'
 import type { Doctor } from '../../types'
 import { DoctorLink } from '../../components/DoctorLink'
+import { askText } from '../../questions'
 
 type Visit = { id: number; doctor: { id: number; name: string | null }; visited_on: string; kind: 'first' | 'later'; note: string | null; can_cancel: boolean; /** Sent only to those who look after consultants' fees. */ fee?: number }
 
@@ -50,10 +51,10 @@ export function IpdConsultants({ admissionId, canEdit, minDate, maxDate }: { adm
     }
   }
   const takeOff = async (v: Visit) => {
-    const reason = window.prompt(`Take off ${v.doctor.name}'s visit on ${longDate(v.visited_on)}? Say why:`)
-    if (!reason?.trim()) return
+    const reason = await askText({ title: `Take off ${v.doctor.name}’s visit on ${longDate(v.visited_on)}?`, body: 'It stays on record, marked as taken off, and is not paid.', label: 'Why is it being taken off?', yes: 'Take the visit off', no: 'Keep it', danger: true, min: 3 })
+    if (reason === null) return
     try {
-      await api.post(`/consultant-visits/${v.id}/cancel`, { reason: reason.trim() })
+      await api.post(`/consultant-visits/${v.id}/cancel`, { reason })
       setNotice('The visit was taken off.')
       load()
     } catch (err) {

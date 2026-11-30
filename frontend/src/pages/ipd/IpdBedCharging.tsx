@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, fieldErrors } from '../../api'
 import { clock, longDate } from '../../format'
+import { ask } from '../../questions'
 
 type Charging = { auto: boolean; from: string | null }
 
@@ -19,9 +20,9 @@ export function IpdBedCharging() {
 
   const change = async (auto: boolean) => {
     const question = auto
-      ? 'Switch automatic bed charges on?\n\nFrom now on each inpatient gets one bed charge for every day of stay. Days that have already begun are left to you, as before.'
-      : 'Switch automatic bed charges off?\n\nNo more bed charges will be added. Lines already on bills stay as they are.'
-    if (!window.confirm(question)) return
+      ? { title: 'Switch automatic bed charges on?', body: 'From now on each inpatient gets one bed charge for every day of stay. Days that have already begun are left to you, as before.', yes: 'Switch them on' }
+      : { title: 'Switch automatic bed charges off?', body: 'No more bed charges will be added. Lines already on bills stay as they are.', yes: 'Switch them off' }
+    if (!(await ask({ ...question, no: 'Go back' }))) return
     setSaving(true)
     setError('')
     setNotice('')
