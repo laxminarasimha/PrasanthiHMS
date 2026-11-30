@@ -221,7 +221,8 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
   const heldBy = cell?.running && cell.covered_by ? cell.covered_by.dose_id : (cell?.open_bottle?.dose_id ?? null)
   const bottleOf = (doseId: number) => bottleFrom(chart.orders, mar, doseId, sheetRows, chart.open)
   const outside = heldBy !== null && !entries.some((d) => d.id === heldBy) ? bottleOf(heldBy) : null
-  const stopLine = chartOrder ? stoppedLine(chartOrder, today) : null
+  // The order's stop, from the chart or from the medicine chart's own answer, whose look may have brought it first.
+  const stopLine = chartOrder?.stopped_at ? stoppedLine(chartOrder, today) : marOrder?.stopped_at ? stoppedLine(marOrder, today) : null
   // Finished on a closed case: the chart can be read but a bottle running at discharge can still be ended.
   const mayEnd = write || Boolean(canChart && !chart.open)
 
@@ -401,10 +402,17 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
   // ---- A bottle's own steps ----
 
   const stepBottle: Bottle | null = step.name === 'finish' || step.name === 'rate' || step.name === 'intake' ? bottleOf(step.doseId) : null
-  /** "Order stopped 3:10 AM by Dr Sample" for a bottle whose order was stopped: from the chart, or from the IV sheet's row, which may have heard of it first. */
+  /**
+   * "Order stopped 3:10 AM by Dr Sample" for a bottle whose order was stopped: from the chart, from the medicine chart's
+   * answer this window was given (its look may have brought the stop first), or from the IV sheet's row, which may
+   * have too. A bottle the chart does not hold yet is the order this window is about.
+   */
   const stopOf = (b: Bottle): string | null => {
-    const o = chart.orders.find((x) => x.id === b.orderId)
+    const orderId = b.orderId || target.orderId
+    const o = chart.orders.find((x) => x.id === orderId)
     if (o?.stopped_at) return stoppedLine(o, today)
+    const m = mar?.orders.find((x) => x.id === orderId)
+    if (m?.stopped_at) return stoppedLine(m, today)
     const stop = sheetRows?.find((r) => r.dose_id === b.id)?.order_stopped
     return stop ? stoppedLine({ stopped_at: stop.at, stopper: stop.by }, today) : null
   }
