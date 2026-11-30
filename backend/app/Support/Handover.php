@@ -190,6 +190,7 @@ final class Handover
         self::mustBeIn($admission, 'note', 'This patient is no longer admitted: a handover is given only while the patient is in.');
         if ($note->handover_for !== null) {
             self::alreadyGiven($note, $now, $settings);
+            self::nothingChanged();
 
             return;
         }
@@ -202,6 +203,7 @@ final class Handover
             if ($fresh === null || $fresh->handover_for === null) {
                 throw ValidationException::withMessages(['note' => 'This note could not be given: read the notes again.']);
             }
+            self::nothingChanged();
         }
     }
 
@@ -215,6 +217,8 @@ final class Handover
             throw ValidationException::withMessages(['note' => 'Only the nurse who gave this handover can take it back.']);
         }
         if ($note->handover_for === null) {
+            self::nothingChanged();
+
             return;
         }
         if ($note->taken_at !== null) {
@@ -227,6 +231,8 @@ final class Handover
             if ($fresh !== null && $fresh->taken_at !== null) {
                 throw ValidationException::withMessages(['note' => self::takenWords($fresh).': it can no longer be taken back.']);
             }
+            // Taken back meanwhile from another screen of hers (or the note deleted): nothing was left to do here.
+            self::nothingChanged();
         }
     }
 
@@ -267,6 +273,8 @@ final class Handover
             throw ValidationException::withMessages(['note' => 'Already '.lcfirst(self::takenWords($note)).'.']);
         }
         if ($mine && $note->taken_mark === $current) {
+            self::nothingChanged();
+
             return;
         }
         if (! hash_equals($current, $mark)) {
@@ -305,6 +313,8 @@ final class Handover
         }
         if ($note->taken_at === null) {
             // Taken back already (the same press sent again): nothing is left to do.
+            self::nothingChanged();
+
             return;
         }
         if ((int) $note->taken_by !== (int) $by->id) {
@@ -320,6 +330,8 @@ final class Handover
         if ($done === 0) {
             $fresh = AdmissionNote::query()->find($note->id);
             if ($fresh !== null && $fresh->taken_at === null) {
+                self::nothingChanged();
+
                 return;
             }
             throw ValidationException::withMessages(['note' => 'Your Taken changed meanwhile: read the notes again.']);
@@ -584,6 +596,16 @@ final class Handover
         if ($admission->status !== 'admitted') {
             throw ValidationException::withMessages([$key => $words]);
         }
+    }
+
+    /**
+     * A press that changed nothing (the same press sent again, or its work done meanwhile from another screen) leaves
+     * no line in the record, as a second round removal leaves none: the record's catch-all is told it has nothing to
+     * add.
+     */
+    private static function nothingChanged(): void
+    {
+        AuditLog::$written = true;
     }
 
     /**
