@@ -303,6 +303,16 @@ describe('a bottle as the window shows it', () => {
     expect(bottle).toMatchObject({ id: 70, orderId: 1, ended_at: '2026-11-29 10:30', volume_ml: 300, end_removable: true, intake_addable: true })
   })
 
+  it('takes the IV sheet’s row first when its look is newer than the chart, as the IV part’s list then shows it (W5)', () => {
+    const entry: MarDose = { id: 70, given_at: '2026-11-29 06:05', status: 'given', remarks: null, dose_given: null, slot: '06:00', slot_on: '2026-11-29', placed: false, giver: A, given_by: 9, created_at: '2026-11-29 06:05', removable: false, rate: '100 ml/hr', rates: [], ended_at: null, ender: null, volume_ml: null, intake_id: null, end_removable: false, intake_addable: false }
+    const mar = marOf({ '06:00': cell('2026-11-29 06:00', { state: 'done', doses: [entry] }) })
+    const looked = [row({ rates: [{ id: 4, at: '2026-11-29 10:30', rate: '60 ml/hr', by: B, removable: false }] })]
+    expect(bottleFrom([order], mar, 70, looked)?.rates).toEqual([])
+    expect(bottleFrom([order], mar, 70, looked, true, true)).toMatchObject({ id: 70, orderId: 1, given_at: '2026-11-29 06:05', rate: '100 ml/hr', rates: [{ id: 4, at: '2026-11-29 10:30', rate: '60 ml/hr', by: B, removable: false }] })
+    // A bottle the sheet does not hold: as before.
+    expect(bottleFrom([order], mar, 70, [], true, true)?.given_at).toBe('2026-11-29 06:05')
+  })
+
   it('says when taking the end back takes its intake entry too, from the chart’s entry or the sheet’s row, and asks it so (R2)', () => {
     const entry: MarDose = { id: 70, given_at: '2026-11-29 06:05', status: 'given', remarks: null, dose_given: null, slot: '06:00', slot_on: '2026-11-29', placed: false, giver: A, given_by: 9, created_at: '2026-11-29 06:05', removable: false, rate: '100 ml/hr', rates: [], ended_at: '2026-11-29 10:30', ender: A, volume_ml: 1500, intake_id: 12, end_removable: true, end_takes_intake: true, intake_addable: false }
     expect(bottleFrom([order], marOf({ '06:00': cell('2026-11-29 06:00', { state: 'done', doses: [entry] }) }), 70)?.end_takes_intake).toBe(true)

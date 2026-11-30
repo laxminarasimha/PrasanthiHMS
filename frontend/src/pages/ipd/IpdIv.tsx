@@ -306,6 +306,7 @@ export function IpdIv({ chart, url, offset, write, canChart, send, quiet, fromLi
           send={sendHere}
           bottle={opened.bottle ?? null}
           sheetRows={sheet?.rows}
+          sheetFirst={fromLog !== null}
           onClose={(wrote) => closed(opened, wrote)}
         />
       )}

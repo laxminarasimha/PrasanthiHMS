@@ -52,6 +52,8 @@ type Props = {
   bottle?: BottleStep | null
   /** The IV sheet's rows, when the window is opened from it: what this login may do with a bottle the chart's two days do not hold. */
   sheetRows?: InfusionRow[]
+  /** The IV sheet's look is newer than the chart (the IV part's list is the sheet's): a bottle is read from its row first (W5). */
+  sheetFirst?: boolean
   onClose: (wrote: boolean, day?: string) => void
 }
 
@@ -73,7 +75,7 @@ const openingStep = (opened: BottleStep | null | undefined): Step => {
  * One touch never records anything: every entry is a choice made in here, nothing is filled in for the nurse (no
  * amount, rate, volume or intake), and a choice between two times is asked with neither chosen.
  */
-export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, send, reading, bottle: opened, sheetRows, onClose }: Props) {
+export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, send, reading, bottle: opened, sheetRows, sheetFirst, onClose }: Props) {
   const today = serverDay(nowMs)
   const [step, setStepState] = useState<Step>(() => openingStep(opened))
   // A start whose time the window works out: the time picked (of two), or the one there is.
@@ -137,6 +139,8 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
 
   const chartOrder = chart.orders.find((o) => o.id === target.orderId) ?? null
   const marOrder = mar?.orders.find((o) => o.id === target.orderId) ?? null
+  // An order the IV sheet's look names and neither chart holds yet (written on another device): named from its row.
+  const sheetOrder = !chartOrder && !marOrder ? (sheetRows?.find((r) => r.order_id === target.orderId) ?? null) : null
   // A start: the one time it can go in now, a time picked of two, or the as-needed lane, no set times or the STAT. A
   // window opened on a bottle's own step is about that bottle, not a time.
   const resolved: DoseTarget = (() => {
@@ -158,7 +162,7 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
   const dayRows = day ? mar?.days.find((d) => d.date === day) : undefined
   const row = dayRows?.rows.find((r) => r.order_id === target.orderId) ?? null
   const cell = t.kind === 'cell' ? cellOf(dayRows, target.orderId, t.slot) : null
-  const title = order?.title ?? chartOrder?.title ?? 'Medicine'
+  const title = order?.title ?? chartOrder?.title ?? sheetOrder?.title ?? 'Medicine'
   const infusion = order?.infusion ?? chartOrder?.infusion ?? null
   const eachTime = Boolean(order ? order.dose_each_time : chartOrder?.dose_each_time)
   const insulin = (order?.insulin ?? chartOrder?.insulin) === true
@@ -219,7 +223,7 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
   // The bottle this cell is about when it is not one of its own entries: the one that holds this time off, or an earlier
   // one still recorded as running when this time is asked.
   const heldBy = cell?.running && cell.covered_by ? cell.covered_by.dose_id : (cell?.open_bottle?.dose_id ?? null)
-  const bottleOf = (doseId: number) => bottleFrom(chart.orders, mar, doseId, sheetRows, chart.open)
+  const bottleOf = (doseId: number) => bottleFrom(chart.orders, mar, doseId, sheetRows, chart.open, sheetFirst)
   const outside = heldBy !== null && !entries.some((d) => d.id === heldBy) ? bottleOf(heldBy) : null
   // The order's stop, from the chart or from the medicine chart's own answer, whose look may have brought it first.
   const stopLine = chartOrder?.stopped_at ? stoppedLine(chartOrder, today) : marOrder?.stopped_at ? stoppedLine(marOrder, today) : null
@@ -549,7 +553,13 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
               ? 'A bottle now'
               : 'A dose now'
             : 'Recorded by hand'
-  const orderWords = order ? orderLine(order) : chartOrder ? orderLine({ dose: chartOrder.dose, route: chartOrder.route, frequency: chartOrder.frequency, dose_each_time: Boolean(chartOrder.dose_each_time) }) : ''
+  const orderWords = order
+    ? orderLine(order)
+    : chartOrder
+      ? orderLine({ dose: chartOrder.dose, route: chartOrder.route, frequency: chartOrder.frequency, dose_each_time: Boolean(chartOrder.dose_each_time) })
+      : sheetOrder
+        ? orderLine({ dose: sheetOrder.dose, route: sheetOrder.route, frequency: null, dose_each_time: false })
+        : ''
   const sub = [orderWords, day && !stepBottle ? `${what}, ${day === today ? 'today' : day === addDays(today, -1) ? 'yesterday' : shortDate(day)}` : what].filter(Boolean).join(' · ')
   const other = cell && mar ? otherOrderLine(cell, mar.orders) : null
   // A start resolved to the plain list (no medicine chart) is written by hand, as the plain list is: never "gone".
