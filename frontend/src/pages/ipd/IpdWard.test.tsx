@@ -2,8 +2,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ARRIVED } from '../../notices'
+import type { Admission } from '../../types'
 import { Ipd } from './Ipd'
 import type { Ward, WardBed } from './marTypes'
+import type { WardNursing } from './nursingTypes'
 
 const get = vi.fn()
 vi.mock('../../api', () => ({
@@ -163,5 +165,194 @@ describe('the Ward view of the IPD page', () => {
     openIpd(nurse)
     expect(await screen.findByText('Nothing due now · next at 2 PM')).toBeTruthy()
     expect(screen.getByText('The medicines could not be worked out: open the chart and check by hand.')).toBeTruthy()
+  })
+
+  it('calls its button for what is due on every bed', async () => {
+    answers()
+    openIpd(nurse)
+    await screen.findByText('Due 10 AM: Inj Sample 1 g')
+    expect(screen.getByRole('button', { name: 'Ward' }).getAttribute('title')).toBe('What is due on every bed')
+  })
+})
+
+// ---- The nursing checks on the Ward view: the "Show" strip, and each card opening its place ----
+
+const nursing = (over: Partial<WardNursing> = {}): WardNursing => ({
+  vitals: { last_at: '2026-11-29 08:00', by: 'Sample Nurse A', due_at: '2026-11-29 12:00', late_from: '2026-11-29 13:00', urgent_from: '2026-11-29 16:00', missing: [], latest_partial: null },
+  fall_risk: { band: 'low', total: 15, scored_at: '2026-11-29 08:00', by: 'Sample Nurse B', due_from: '2026-11-30 08:00', urgent_from: '2026-11-30 20:00', occasion: 'daily', why: 'Due again: last scored at 8:00 AM (daily)' },
+  handover: null,
+  to_take: [],
+  failed: { vitals: false, fall_risk: false, handover: false },
+  ...over,
+})
+const someone = (id: number, name: string) => ({ id: 40 + id, title: null, name, age_label: '60y', gender: 'female', allergies: null })
+/** At 9:30 AM, inside the 8 AM handover's line: bed 3 with its vitals late and its handover written, bed 4 with its fall risk due and none written. */
+const nursingWard = () =>
+  ward([
+    bed({
+      nursing: nursing({
+        vitals: { last_at: '2026-11-29 02:10', by: 'Sample Nurse A', due_at: '2026-11-29 06:10', late_from: '2026-11-29 07:10', urgent_from: '2026-11-29 10:10', missing: [], latest_partial: null },
+        handover: {
+          for: '2026-11-29 08:00',
+          opens_at: '2026-11-29 07:00',
+          write_until: '2026-11-29 10:00',
+          urgent_from: '2026-11-29 08:00',
+          until: '2026-11-29 19:00',
+          written: [
+            { id: 71, kind: 'shift', for: '2026-11-29 08:00', given_by: { id: 3, name: 'Sample Nurse A' }, given_at: '2026-11-29 07:40', taken_by: null, taken_at: null, changed: false, take_from: '2026-11-29 07:40', urgent_from: '2026-11-29 08:30', until: '2026-11-29 19:00' },
+          ],
+        },
+        to_take: [
+          { id: 71, kind: 'shift', for: '2026-11-29 08:00', given_by: { id: 3, name: 'Sample Nurse A' }, given_at: '2026-11-29 07:40', taken_by: null, taken_at: null, changed: false, take_from: '2026-11-29 07:40', urgent_from: '2026-11-29 08:30', until: '2026-11-29 19:00' },
+        ],
+      }),
+    }),
+    bed({
+      admission_id: 32,
+      ipd_no: 'IPD-0032',
+      bed: { ward: 'General Ward', room: null, bed_no: '4' },
+      patient: someone(2, 'Sample Fall Risk'),
+      due: [],
+      next: '2026-11-29 14:00',
+      nursing: nursing({
+        fall_risk: { band: 'high', total: 50, scored_at: '2026-11-28 09:00', by: 'Sample Nurse B', due_from: '2026-11-29 09:00', urgent_from: '2026-11-29 20:00', occasion: 'daily', why: 'Due again: last scored yesterday at 9:00 AM (daily)' },
+        handover: { for: '2026-11-29 08:00', opens_at: '2026-11-29 07:00', write_until: '2026-11-29 10:00', urgent_from: '2026-11-29 08:00', until: '2026-11-29 19:00', written: [] },
+      }),
+    }),
+  ])
+
+function Address() {
+  const at = useLocation()
+  return <p data-testid="address">{at.pathname + at.search}</p>
+}
+const openWard = (address: string) => {
+  user = nurse
+  return render(
+    <MemoryRouter initialEntries={[address]}>
+      <Routes>
+        <Route
+          path="/ipd"
+          element={
+            <>
+              <Ipd />
+              <Address />
+            </>
+          }
+        />
+        <Route path="/ipd/:id" element={<Where />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+const choice = (name: RegExp) => screen.getByRole('button', { name })
+
+describe('the nursing checks on the Ward view', () => {
+  it('words each bed’s checks as To do does, with the High fall risk pill', async () => {
+    answers(nursingWard())
+    openWard('/ipd?view=ward')
+    expect(await screen.findByText('Vitals not recorded since 2:10 AM · last by Sample Nurse A')).toBeTruthy()
+    expect(screen.getByText('Handover note to take · For the 8 AM handover · given by Sample Nurse A at 7:40 AM')).toBeTruthy()
+    expect(screen.getByText('Handover note to write · For the 8 AM handover')).toBeTruthy()
+    expect(screen.getByText('Fall risk to assess · Due again: last scored yesterday at 9:00 AM (daily)')).toBeTruthy()
+    expect(screen.getByText('High fall risk')).toBeTruthy()
+    expect(screen.getByText('Handover 8 AM given')).toBeTruthy()
+    // The ward's heading counts its handovers.
+    expect(screen.getByText(/2 admitted · handover 1 of 2 written/)).toBeTruthy()
+  })
+
+  it('offers a strip of choices with their counts; a choice shows only those beds, is kept in the address, and a card opens its place', async () => {
+    answers(nursingWard())
+    openWard('/ipd?view=ward')
+    await screen.findByText('Vitals not recorded since 2:10 AM · last by Sample Nurse A')
+    expect(['All 2', 'Medicines 1', 'Vitals 1', 'Fall risk 1', 'Handover 8 AM 1 of 2 written, 0 taken'].map((name) => choice(new RegExp(`^${name}$`)).getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false', 'false', 'false'])
+
+    fireEvent.click(choice(/^Fall risk 1$/))
+    expect(screen.getByTestId('address').textContent).toBe('/ipd?view=ward&show=fall_risk')
+    expect(screen.queryByRole('button', { name: /Sample Patient/ })).toBeNull()
+    expect(screen.getByText(/1 of 2 admitted/)).toBeTruthy()
+    const card = screen.getByRole('button', { name: /Sample Fall Risk/ })
+    expect(card.getAttribute('title')).toBe('Assess the fall risk of IPD-0032')
+    fireEvent.click(card)
+    expect(screen.getByTestId('where').textContent).toBe('/ipd/32?tab=charts&part=morse&assess=1')
+  })
+
+  it('opens at the choice To do’s line names, and back at All shows every bed again', async () => {
+    answers(nursingWard())
+    openWard('/ipd?view=ward&show=vitals')
+    const card = await screen.findByRole('button', { name: /Sample Patient/ })
+    expect(screen.queryByRole('button', { name: /Sample Fall Risk/ })).toBeNull()
+    expect(choice(/^Vitals 1$/).getAttribute('aria-pressed')).toBe('true')
+    expect(card.getAttribute('title')).toBe('Open the TPR and I/O chart of IPD-0031')
+    fireEvent.click(choice(/^All 2$/))
+    expect(screen.getByTestId('address').textContent).toBe('/ipd?view=ward')
+    expect(screen.getByRole('button', { name: /Sample Fall Risk/ })).toBeTruthy()
+    // Choosing another view lets go of the Ward view's choice.
+    fireEvent.click(choice(/^Vitals 1$/))
+    fireEvent.click(screen.getByRole('button', { name: 'Beds' }))
+    await waitFor(() => expect(screen.getByTestId('address').textContent).toBe('/ipd'))
+  })
+
+  it('opens a card at its most pressing line: the handover to take, after the medicines due', async () => {
+    answers(nursingWard())
+    openWard('/ipd?view=ward')
+    const card = await screen.findByRole('button', { name: /Sample Patient/ })
+    // Vitals late (urgent from 10:10), a dose due at 10 AM, and the 8 AM note to take, urgent since 8:30.
+    expect(card.getAttribute('title')).toBe('Read the handover note to take of IPD-0031')
+    fireEvent.click(card)
+    expect(screen.getByTestId('where').textContent).toBe('/ipd/31?tab=notes&note=71')
+  })
+
+  it('says a nursing check could not be worked out, and lists the bed under that choice', async () => {
+    answers(ward([bed({ nursing: nursing({ failed: { vitals: true, fall_risk: false, handover: false } }) })]))
+    openWard('/ipd?view=ward')
+    expect(await screen.findByText('The nursing checks could not be worked out: open the chart and check by hand.')).toBeTruthy()
+    expect(choice(/^Vitals 1$/)).toBeTruthy()
+  })
+})
+
+describe('the High fall-risk pill on the bed board and the list', () => {
+  const admission = (over: Record<string, unknown>) =>
+    ({
+      id: 31,
+      ipd_no: 'IPD-0031',
+      status: 'admitted',
+      admitted_at: '2026-11-28 18:00',
+      discharged_at: null,
+      bed: { ward: 'General Ward', room: null, bed_no: '3' },
+      patient: { id: 5, uhid: 'P-0005', name: 'Sample Patient', gender: 'female', age_label: '56y' },
+      doctor: { id: 3, name: 'Dr Sample Rao' },
+      net: 0,
+      paid: 0,
+      due: 0,
+      is_mlc: false,
+      fall_risk: { band: 'high', total: 50, scored_at: '2026-11-29 08:00' },
+      ...over,
+    }) as unknown as Admission
+  const board = (cases: Admission[]) =>
+    get.mockImplementation((url: string) =>
+      Promise.resolve({
+        data:
+          url === '/ipd/admissions'
+            ? cases
+            : url === '/ipd/beds'
+              ? [{ id: 1, ward: 'General Ward', bed_no: '3', daily_charge: 800, is_active: true, current_admission: { id: 31, ipd_no: 'IPD-0031', admitted_at: '2026-11-28 18:00', patient: { id: 5, name: 'Sample Patient', uhid: 'P-0005' } } }]
+              : [],
+      }),
+    )
+
+  it('shows on a bed taken, on a stay with no bed and in the list’s status, only while admitted and only for High', async () => {
+    board([admission({}), admission({ id: 33, ipd_no: 'IPD-0033', bed: null, patient: { id: 7, uhid: 'P-0007', name: 'Sample No Bed', gender: 'male', age_label: '70y' } }), admission({ id: 34, ipd_no: 'IPD-0034', bed: null, fall_risk: { band: 'moderate', total: 30, scored_at: '2026-11-29 08:00' }, patient: { id: 8, uhid: 'P-0008', name: 'Sample Moderate', gender: 'male', age_label: '40y' } })])
+    openIpd(desk)
+    await screen.findByText('Sample No Bed')
+    expect(screen.getAllByText('High fall risk')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'List' }))
+    await waitFor(() => expect(screen.getAllByText('High fall risk')).toHaveLength(2))
+    // A closed case never shows it.
+    cleanup()
+    board([admission({ status: 'discharged', discharged_at: '2026-11-29 09:00' })])
+    openIpd(desk, '/ipd')
+    fireEvent.click(await screen.findByRole('button', { name: 'All' }))
+    await waitFor(() => expect(screen.getAllByText('Discharged').length).toBeGreaterThan(0))
+    expect(screen.queryByText('High fall risk')).toBeNull()
   })
 })
