@@ -6,6 +6,7 @@ import type { Appointment, Doctor, Patient, Service } from '../types'
 import { SelectField, TextField } from './Field'
 import { useBillingPreferences } from './useBillingPreferences'
 import { PatientPicker } from './PatientPicker'
+import { PatientBrief } from './PatientBrief'
 import { Popup } from './Popup'
 import { DiscountWhy } from './DiscountWhy'
 import { noWhy, whyFields } from './discountFields'
@@ -121,6 +122,14 @@ export function AppointmentForm({ patient: startPatient, date, time: startTime, 
     setPaid('')
   }
 
+  /** The doctor is chosen, from the list or from the patient's review line above it. */
+  const chooseDoctor = (value: string) => {
+    setDoctorId(value)
+    setAnyway(false)
+    // Each doctor has their own fee: the bill takes it as soon as the doctor is chosen.
+    chooseService(String(usualService(services, value)?.id ?? ''))
+  }
+
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (!patient) {
@@ -167,18 +176,15 @@ export function AppointmentForm({ patient: startPatient, date, time: startTime, 
     >
 
       <PatientPicker patient={patient} onChange={setPatient} error={errors.patient_id} />
+      {/* Who this is to the hospital, before a doctor is picked: a review or a new consultation, the last visits, dues. */}
+      {patient && day && <PatientBrief patientId={patient.id} date={day} doctorId={doctorId} onPickDoctor={chooseDoctor} />}
 
       <div className="grid gap-top">
         <SelectField
           label="Doctor"
           required
           value={doctorId}
-          onChange={(v) => {
-            setDoctorId(v)
-            setAnyway(false)
-            // Each doctor has their own fee: the bill takes it as soon as the doctor is chosen.
-            chooseService(String(usualService(services, v)?.id ?? ''))
-          }}
+          onChange={chooseDoctor}
           options={doctors.map((d) => ({ value: String(d.id), label: d.name }))}
           placeholder="Select doctor"
           error={errors.doctor_id}
@@ -187,7 +193,8 @@ export function AppointmentForm({ patient: startPatient, date, time: startTime, 
           label="Service"
           value={serviceId}
           onChange={chooseService}
-          options={offered.map((s) => ({ value: String(s.id), label: `${s.name}${s.doctor_id ? ` · ${s.doctor?.name ?? 'this doctor'}` : ''} — ₹${s.price}` }))}
+          // The doctor is chosen in the box beside this one, and only their own consultations are offered: no need to name them again.
+          options={offered.map((s) => ({ value: String(s.id), label: `${s.name} — ₹${s.price}` }))}
           placeholder="Choose service"
           error={errors.service_id}
         />

@@ -2732,6 +2732,21 @@ tr.cancelled td { color: var(--muted); }
 .no-fee-note { margin: -6px 0 0; }
 /* A consultation among the things found for a bill: it is given with a doctor, not added as a loose line. */
 .pill.consult { background: var(--accent-soft); color: var(--brand); border: 1px solid var(--accent-line); }
+/* The chosen patient at a glance, under their name where an appointment is given: review or new, last visits, dues. */
+.patient-brief { display: grid; gap: 6px; margin: 8px 0 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); font-size: 0.88rem; }
+p.patient-brief { display: block; }
+.brief-line { display: flex; align-items: flex-start; gap: 8px; margin: 0; }
+.brief-line > .icon { flex: none; margin-top: 2px; color: var(--muted); }
+.brief-line > span:first-of-type { flex: 1; min-width: 0; }
+.brief-line > .btn, .brief-line > .pill { flex: none; }
+.brief-line.review { margin: 0 -6px; padding: 6px; border: 1px solid var(--ok-line); border-radius: 6px; background: var(--ok-soft); }
+.brief-line.review strong, .brief-line.review > .icon { color: var(--ok); }
+.brief-line.warn { margin: 0 -6px; padding: 6px; border-radius: 6px; background: var(--warn-soft); color: var(--warn); }
+.brief-line.warn > .icon { color: var(--warn); }
+.brief-visits ul { list-style: none; margin: 2px 0 0; padding: 0; }
+.brief-visits li { display: grid; grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1fr); gap: 8px; padding: 2px 0; border-top: 1px dashed var(--border); }
+.brief-visits li > span { overflow-wrap: anywhere; }
+@media screen and (max-width: 480px) { .brief-line { flex-wrap: wrap; } .brief-line > .btn { margin-left: 24px; } .brief-visits li { grid-template-columns: 88px minmax(0, 1fr); } .brief-visits li > span:last-child { grid-column: 2; } }
 .follow-up-note { margin-top: 14px; padding: 10px 12px; border: 1px solid var(--ok-line); border-radius: 8px; background: var(--ok-soft); }
 .follow-up-note strong { color: var(--ok); }
 .follow-up-note p { margin: 4px 0 8px; font-size: 0.88rem; }

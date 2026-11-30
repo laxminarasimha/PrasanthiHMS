@@ -4,6 +4,7 @@ import { useLoadOnChange } from '../loading'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, shownOnScreen } from '../api'
 import { AppointmentForm } from '../components/AppointmentForm'
+import { PatientBrief } from '../components/PatientBrief'
 import { BillPanel } from '../components/BillPanel'
 import { PatientWindow, type PatientTab } from '../components/PatientWindow'
 import { LabTestsWindow } from '../components/LabTestsWindow'
@@ -707,6 +708,10 @@ export function FrontDesk() {
           }
         >
           <PatientPicker key={`${freshSeen ?? 0}`} patient={walkInPatient} onChange={setWalkInPatient} recent adding={panel.add} typed={panel.typed} />
+          {/* The found patient at a glance: whether this is a review, the last visits, dues. A review is booked in one press. */}
+          {walkInPatient && (
+            <PatientBrief patientId={walkInPatient.id} date={date} pickWord="Book with" onPickDoctor={(doctorId) => open({ kind: 'new', preset: { patient: walkInPatient, doctorId, date } })} />
+          )}
         </Popup>
       )}
       {panel?.kind === 'vitals' && <VitalsPanel key={panel.appointment.id} appointment={panel.appointment} onClose={() => setPanel(null)} />}
