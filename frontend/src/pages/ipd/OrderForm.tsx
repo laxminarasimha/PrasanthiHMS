@@ -8,12 +8,21 @@ import { useUnsaved } from '../../unsaved'
 import { addDays, roundClock, shortDate, slotWord } from './chartClock'
 import { asking, cellOf, type BedsideChart, type Sent } from './marGrid'
 import type { Mar, OrderBody } from './marTypes'
+import type { InfusionSide } from './nursingTypes'
 
 const ROUTES = ['Oral', 'IV', 'IM', 'SC', 'Nebulised', 'Topical', 'PR', 'Sublingual']
 const KINDS = [
   { value: 'medicine', label: 'Medicine' },
   { value: 'instruction', label: 'Instruction' },
 ]
+/** How a medicine is given as an infusion, as the doctor says it: never worked out from its name or route. */
+const INFUSIONS: { value: InfusionSide; label: string }[] = [
+  { value: 'fluid', label: 'IV fluid' },
+  { value: 'drug', label: 'A medicine run in' },
+]
+/** The server's own words for the two marks that do not go together, said before Save. */
+const EACH_TIME_INFUSION = 'An infusion’s dose is not decided at each time: untick that, write its strength in Dose (for example 50 units in 50 ml), and its rate when each bottle is started.'
+const INSULIN_FLUID = 'An insulin drip is given as a medicine run in: choose that, with its strength in Dose (for example 50 units in 50 ml).'
 /** How a medicine is timed: at ticked chart times, only when needed, once now, or at no set times at all. */
 type Timing = 'times' | 'prn' | 'stat' | 'none' | ''
 const OTHER_TIMINGS: { value: Exclude<Timing, 'times' | ''>; label: string }[] = [
@@ -52,6 +61,10 @@ export function OrderForm({ mar, telephone, caseDoctor, url, before, send, onClo
   const [days, setDays] = useState('')
   const [lastDay, setLastDay] = useState('')
   const [eachTime, setEachTime] = useState(false)
+  // Given as an infusion (its bottles started and finished on the IV chart), and insulin (on the diabetic chart): the
+  // doctor's marks, neither ever chosen for them.
+  const [infusion, setInfusion] = useState<InfusionSide | ''>('')
+  const [insulin, setInsulin] = useState(false)
   const [note, setNote] = useState('')
   const [doctorId, setDoctorId] = useState('')
   const [errors, setErrors] = useState<FieldErrors>({})
@@ -61,7 +74,7 @@ export function OrderForm({ mar, telephone, caseDoctor, url, before, send, onClo
   // A half-written order is not lost by leaving the page (Back, a notice tapped, closing the tab) without being asked,
   // as with any half-filled form. The window is told too, so Close, Escape or a click outside ask before losing it, also
   // after a Save that was refused; while the order is on its way they do nothing, and Cancel waits for its answer.
-  const started = [title, dose, route, frequency, days, lastDay, note, doctorId].some((v) => v.trim() !== '') || ticks.length > 0 || timing !== '' || eachTime
+  const started = [title, dose, route, frequency, days, lastDay, note, doctorId].some((v) => v.trim() !== '') || ticks.length > 0 || timing !== '' || eachTime || infusion !== '' || insulin
   useUnsaved(started, telephone ? 'This telephone order is not saved yet. Leave without saving it?' : 'This order is not saved yet. Leave without saving it?')
 
   const medicine = telephone || kind === 'medicine'
@@ -129,6 +142,8 @@ export function OrderForm({ mar, telephone, caseDoctor, url, before, send, onClo
     if (medicine && mar) {
       if (!timing) missing.slots = 'Tick the times it is given, or choose As needed, STAT or No set times.'
       else if ((timing === 'times' || timing === 'none') && !frequency.trim()) missing.frequency = 'Write how often, or tap a word.'
+      if (infusion && eachTime) missing.infusion = EACH_TIME_INFUSION
+      if (infusion === 'fluid' && insulin) missing.insulin = INSULIN_FLUID
     }
     if (telephone && !doctorId) missing.telephone_doctor_id = 'Choose the doctor who gave this order by telephone.'
     if (Object.keys(missing).length) return setErrors(missing)
@@ -157,6 +172,9 @@ export function OrderForm({ mar, telephone, caseDoctor, url, before, send, onClo
         body.stat = timing === 'stat'
         body.dose_each_time = eachTime
         if (lastDay) body.planned_stop_on = lastDay
+        // Asked on this form, so sent either way: an order left unticked is "not insulin", never "not said".
+        body.infusion = infusion || null
+        body.insulin = insulin
       }
       if (telephone) body.telephone_doctor_id = Number(doctorId)
     }
@@ -169,7 +187,7 @@ export function OrderForm({ mar, telephone, caseDoctor, url, before, send, onClo
   }
 
   const error = (key: string) => errors[key] && <span className="field-error">{errors[key]}</span>
-  const shownHere = ['title', 'dose', 'frequency', 'slots', 'prn', 'stat', 'planned_stop_on', 'dose_each_time', 'telephone_doctor_id']
+  const shownHere = ['title', 'dose', 'frequency', 'slots', 'prn', 'stat', 'planned_stop_on', 'dose_each_time', 'telephone_doctor_id', 'infusion', 'insulin']
   const elsewhere = Object.entries(errors).filter(([key]) => shownHere.indexOf(key) === -1)
 
   return (
@@ -223,7 +241,14 @@ export function OrderForm({ mar, telephone, caseDoctor, url, before, send, onClo
           <>
             <label className="field">
               <span className="field-label">Dose</span>
-              <input maxLength={60} placeholder={eachTime ? 'Decided at each time' : '1 g'} value={eachTime ? '' : dose} disabled={eachTime} onChange={(e) => setDose(e.target.value)} aria-invalid={Boolean(errors.dose)} />
+              <input
+                maxLength={60}
+                placeholder={eachTime ? 'Decided at each time' : infusion === 'fluid' ? '500 ml' : infusion === 'drug' ? '1 g in 100 ml' : '1 g'}
+                value={eachTime ? '' : dose}
+                disabled={eachTime}
+                onChange={(e) => setDose(e.target.value)}
+                aria-invalid={Boolean(errors.dose)}
+              />
               {error('dose')}
             </label>
             <label className="field">
@@ -239,12 +264,34 @@ export function OrderForm({ mar, telephone, caseDoctor, url, before, send, onClo
               <label className="check span-2 two-line">
                 <input type="checkbox" checked={eachTime} onChange={(e) => setEachTime(e.target.checked)} />
                 <span>
-                  Dose decided at each time (insulin and the like)
-                  <small className="muted block">The nurse writes the amount given each time. Put the guidance, such as a sliding scale, in the note.</small>
+                  Dose decided at each time
+                  <small className="muted block">The nurse writes the amount given each time. Put the guidance, such as a sliding scale, in the note: the nurse sees it in full when giving it.</small>
                 </span>
               </label>
             )}
             {error('dose_each_time')}
+            {mar && (
+              <label className="check span-2 two-line">
+                <input type="checkbox" checked={insulin} onChange={(e) => setInsulin(e.target.checked)} />
+                <span>
+                  Insulin (shows on the diabetic chart)
+                  <small className="muted block">Tick for any insulin, a fixed dose too. A dose decided at each time that is not insulin (heparin by APTT, potassium by level) stays unticked.</small>
+                </span>
+              </label>
+            )}
+            {error('insulin')}
+            {mar && (
+              <div className="span-2">
+                <ChoiceChips label="Given as an infusion" options={INFUSIONS} value={infusion} onChange={(v) => setInfusion(v === 'fluid' || v === 'drug' ? v : '')} error={errors.infusion} />
+                <small className="muted block">
+                  {infusion === 'fluid'
+                    ? 'Each bottle is started, then Finished with the volume that went in, on the IV chart. Its rate is written when each bottle is started.'
+                    : infusion === 'drug'
+                      ? 'Each run is started, its rate changed while it runs, and Finished, on the IV chart. An insulin drip is one of these, ticked Insulin, its strength in Dose.'
+                      : 'Only for a bottle of IV fluid, or a medicine run in over time. An injection pushed in one go is not: it stays on the medicine chart.'}
+                </small>
+              </div>
+            )}
             <div className="field span-2">
               <span className="field-label">
                 How often{mar && <span className="req"> *</span>}

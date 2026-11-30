@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { clockOffset, serverMs, serverStamp } from './chartClock'
-import { actionsFor, asking, cellShown, coveredLabel, dayBox, fromYesterday, lastGivenLine, otherOrderLine, rowsOf, stateAt, stayDays, timeBox, unconfirmed, mayConfirm, asNeededLine } from './marGrid'
+import { actionsFor, asking, cellShown, coveredLabel, dayBox, entryLine, findDose, fromYesterday, isBottle, lastGivenLine, openBottleLine, otherOrderLine, removeQuestion, rowsOf, stateAt, stayDays, stillRunning, timeBox, unconfirmed, mayConfirm, asNeededLine } from './marGrid'
 import type { Mar, MarCell, MarDose, MarOrder, MarRow } from './marTypes'
 
 // Every time here is the server's own clock, as strings: nothing depends on the time zone of the machine running the tests.
@@ -310,5 +310,90 @@ describe('the server’s clock on this device', () => {
     const offset = clockOffset('2026-11-29 10:00', arrived)
     expect(serverStamp(arrived + offset + 5 * 60000)).toBe('2026-11-29 10:05')
     expect(clockOffset('not a time', arrived)).toBe(0)
+  })
+})
+
+describe('a bottle of an order given as an infusion (the IV chart)', () => {
+  const drip = order({ title: 'IVF Sample NS 500 ml', dose: '500 ml', frequency: 'TDS', ticks: ['06:00', '14:00', '22:00'], infusion: 'fluid' })
+  /** A bottle's entry as the server sends it: started 6:05 AM at 100 ml/hr, its end and volume when recorded. */
+  const bottle = (over: Partial<MarDose> = {}): MarDose =>
+    dose({ id: 70, given_at: '2026-11-29 06:05', slot: '06:00', rate: '100 ml/hr', rates: [], ended_at: null, ender: null, volume_ml: null, intake_id: null, end_removable: false, intake_addable: false, ...over })
+  const heldBy = (at: string, slot: string, day: string) => ({ dose_id: 70, at, slot, slot_on: day })
+
+  it('tells a bottle from any other dose by its end, recorded or not, and one still running', () => {
+    expect([isBottle(bottle()), isBottle(dose())]).toEqual([true, false])
+    expect([stillRunning(bottle()), stillRunning(bottle({ ended_at: '2026-11-29 10:30' })), stillRunning(dose())]).toEqual([true, false, false])
+    expect(stillRunning(bottle({ status: 'held' }))).toBe(false)
+  })
+
+  it('says a time held off by a running bottle is running since its start, at its rate now, never "covered by a dose"', () => {
+    const two = cell('2026-11-29 14:00', null, { state: 'covered', running: true, covered_by: heldBy('2026-11-29 06:05', '06:00', '2026-11-29') })
+    expect(coveredLabel(two)).toBe('Running since 6:05 AM')
+    expect(coveredLabel(two, bottle())).toBe('Running since 6:05 AM · 100 ml/hr')
+    // Its rate as last changed; nothing worked out from it.
+    expect(coveredLabel(two, bottle({ rates: [{ id: 3, at: '2026-11-29 11:00', rate: '60 ml/hr', by: null, removable: false }] }))).toBe('Running since 6:05 AM · 60 ml/hr')
+    // Ended after the time's whole window: it stays held, said as a bottle that was still running.
+    expect(coveredLabel(two, bottle({ ended_at: '2026-11-29 23:00' }))).toBe('The 6:05 AM bottle was still running (ended 11:00 PM)')
+    const morning = cell('2026-11-30 06:00', null, { state: 'covered', running: true, covered_by: heldBy('2026-11-29 22:05', '22:00', '2026-11-29') })
+    expect(coveredLabel(morning, bottle({ given_at: '2026-11-29 22:05', ended_at: '2026-11-30 07:30' }))).toBe('The 29 Nov 10:05 PM bottle was still running (ended 30 Nov 7:30 AM)')
+    // A medicine's covered time reads as it always has.
+    const covered = cell('2026-11-29 14:00', null, { state: 'covered', covered_by: { dose_id: 9, at: '2026-11-29 11:00', slot: '06:00', slot_on: '2026-11-29' } })
+    expect(coveredLabel(covered)).toBe('Covered by the 11:00 AM dose (29 Nov 6 AM dose)')
+    expect(actionsFor(two, drip, ms('2026-11-29 13:30'))).toEqual({ prompt: 'Running since 6:05 AM. Not asked.', actions: ['record_anyway'], enter: null })
+  })
+
+  it('shows a cell whose bottle runs, and a time it holds off, as Running', () => {
+    const six = cell('2026-11-29 06:00', null, { state: 'done', chase_until: null, doses: [bottle()] })
+    expect(cellShown(six, ms('2026-11-29 09:00')).word).toBe('Running')
+    expect(cellShown({ ...six, doses: [bottle({ ended_at: '2026-11-29 10:30' })] }, ms('2026-11-29 11:00')).word).toBe('Given')
+    expect(cellShown(cell('2026-11-29 14:00', null, { state: 'covered', running: true }), ms('2026-11-29 13:30')).word).toBe('Running')
+    expect(cellShown(cell('2026-11-29 14:00', null, { state: 'covered' }), ms('2026-11-29 13:30')).word).toBe('Covered')
+  })
+
+  it('asks a later time of the order as usual, naming the bottle still recorded as running, with nothing on Enter', () => {
+    const ten = cell('2026-11-29 22:00', '2026-11-30 09:00', { open_bottle: { dose_id: 70, at: '2026-11-29 06:05' } })
+    const line = 'The 6:05 AM bottle is still recorded as running: check it, record Finished, or record this bottle if a second line runs.'
+    expect(openBottleLine(ten, '2026-11-29')).toBe(line)
+    expect(openBottleLine(cell('2026-11-29 22:00', null), '2026-11-29')).toBeNull()
+    expect(actionsFor({ ...ten, state: 'due' }, drip, ms('2026-11-29 21:30'))).toEqual({ prompt: line, actions: ['give_now', 'not_given', 'give_at'], enter: null })
+    expect(actionsFor({ ...ten, state: 'overdue' }, drip, ms('2026-11-29 23:30')).prompt).toBe(`${line} Nothing recorded since 9 PM. Check whether it was given before giving it.`)
+    expect(actionsFor(ten, drip, ms('2026-11-29 19:30')).prompt).toBe(`${line} Not due until 9 PM. Given early?`)
+    // A due time with no bottle open still takes Enter.
+    expect(actionsFor(cell('2026-11-29 22:00', '2026-11-30 09:00', { state: 'due' }), drip, ms('2026-11-29 21:30')).enter).toBe('give_now')
+    // The next morning it says the day.
+    expect(openBottleLine(cell('2026-11-30 06:00', null, { open_bottle: { dose_id: 70, at: '2026-11-29 06:05' } }), '2026-11-30')).toBe(
+      'The bottle started yesterday 6:05 AM is still recorded as running: check it, record Finished, or record this bottle if a second line runs.',
+    )
+    expect(openBottleLine(cell('2026-11-30 06:00', null, { open_bottle: { dose_id: 70, at: '2026-11-26 06:05' } }), '2026-11-30')).toMatch(/^The bottle started 26 Nov 6:05 AM is still/)
+  })
+
+  it('words a bottle as started, at its rate and each change, and once ended with who ended it and its volume', () => {
+    expect(entryLine(bottle(), '2026-11-29')).toBe('Started 6:05 AM by Sample Nurse · 100 ml/hr · running')
+    const ended = bottle({ rates: [{ id: 3, at: '2026-11-29 09:00', rate: '60 ml/hr', by: null, removable: false }], ended_at: '2026-11-29 10:30', ender: { id: 4, name: 'Sample Nurse B' }, volume_ml: 300, intake_id: 12 })
+    expect(entryLine(ended, '2026-11-29')).toBe('Started 6:05 AM by Sample Nurse · 100 ml/hr · 60 ml/hr from 9:00 AM · ended 10:30 AM by Sample Nurse B · 300 ml (on the intake)')
+    expect(entryLine(bottle({ status: 'held', remarks: 'Nil by mouth' }), '2026-11-29')).toBe('Not given 6:05 AM by Sample Nurse · Nil by mouth')
+    expect(entryLine(dose(), '2026-11-29')).toBe('Given 10:05 AM by Sample Nurse')
+  })
+
+  it('finds any entry of the answer by its id, in a cell, the STAT, the as-needed lane or under other times', () => {
+    const mar = chart({
+      days: [
+        { date: '2026-11-28', rows: [row(1, { '06:00': cell('2026-11-28 06:00', null, { doses: [bottle({ id: 41 })] }) }, { prn: [dose({ id: 42 })] })] },
+        { date: '2026-11-29', rows: [row(2, {}, { stat: cell('2026-11-29 09:00', null, { slot: 'STAT', doses: [dose({ id: 43 })] }), other: [dose({ id: 44 })] })] },
+      ],
+    })
+    expect([41, 42, 43, 44].map((id) => findDose(mar, id)?.id)).toEqual([41, 42, 43, 44])
+    expect([findDose(mar, 99), findDose(null, 41)]).toEqual([null, null])
+  })
+
+  it('asks before one’s own entry is removed, naming it as the chart does, and starts on the button that keeps it', () => {
+    expect(removeQuestion(bottle(), 'IVF Sample NS 500 ml', '2026-11-29')).toEqual({
+      title: 'Remove this entry?',
+      sub: 'IVF Sample NS 500 ml · Started 6:05 AM by Sample Nurse · 100 ml/hr · running',
+      body: 'Only do this if it was entered by mistake.',
+      yes: 'Remove the entry',
+      no: 'Keep it',
+      danger: true,
+    })
   })
 })

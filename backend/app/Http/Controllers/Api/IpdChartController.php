@@ -15,16 +15,14 @@ use App\Models\User;
 use App\Support\BedsideChart;
 use App\Support\ChartRules;
 use App\Support\DoseSlots;
+use App\Support\DoseWriter;
 use App\Support\PhoneNotice;
 use App\Support\VitalRules;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
-use Throwable;
 
 /**
  * The bedside chart of an inpatient: observations, the doctor's orders, the record of medicines
@@ -39,9 +37,6 @@ use Throwable;
  */
 class IpdChartController extends Controller
 {
-    /** The amount of a dose decided at each time, as it is written: a number and a unit ("8 units", "2.5 ml"). */
-    private const AMOUNT = '/^(?!0+(\.0+)? )\d{1,5}(\.\d{1,2})? (units|ml|mg|mcg|g)$/';
-
     public function show(Request $request, Admission $admission): JsonResponse
     {
         ChartRules::mustChart($request);
@@ -93,14 +88,23 @@ class IpdChartController extends Controller
     }
 
     /**
-     * Removes an observations entry made by mistake. Intake, output and a note written with it stay, no longer linked
-     * to it (never removed with it). The record keeps what was removed, since the entry itself is gone.
+     * Removes an observations entry made by mistake, while the patient is admitted. Intake, output and a note written
+     * with it stay, no longer linked to it (never removed with it). A reading an insulin dose was decided on is not
+     * removed until the dose is; nor one saved with a nursing note that has no words of its own, which would be left
+     * saying nothing. The record keeps what was removed, since the entry itself is gone.
      */
     public function destroyVitals(Request $request, Admission $admission, AdmissionVital $vital): JsonResponse
     {
         ChartRules::mustChart($request);
         abort_unless($vital->admission_id === $admission->id, 404);
-        ChartRules::mustBeOwnAndRecent($request, $vital, $vital->recorded_by);
+        ChartRules::mustBeRemovable($request, $admission, $vital, $vital->recorded_by);
+        // A database not yet given these links has none.
+        if (DoseSlots::safely(fn () => AdmissionVital::linkedToDoses([$vital->id]), []) !== []) {
+            throw ValidationException::withMessages(['entry' => 'An insulin dose was recorded for this reading: remove the insulin entry first.']);
+        }
+        if (DoseSlots::safely(fn () => AdmissionNote::wordlessLinking([$vital->id]), []) !== []) {
+            throw ValidationException::withMessages(['entry' => 'This round was saved with a nursing note that has no words: delete the note, or add words to it, first.']);
+        }
         $what = "IPD {$admission->ipd_no}: Removed an observations entry · {$vital->recorded_at->format('j M g:i A')} · ".self::readingWords($vital);
         DB::transaction(function () use ($vital) {
             // The links that pointed at it are let go of in the same step. A database not yet given them has none.
@@ -140,11 +144,14 @@ class IpdChartController extends Controller
             'planned_stop_on' => ['nullable', 'date_format:Y-m-d'],
             'dose_each_time' => ['nullable', 'boolean'],
             'telephone_doctor_id' => ['nullable', 'integer'],
+            'infusion' => ['nullable', Rule::in(AdmissionOrder::INFUSIONS)],
+            'insulin' => ['nullable', 'boolean'],
         ], [
             'title.required' => 'Write the medicine or the instruction.',
             'slots.array' => 'Choose times from the chart’s columns.',
             'planned_stop_on.date_format' => 'Choose the last day of the course as a date.',
             'telephone_doctor_id.integer' => 'Choose the doctor who gave this order.',
+            'infusion.in' => 'Choose IV fluid, or a medicine run in.',
         ]);
         $user = $request->user();
         $chart = $this->chartColumns($request, $data, DoseSlots::settings());
@@ -209,7 +216,8 @@ class IpdChartController extends Controller
      * Records one dose of a medicine: given, held back, or refused. A dose recorded for a time on the medicine chart
      * names that time (or PRN, or the STAT), and its time must fall in that time's window; a dose given without a
      * time sent is given now, by the server's clock. A second dose too close to one already given, of this order or
-     * of the same medicine under another, is refused until it is confirmed as a real second dose.
+     * of the same medicine under another, is refused until it is confirmed as a real second dose. A bottle of an order
+     * given as an infusion may carry its rate, and a medicine run in when it finished. The step is DoseWriter's.
      */
     public function storeDose(Request $request, Admission $admission, AdmissionOrder $order): JsonResponse
     {
@@ -219,64 +227,86 @@ class IpdChartController extends Controller
         if ($order->kind !== 'medicine') {
             throw ValidationException::withMessages(['order' => 'Only a medicine order has doses to record.']);
         }
-        $data = $request->validate([
-            'status' => ['required', Rule::in(AdmissionDose::STATUSES)],
-            'remarks' => ['nullable', 'string', 'max:255', Rule::requiredIf(fn () => in_array($request->input('status'), ['held', 'refused'], true))],
-            'slot' => ['nullable', 'string', 'regex:/^(([01]\d|2[0-3]):[0-5]\d|PRN|STAT)$/'],
-            'slot_on' => ['nullable', 'string'],
-            'given_at' => ['nullable', 'date', 'before_or_equal:'.now()->addMinutes(5)->format('Y-m-d H:i:s'), 'after_or_equal:'.$admission->admitted_at->format('Y-m-d H:i:s')],
-            'dose_given' => ['nullable', 'string', 'max:30'],
-            'confirm_repeat' => ['nullable', 'boolean'],
-        ], [
-            'remarks.required' => 'Say why the dose was not given.',
-            'slot.regex' => 'Choose one of the times on the medicine chart.',
-        ] + ChartRules::whenMessages('given_at'));
+        $data = $request->validate(self::doseRules($admission), self::doseMessages());
+        $data['confirm_repeat'] = $request->boolean('confirm_repeat');
 
         $user = $request->user();
+        // Read before the step, so that the step reads nothing before it holds the orders.
         $settings = DoseSlots::settings();
-        $now = now()->startOfMinute();
-        $sent = isset($data['given_at']) ? Carbon::parse($data['given_at']) : null;
-        // The other orders of the same medicine in this stay: a dose given under one is checked against the others.
-        $same = AdmissionOrder::where('admission_id', $admission->id)->where('kind', 'medicine')->get(['id', 'admission_id', 'kind', 'title'])
-            ->filter(fn (AdmissionOrder $other) => DoseSlots::sameMedicine($order, $other))->pluck('id')->all();
-
-        DB::transaction(function () use ($admission, $order, $same, $data, $request, $user, $settings, $now, $sent) {
-            // Held while the checks are made, in order, so two taps on one cell cannot both pass them. Order rows only.
-            $locked = AdmissionOrder::whereIn('id', [$order->id, ...$same])->orderBy('id')->lockForUpdate()->get();
-            $o = $locked->firstWhere('id', $order->id);
-            abort_unless($o !== null && $o->admission_id === $admission->id, 404);
-            if ($o->kind !== 'medicine') {
-                throw ValidationException::withMessages(['order' => 'Only a medicine order has doses to record.']);
-            }
-            $locked->load('doses.giver:id,name');
-            $others = $locked->filter(fn (AdmissionOrder $other) => DoseSlots::sameMedicine($o, $other))->values();
-
-            $amount = $this->amountGiven($o, $data);
-            if ($data['status'] === 'given' && DoseSlots::needsReason($o) && blank($data['remarks'] ?? null)) {
-                throw ValidationException::withMessages(['remarks' => 'Say why it was given.']);
-            }
-            [$slot, $slotOn, $cell, $at] = $this->doseCell($o, $data, $sent, $now, $admission, $settings, $others);
-            if ($data['status'] === 'given' && ! $request->boolean('confirm_repeat')) {
-                $this->mustNotRepeat($o, $slot, $slotOn, $cell, $at, $now, $admission, $settings, $others);
-            }
-
-            $o->doses()->create([
-                'given_at' => $at, 'status' => $data['status'], 'remarks' => $data['remarks'] ?? null,
-                'slot' => $slot, 'slot_on' => $slotOn, 'dose_given' => $amount, 'given_by' => $user->id,
-            ]);
-        });
+        $same = self::sameMedicineIds($admission, $order);
+        DB::transaction(fn () => DoseWriter::record($admission, $order, $user, $data, $same, $settings));
 
         return response()->json(BedsideChart::present($admission, $user), 201);
     }
 
-    /** Removes an entry made by mistake. The record keeps what was removed, since the entry itself is gone. */
+    /**
+     * The rules of a dose's fields, under a prefix ('insulin.' on the sugar round); confirm_repeat is always at the top.
+     *
+     * @return array<string, list<mixed>>
+     */
+    public static function doseRules(Admission $admission, string $prefix = ''): array
+    {
+        $soon = now()->addMinutes(5)->format('Y-m-d H:i:s');
+
+        return [
+            "{$prefix}status" => ['required', Rule::in(AdmissionDose::STATUSES)],
+            "{$prefix}remarks" => ['nullable', 'string', 'max:255', Rule::requiredIf(fn () => in_array(request()->input("{$prefix}status"), ['held', 'refused'], true))],
+            "{$prefix}slot" => ['nullable', 'string', 'regex:/^(([01]\d|2[0-3]):[0-5]\d|PRN|STAT)$/'],
+            "{$prefix}slot_on" => ['nullable', 'string'],
+            "{$prefix}given_at" => ['nullable', 'date', 'before_or_equal:'.$soon, 'after_or_equal:'.$admission->admitted_at->format('Y-m-d H:i:s')],
+            "{$prefix}dose_given" => ['nullable', 'string', 'max:30'],
+            "{$prefix}rate" => ['nullable', 'string', 'max:30'],
+            "{$prefix}ended_at" => ['nullable', 'date', 'before_or_equal:'.$soon],
+            'confirm_repeat' => ['nullable', 'boolean'],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function doseMessages(string $prefix = ''): array
+    {
+        return [
+            "{$prefix}remarks.required" => 'Say why the dose was not given.',
+            "{$prefix}slot.regex" => 'Choose one of the times on the medicine chart.',
+            "{$prefix}ended_at.before_or_equal" => 'The time cannot be in the future.',
+        ] + ChartRules::whenMessages("{$prefix}given_at");
+    }
+
+    /**
+     * The other orders of the same medicine in this stay: a dose given under one is checked against the others. Read
+     * before a dose's step, which then holds them.
+     *
+     * @return list<int>
+     */
+    public static function sameMedicineIds(Admission $admission, AdmissionOrder $order): array
+    {
+        return AdmissionOrder::where('admission_id', $admission->id)->where('kind', 'medicine')->get(['id', 'admission_id', 'kind', 'title'])
+            ->filter(fn (AdmissionOrder $other) => DoseSlots::sameMedicine($order, $other))->pluck('id')->values()->all();
+    }
+
+    /**
+     * Removes an entry made by mistake, while the patient is admitted. A bottle whose volume was added to the intake is
+     * not removed until that intake entry is: the order row, then the entry, are held while that is checked, as every
+     * writer of a bottle holds them, so a Finished saved meanwhile is seen. The record keeps what was removed.
+     */
     public function destroyDose(Request $request, Admission $admission, AdmissionDose $dose): JsonResponse
     {
         ChartRules::mustChart($request);
         abort_unless($dose->order->admission_id === $admission->id, 404);
-        ChartRules::mustBeOwnAndRecent($request, $dose, $dose->given_by);
+        ChartRules::mustBeRemovable($request, $admission, $dose, $dose->given_by);
         $what = "IPD {$admission->ipd_no}: Removed a medicine entry · {$dose->order->title} · {$this->entryWords($dose)} · {$dose->status}";
-        $dose->delete();
+        DB::transaction(function () use ($dose) {
+            AdmissionOrder::whereKey($dose->admission_order_id)->lockForUpdate()->first();
+            $locked = AdmissionDose::whereKey($dose->id)->lockForUpdate()->first();
+            if (! $locked) {
+                throw ValidationException::withMessages(['entry' => 'This entry was already removed.']);
+            }
+            if (DoseSlots::safely(fn () => AdmissionFluid::where('admission_dose_id', $locked->id)->exists(), false)) {
+                throw ValidationException::withMessages(['entry' => 'This bottle’s volume is on the intake: remove that intake entry on the TPR and I/O chart first.']);
+            }
+            $locked->delete();
+        });
         AuditLog::record('ipd.dose_removed', $admission->patient_id, $admission, $what);
 
         return response()->json(BedsideChart::present($admission, $request->user()));
@@ -301,12 +331,15 @@ class IpdChartController extends Controller
         return response()->json(BedsideChart::present($admission, $request->user()), 201);
     }
 
-    /** Removes an intake or output entry made by mistake. The record keeps what was removed, since the entry itself is gone. */
+    /**
+     * Removes an intake or output entry made by mistake, while the patient is admitted. An intake made from a finished
+     * bottle frees the bottle, which may be added again. The record keeps what was removed, since the entry is gone.
+     */
     public function destroyFluid(Request $request, Admission $admission, AdmissionFluid $fluid): JsonResponse
     {
         ChartRules::mustChart($request);
         abort_unless($fluid->admission_id === $admission->id, 404);
-        ChartRules::mustBeOwnAndRecent($request, $fluid, $fluid->recorded_by);
+        ChartRules::mustBeRemovable($request, $admission, $fluid, $fluid->recorded_by);
         $side = $fluid->direction === 'out' ? 'output' : 'intake';
         $what = "IPD {$admission->ipd_no}: Removed an intake / output entry · {$fluid->recorded_at->format('j M g:i A')} · {$side} · {$fluid->kind} {$fluid->amount_ml} ml";
         $fluid->delete();
@@ -344,6 +377,8 @@ class IpdChartController extends Controller
         $stat = $flag('stat');
         $eachTime = $flag('dose_each_time');
         $frequency = trim((string) ($data['frequency'] ?? ''));
+        $infusion = $data['infusion'] ?? null;
+        $insulin = $flag('insulin');
 
         if ($data['kind'] !== 'medicine') {
             $marked = ['slots' => is_array($slots) && $slots !== [], 'prn' => $prn === true, 'stat' => $stat === true, 'planned_stop_on' => filled($data['planned_stop_on'] ?? null), 'dose_each_time' => $eachTime === true];
@@ -351,6 +386,12 @@ class IpdChartController extends Controller
                 if ($isMarked) {
                     throw ValidationException::withMessages([$key => 'Only a medicine order has times, STAT or a course.']);
                 }
+            }
+            if ($infusion !== null) {
+                throw ValidationException::withMessages(['infusion' => 'Only a medicine is given as an infusion.']);
+            }
+            if ($insulin === true) {
+                throw ValidationException::withMessages(['insulin' => 'Only a medicine is marked insulin.']);
             }
             if (filled($data['telephone_doctor_id'] ?? null)) {
                 throw ValidationException::withMessages(['telephone_doctor_id' => 'A telephone order is for a medicine.']);
@@ -430,12 +471,24 @@ class IpdChartController extends Controller
         if ($eachTime === true && filled($data['dose'] ?? null)) {
             throw ValidationException::withMessages(['dose' => 'Leave Dose empty when the dose is decided at each time; put the doctor’s guidance in Note.']);
         }
+        // A bottle or a drip runs at a rate written when each is started; what goes in is never decided at each time.
+        if ($infusion !== null && $eachTime === true) {
+            throw ValidationException::withMessages(['infusion' => 'An infusion’s dose is not decided at each time: untick that, write its strength in Dose (for example 50 units in 50 ml), and its rate when each bottle is started.']);
+        }
+        // An insulin drip is a medicine run in, its strength in Dose and its rate in ml/hr, never turned into units.
+        if ($infusion === 'fluid' && $insulin === true) {
+            throw ValidationException::withMessages(['insulin' => 'An insulin drip is given as a medicine run in: choose that, with its strength in Dose (for example 50 units in 50 ml).']);
+        }
         $lastDay = $data['planned_stop_on'] ?? null;
         if ($lastDay !== null && $lastDay < today()->toDateString()) {
             throw ValidationException::withMessages(['planned_stop_on' => 'The last day of the course cannot be before today.']);
         }
 
-        return ['frequency' => $frequency !== '' ? $frequency : null, 'slots' => $ticks, 'prn' => $prn, 'stat' => $stat, 'planned_stop_on' => $lastDay, 'dose_each_time' => $eachTime];
+        // The doctor's marks, kept only as sent: an order from a page that never asked them leaves them empty ("from
+        // before"), never "no", and a database a release behind still takes the order.
+        $marks = array_filter(['infusion' => $infusion, 'insulin' => $insulin], fn ($mark) => $mark !== null);
+
+        return ['frequency' => $frequency !== '' ? $frequency : null, 'slots' => $ticks, 'prn' => $prn, 'stat' => $stat, 'planned_stop_on' => $lastDay, 'dose_each_time' => $eachTime] + $marks;
     }
 
     /**
@@ -470,180 +523,6 @@ class IpdChartController extends Controller
         }
 
         return $doctor;
-    }
-
-    /**
-     * The amount written for a dose decided at each time, which a given dose of such a medicine must have. Never for
-     * any other dose.
-     *
-     * @param  array<string, mixed>  $data
-     */
-    private function amountGiven(AdmissionOrder $o, array $data): ?string
-    {
-        $amount = trim((string) ($data['dose_given'] ?? ''));
-        if ($o->dose_each_time === true && $data['status'] === 'given') {
-            if ($amount === '') {
-                throw ValidationException::withMessages(['dose_given' => 'Enter the amount given. If this page has no box for it, refresh the page.']);
-            }
-            if (preg_match(self::AMOUNT, $amount) !== 1) {
-                throw ValidationException::withMessages(['dose_given' => 'Write the amount as a number and one of: units, ml, mg, mcg, g.']);
-            }
-
-            return $amount;
-        }
-        if ($amount !== '') {
-            throw ValidationException::withMessages(['dose_given' => 'An amount is written only when the dose is decided at each time and it was given.']);
-        }
-
-        return null;
-    }
-
-    /**
-     * Where a dose is filed and the time it carries: the cell it was sent for, whose window the time must fall in, or,
-     * sent without a time on the chart, any time of the stay as before. A stopped medicine takes only a dose given
-     * before the stop, written with the time it was given in its cell: a time whose due hour had begun by the stop.
-     *
-     * @param  array<string, mixed>  $data
-     * @param  array<string, mixed>  $settings
-     * @param  Collection<int, AdmissionOrder>  $others
-     * @return array{0: ?string, 1: ?string, 2: ?array<string, mixed>, 3: Carbon}
-     */
-    private function doseCell(AdmissionOrder $o, array $data, ?Carbon $sent, Carbon $now, Admission $admission, array $settings, $others): array
-    {
-        $slot = $data['slot'] ?? null;
-        // To the minute, as DoseSlots reads it and every screen shows it.
-        $stopped = $o->stopped_at?->copy()->startOfMinute();
-        if ($slot === null) {
-            if ($stopped) {
-                throw ValidationException::withMessages(['order' => 'This medicine was stopped. It cannot be given.']);
-            }
-
-            return [null, null, null, $sent ?? $now];
-        }
-        if ($stopped) {
-            if ($sent === null) {
-                throw ValidationException::withMessages(['given_at' => 'This medicine was stopped at '.$stopped->format('g:i A').'. Enter the time the dose was given, before it was stopped.']);
-            }
-            if ($sent->gt($stopped)) {
-                throw ValidationException::withMessages(['given_at' => 'This medicine was stopped at '.$stopped->format('g:i A').'; a dose after that cannot be recorded here.']);
-            }
-        }
-        $at = $sent ?? $now;
-        $day = match ($slot) {
-            'PRN' => $at->toDateString(),
-            'STAT' => $o->started_at?->toDateString() ?? $at->toDateString(),
-            default => $data['slot_on'] ?? null,
-        };
-        // A time on the chart is a time on one day of it; the screens read the refusal on the slot.
-        if (! is_string($day) || ! DoseSlots::isDay($day)) {
-            throw ValidationException::withMessages(['slot' => 'Choose the day of this dose on the medicine chart.']);
-        }
-
-        try {
-            $cell = DoseSlots::cell($o, $slot, $day, $admission, $now, $settings, $others);
-        } catch (Throwable $e) {
-            report($e);
-            throw ValidationException::withMessages(['slot' => 'This dose could not be placed on the chart. Record it with the time it was given.']);
-        }
-        if ($cell === null) {
-            throw ValidationException::withMessages(['slot' => match ($slot) {
-                'PRN' => 'This medicine is not given as needed: record it at one of its times.',
-                'STAT' => 'This medicine is not a STAT order: record it at one of its times.',
-                default => 'This medicine is not charted at '.self::clock($slot).' on '.Carbon::parse($day)->format('j M').'.',
-            }]);
-        }
-        if ($slot === 'PRN') {
-            return ['PRN', $day, $cell, $at];
-        }
-
-        $label = self::cellLabel($cell);
-        $reach = Carbon::parse($cell['reach_from']);
-        $until = Carbon::parse($cell['window_to']);
-        // A time whose due hour had begun when the medicine was stopped still takes the dose given for it before then.
-        if ($stopped && Carbon::parse($cell['due_from'])->gte($stopped)) {
-            throw ValidationException::withMessages(['slot' => 'This medicine was stopped at '.$stopped->format('g:i A').', before '.$label.'.']);
-        }
-        if ($sent === null) {
-            if ($now->lt($reach)) {
-                $when = self::clock($reach->format('H:i')).($reach->toDateString() === $now->toDateString() ? '' : ' on '.$reach->format('j M'));
-                throw ValidationException::withMessages(['slot' => ucfirst(self::cellLabel($cell, $cell['day'] !== $now->toDateString())).' can be recorded from '.$when.'.']);
-            }
-            if ($now->gt($until)) {
-                throw ValidationException::withMessages(['given_at' => ucfirst($label).' is past. If it was given, enter the time it was given.']);
-            }
-        } elseif ($sent->lt($reach) || $sent->gt($until)) {
-            $time = $sent->toDateString() === $cell['day'] ? $sent->format('g:i A') : $sent->format('j M g:i A');
-            throw ValidationException::withMessages(['given_at' => "{$time} is not near {$label}: record it under the dose it was given for."]);
-        }
-
-        return [$slot, $cell['day'], $cell, $at];
-    }
-
-    /**
-     * Refuses a second dose given too close to another, unless it is said to be a real second dose: the cell already
-     * holds a dose given, a dose of this order was given within half its interval, or the same medicine was given
-     * under another order that close. A dose sent with a time on the chart is answered on confirm_repeat; one sent
-     * without, as older pages do, also on given_at, in the words those pages know.
-     *
-     * @param  ?array<string, mixed>  $cell
-     * @param  array<string, mixed>  $settings
-     * @param  Collection<int, AdmissionOrder>  $others
-     */
-    private function mustNotRepeat(AdmissionOrder $o, ?string $slot, ?string $slotOn, ?array $cell, Carbon $at, Carbon $now, Admission $admission, array $settings, $others): void
-    {
-        if ($cell !== null && $slot !== 'PRN') {
-            $given = collect($cell['doses'])->where('status', 'given')->last();
-            if ($given) {
-                $time = Carbon::parse($given['given_at']);
-                $who = $given['giver']['name'] ?? 'someone';
-                throw ValidationException::withMessages(['confirm_repeat' => ucfirst(self::cellLabel($cell))." was already recorded as given at {$time->format('g:i A')} by {$who}. Record another only if a second dose really was given."]);
-            }
-        }
-
-        $day = $slotOn !== null && $slot !== 'PRN' ? $slotOn : $at->toDateString();
-        try {
-            $near = DoseSlots::closest($o, $at, $day, $admission, $now, $settings, $others);
-        } catch (Throwable $e) {
-            report($e);
-            if ($slot !== null) {
-                throw ValidationException::withMessages(['slot' => 'This dose could not be placed on the chart. Record it with the time it was given.']);
-            }
-            // Only the old check is left: a dose given less than 30 minutes from another.
-            $close = $o->doses->first(fn (AdmissionDose $d) => $d->status === 'given' && abs($d->given_at->getTimestamp() - $at->getTimestamp()) < 1800);
-            if ($close) {
-                $words = 'This medicine was recorded as given at '.$close->given_at->format('g:i A').', less than 30 minutes from this time. Record it again only if a second dose really was given.';
-                throw ValidationException::withMessages(['given_at' => $words, 'confirm_repeat' => $words]);
-            }
-
-            return;
-        }
-
-        $title = $o->title;
-        if ($near['same'] !== null) {
-            $found = $near['same'];
-            $for = match (true) {
-                $found['slot'] === 'STAT' => ' (the STAT dose)',
-                is_string($found['slot']) && DoseSlots::isTime($found['slot']) => ' (for the '.self::clock($found['slot']).' dose'.($found['slot_on'] !== $day ? ' of '.Carbon::parse($found['slot_on'])->format('j M') : '').')',
-                default => '',
-            };
-            $words = "{$title} was given at ".self::timeOn($found['at'], $at).$for.', '.self::span($found['minutes']).' from this time. Record another only if the doctor wants doses this close; otherwise mark this one Not given.';
-        } elseif ($near['other'] !== null) {
-            $found = $near['other'];
-            $stat = DoseSlots::isStat($found['order']) ? ' (STAT)' : '';
-            $words = "{$title} was given at ".self::timeOn($found['at'], $at)." under {$found['order']->title}{$stat}, ".self::span($found['minutes']).' from this time. Record another only if the doctor wants doses this close; otherwise mark this one Not given.';
-        } else {
-            return;
-        }
-
-        if ($slot !== null) {
-            throw ValidationException::withMessages(['confirm_repeat' => $words]);
-        }
-        // Older pages offer to record again when they read "less than 30 minutes"; for a longer gap, they cannot.
-        $close = $near['same'] ?? $near['other'];
-        $older = $close['minutes'] < 30
-            ? 'This medicine was recorded as given at '.$close['at']->format('g:i A').', less than 30 minutes from this time. Record it again only if a second dose really was given.'
-            : $words.' If this page has no button for that, refresh it.';
-        throw ValidationException::withMessages(['given_at' => $older, 'confirm_repeat' => $words]);
     }
 
     /** What an entry was for, as the record of its removal names it: the time on the chart, or when it was given. */
@@ -693,44 +572,6 @@ class IpdChartController extends Controller
         }
 
         return ($hours % 12 ?: 12).($minutes ? ':'.str_pad((string) $minutes, 2, '0', STR_PAD_LEFT) : '').($hours < 12 ? ' AM' : ' PM');
-    }
-
-    /**
-     * A cell as a dose is spoken of: "the 10 PM dose of 28 Nov", or "the STAT dose".
-     *
-     * @param  array<string, mixed>  $cell
-     */
-    private static function cellLabel(array $cell, bool $withDay = true): string
-    {
-        if ($cell['slot'] === 'STAT') {
-            return 'the STAT dose';
-        }
-
-        return 'the '.self::clock($cell['slot']).' dose'.($withDay ? ' of '.Carbon::parse($cell['day'])->format('j M') : '');
-    }
-
-    /** When a dose was given, with its day when that is not the day of the dose being recorded. */
-    private static function timeOn(\DateTimeInterface $given, Carbon $at): string
-    {
-        $given = Carbon::instance($given);
-
-        return $given->toDateString() === $at->toDateString() ? $given->format('g:i A') : $given->format('j M g:i A');
-    }
-
-    /** "45 minutes", "1 hour 10 minutes", "6 hours". */
-    private static function span(int $minutes): string
-    {
-        if ($minutes < 1) {
-            return 'less than a minute';
-        }
-        $hours = intdiv($minutes, 60);
-        $rest = $minutes % 60;
-        $words = array_filter([
-            $hours ? $hours.($hours === 1 ? ' hour' : ' hours') : null,
-            $rest ? $rest.($rest === 1 ? ' minute' : ' minutes') : null,
-        ]);
-
-        return implode(' ', $words);
     }
 
     /** Who may read the bedside chart: those who write on it, and those allowed to see clinical records. The case sheet and the Ward view ask this too. */

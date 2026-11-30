@@ -47,8 +47,8 @@ class StaySummary
                 ->map(fn (AdmissionNote $n) => $operations->count() > 1 && filled($n->details['procedure'] ?? null) ? "{$n->details['procedure']}: {$n->details['findings']}" : $n->details['findings'])
                 ->implode("\n"),
             // What is still running on the chart is the starting point for the medicines to go home with. A STAT was
-            // ordered once, for the ward, and is never one of them.
-            'medicines' => $orders->whereNull('stopped_at')->reject(fn (AdmissionOrder $o) => DoseSlots::isStat($o))->map(fn (AdmissionOrder $o) => [
+            // ordered once, for the ward, and is never one of them; nor is a bottle or a drip given as an infusion.
+            'medicines' => $orders->whereNull('stopped_at')->reject(fn (AdmissionOrder $o) => DoseSlots::isStat($o) || in_array($o->getAttribute('infusion'), AdmissionOrder::INFUSIONS, true))->map(fn (AdmissionOrder $o) => [
                 'medicine' => $o->title, 'dose' => $o->dose ? Str::limit($o->dose, 47) : null, 'frequency' => $o->frequency ? Str::limit($o->frequency, 47) : null,
                 'timing' => null, 'duration' => null, 'instructions' => null,
             ])->values()->all(),
