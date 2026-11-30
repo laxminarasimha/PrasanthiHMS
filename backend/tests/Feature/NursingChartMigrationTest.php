@@ -29,9 +29,9 @@ use Tests\TestCase;
  * or reads a new table: the guard (DoseSlots::safely()) is what keeps the live screens answering. Made-up staff,
  * patients and medicines throughout.
  *
- * Today's writes save on such a database too, as an older page's did: an order from the new form with no mark set.
- * What it cannot keep (an insulin or infusion mark) is refused with words, never dropped; on a database given the
- * nursing chart each is kept.
+ * Today's writes save on such a database too, as an older page's did: an order from the new form with no mark set,
+ * a round with intake, output and a 0-10 pain score. What it cannot keep (an insulin or infusion mark, a FLACC score)
+ * is refused with words, never dropped; on a database given the nursing chart each is kept.
  */
 class NursingChartMigrationTest extends TestCase
 {
@@ -216,6 +216,56 @@ class NursingChartMigrationTest extends TestCase
             ->assertStatus(422)->assertJsonPath('errors.infusion.0', $waits)->assertJsonMissingValidationErrors('insulin');
         $this->postJson($orders, $order($drip))->assertStatus(422)->assertJsonPath('errors.infusion.0', $waits)->assertJsonPath('errors.insulin.0', $waits);
         $this->assertSame(['Tab Sample 5 mg', 'Inj Sample insulin drip', 'Tab Sample 10 mg', 'Inj Sample 1 g'], AdmissionOrder::orderBy('id')->pluck('title')->all());
+    }
+
+    public function test_a_round_with_intake_output_and_pain_saves_on_a_database_not_yet_given_their_columns(): void
+    {
+        [, $nurse, $stay] = $this->ward();
+        $round = "/api/ipd/admissions/{$stay->id}/chart/round";
+        $flacc = ['pain_scale' => 'flacc', 'pain_detail' => ['face' => 1, 'legs' => 0, 'activity' => 1, 'cry' => 0, 'consolability' => 0]];
+        $latest = fn () => AdmissionVital::latest('id')->first();
+        Sanctum::actingAs($nurse);
+
+        // Given the columns: intake and output are tied to the round they were written with, and each pain keeps its scale.
+        $this->postJson($round, ['pulse' => 84, 'fluids' => [['direction' => 'out', 'kind' => 'Urine', 'amount_ml' => 350], ['direction' => 'in', 'kind' => 'Oral', 'amount_ml' => 150]]])->assertCreated();
+        $this->assertSame([$latest()->id, $latest()->id], AdmissionFluid::orderBy('id')->pluck('admission_vital_id')->all());
+        $this->postJson($round, ['pain_scale' => 'nrs', 'pain_score' => 4])->assertCreated();
+        $this->assertSame(['nrs', 4], [$latest()->pain_scale, $latest()->pain_score]);
+        $this->postJson($round, $flacc)->assertCreated();
+        $this->assertSame(['flacc', 2, $flacc['pain_detail']], [$latest()->pain_scale, $latest()->pain_score, $latest()->pain_detail]);
+
+        Exceptions::fake();
+        $this->migration()->down();
+
+        // Not given them yet: intake and output save unlinked, as the older forms saved them, with readings or alone.
+        $this->postJson($round, ['pulse' => 88, 'fluids' => [['direction' => 'out', 'kind' => 'Urine', 'amount_ml' => 300], ['direction' => 'in', 'kind' => 'Oral', 'amount_ml' => 200]]])->assertCreated();
+        $this->assertSame(88, $latest()->pulse);
+        $this->postJson($round, ['fluids' => [['direction' => 'in', 'kind' => 'Oral', 'amount_ml' => 100]]])->assertCreated();
+        $this->assertSame([350, 150, 300, 200, 100], AdmissionFluid::orderBy('id')->pluck('amount_ml')->all());
+        // A 0-10 score is kept bare, as an older page's.
+        $this->postJson($round, ['pain_scale' => 'nrs', 'pain_score' => 3])->assertCreated();
+        $this->assertSame(3, $latest()->pain_score);
+        $this->assertArrayNotHasKey('pain_scale', $latest()->getAttributes());
+        // A FLACC total kept bare would read as a 0-10 score: it waits for the update, and nothing of the round is saved.
+        $rounds = AdmissionVital::count();
+        $this->postJson($round, ['pulse' => 92] + $flacc)->assertStatus(422)->assertJsonPath('errors.pain_scale.0', 'The chart is being updated: record this FLACC score again in a few minutes.');
+        $this->assertSame($rounds, AdmissionVital::count());
+    }
+
+    public function test_a_flacc_score_waits_for_its_items_when_a_sync_stopped_after_the_scale(): void
+    {
+        [, $nurse, $stay] = $this->ward();
+        $round = "/api/ipd/admissions/{$stay->id}/chart/round";
+        // Each column is added on its own: a sync that stopped between the scale and the FLACC items.
+        Schema::table('admission_vitals', fn (Blueprint $t) => $t->dropColumn('pain_detail'));
+        Exceptions::fake();
+        Sanctum::actingAs($nurse);
+
+        $this->postJson($round, ['pain_scale' => 'flacc', 'pain_detail' => ['face' => 1, 'legs' => 1, 'activity' => 0, 'cry' => 0, 'consolability' => 0]])
+            ->assertStatus(422)->assertJsonPath('errors.pain_scale.0', 'The chart is being updated: record this FLACC score again in a few minutes.');
+        $this->assertSame(0, AdmissionVital::count());
+        $this->postJson($round, ['pain_scale' => 'nrs', 'pain_score' => 3])->assertCreated();
+        $this->assertSame(['nrs', 3], [AdmissionVital::sole()->pain_scale, AdmissionVital::sole()->pain_score]);
     }
 
     /**

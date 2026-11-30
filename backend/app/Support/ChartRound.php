@@ -9,6 +9,7 @@ use App\Models\User;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -146,6 +147,8 @@ final class ChartRound
         }
         // Intake and output are tied to the round only when it is a TPR round; with pain alone they are their own row.
         $link = $vital !== null && $readings !== [] ? $vital->id : null;
+        // Code uploaded before the database was given the link saves them unlinked, as the older forms did.
+        $linked = $link !== null && $fluids !== [] && Schema::hasColumn('admission_fluids', 'admission_vital_id') ? ['admission_vital_id' => $link] : [];
         foreach ($fluids as $i => $fluid) {
             $notes = $fluid['notes'];
             if ($noteOnFluid && $i === array_key_first($fluids)) {
@@ -153,8 +156,8 @@ final class ChartRound
             }
             AdmissionFluid::create([
                 'admission_id' => $admission->id, 'recorded_at' => $at, 'recorded_by' => $by->id, 'direction' => $fluid['direction'],
-                'kind' => $fluid['kind'], 'amount_ml' => $fluid['amount_ml'], 'notes' => $notes, 'admission_vital_id' => $link,
-            ]);
+                'kind' => $fluid['kind'], 'amount_ml' => $fluid['amount_ml'], 'notes' => $notes,
+            ] + $linked);
         }
 
         return $vital;
@@ -185,6 +188,9 @@ final class ChartRound
      * The round's pain: on the numeric scale its score; on FLACC the five items, whose total the server works out (a
      * total sent with them is refused). A score sent alone, as an older page sends it, is kept with no scale said.
      *
+     * Code uploaded before the database was given the scale keeps a 0-10 score as such a page's. A FLACC total kept
+     * so would read as a 0-10 score: it is refused, to be recorded again once the database has its columns.
+     *
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>
      */
@@ -199,6 +205,9 @@ final class ChartRound
                 throw ValidationException::withMessages(["{$prefix}pain_score" => 'On FLACC the score is the total of its five items: choose the items, not the score.']);
             }
             $total = PainScale::flaccTotal($detail, $prefix);
+            if (! Schema::hasColumns('admission_vitals', ['pain_scale', 'pain_detail'])) {
+                throw ValidationException::withMessages(["{$prefix}pain_scale" => 'The chart is being updated: record this FLACC score again in a few minutes.']);
+            }
 
             return ['pain_scale' => 'flacc', 'pain_score' => $total, 'pain_detail' => PainScale::flaccDetail($detail)];
         }
@@ -210,7 +219,7 @@ final class ChartRound
                 throw ValidationException::withMessages(["{$prefix}pain_score" => 'Choose the pain score, 0 to 10.']);
             }
 
-            return ['pain_scale' => 'nrs', 'pain_score' => $score];
+            return (Schema::hasColumn('admission_vitals', 'pain_scale') ? ['pain_scale' => 'nrs'] : []) + ['pain_score' => $score];
         }
 
         return $score === null ? [] : ['pain_score' => $score];
