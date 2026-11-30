@@ -7,6 +7,8 @@ import { recentLine, useRecentPatients, type RecentPatient } from '../recentPati
 import type { Patient } from '../types'
 import { leaveThen } from '../unsaved'
 import { useFittingPrompt } from '../fittingWords'
+import { useAuth } from '../auth'
+import { deskAsk } from '../deskAsk'
 
 /** Something other than a patient that the top search found: a bill, order or IPD number, a medicine, a doctor, staff or a rep. */
 type Found = { kind: string; label: string; detail: string | null; to?: string; new_tab?: boolean; doctor_id?: number }
@@ -27,9 +29,15 @@ const TOP_BAR_PROMPTS = ['Patient, bill, medicine…', 'Patient, bill…', 'Sear
 
 export function PatientSearch({ onPick, placeholder, className = 'patient-search' }: { onPick?: (p: Patient) => void; placeholder?: string; className?: string }) {
   const navigate = useNavigate()
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
+  const { user } = useAuth()
   // On the pharmacy's billing screen the search is for whom the bill is for.
   const billing = !onPick && pathname === '/pharmacy'
+  // The front desk's own screens: there a found patient is served, not read about. Its day list keeps its day and filters.
+  const atDesk = !onPick && !billing && Boolean(user?.can_front_desk) && (pathname === '/front-desk' || pathname.startsWith('/front-desk/'))
+  const desk = pathname === '/front-desk' ? { pathname, search } : '/front-desk'
+  // Anyone who works the desk can add the person from the top bar's search, on any screen.
+  const mayAdd = !onPick && !billing && Boolean(user?.can_front_desk)
   const [query, setQuery] = useState('')
   const [found, setFound] = useState<{ query: string; patients: Patient[] } | null>(null)
   // The other things found, only in the top bar's own search (not on the counter, nor where a screen picks a patient).
@@ -93,7 +101,16 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
     setOpen(false)
     if (onPick) onPick(p)
     else if (billing) navigate(`/pharmacy?patient=${p.id}`)
+    // At the front desk a patient is looked up to be served: an appointment or a bill is offered for them there.
+    else if (atDesk) leaveThen(() => navigate(desk, deskAsk({ found: p })))
     else leaveThen(() => navigate(`/patients/${p.id}`))
+  }
+  /** Not on file: the front desk's new-patient details open, started with what was typed. */
+  const addNew = () => {
+    const typed = term
+    setQuery('')
+    setOpen(false)
+    leaveThen(() => navigate(desk, deskAsk({ typed })))
   }
 
   return (
@@ -162,6 +179,14 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
               </li>
             )
           })}
+          {/* Under whatever was found: the person may not be on file yet. */}
+          {mayAdd && term.length >= 2 && (
+            <li className="picker-add">
+              <button type="button" onClick={addNew}>
+                + Add “{term}” as a new patient
+              </button>
+            </li>
+          )}
         </ul>
       )}
       {doctor && <DoctorCard id={doctor} onClose={() => setDoctor(null)} />}

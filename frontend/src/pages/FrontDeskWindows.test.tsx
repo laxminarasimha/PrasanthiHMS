@@ -82,8 +82,8 @@ describe('the front desk’s day list', () => {
   })
 })
 
-describe('the front desk’s New window', () => {
-  it('opens when the top bar’s New button asks for it; the page behind is out of reach, Escape closes it, the filters stay', async () => {
+describe('the front desk’s window for whoever has walked up', () => {
+  it('the top bar’s New button opens a new patient’s details; the page behind is out of reach, Escape closes it, the filters stay', async () => {
     render(
       // As the top bar's button leaves it: the front desk's own address, with word that New was pressed.
       <MemoryRouter initialEntries={[{ pathname: '/front-desk', search: '?status=arrived&q=Sample', state: { fresh: 1 } }]}>
@@ -92,12 +92,15 @@ describe('the front desk’s New window', () => {
       </MemoryRouter>,
       { container: root },
     )
-    const box = await screen.findByRole('dialog', { name: 'New' })
+    const box = await screen.findByRole('dialog', { name: 'New patient' })
     expect(box.getAttribute('aria-modal')).toBe('true')
     const before = where()
     expect(before).toContain('status=arrived')
     expect(before).toContain('q=Sample')
-    // One window for whoever walks up: the patient is found or added, then an appointment or a bill, neither before.
+    // Straight at the details, not at another search: the person was looked for already. The search is one link away.
+    expect(within(box).getByText('New patient', { selector: 'strong' })).toBeTruthy()
+    expect(within(box).getByRole('button', { name: 'Search instead' })).toBeTruthy()
+    // The appointment or the bill comes once the patient is added, neither before.
     expect((within(box).getByRole('button', { name: 'Book an appointment' }) as HTMLButtonElement).disabled).toBe(true)
     expect((within(box).getByRole('button', { name: 'Make a bill' }) as HTMLButtonElement).disabled).toBe(true)
     // Drawn over the page, not inside it, and the page is inert, hidden from screen readers and does not scroll.
@@ -105,11 +108,10 @@ describe('the front desk’s New window', () => {
     expect(root.hasAttribute('inert')).toBe(true)
     expect(root.getAttribute('aria-hidden')).toBe('true')
     expect(document.documentElement.classList.contains('window-open')).toBe(true)
-    // The keyboard is in the window: its first box to type in.
     await waitFor(() => expect(box.contains(document.activeElement)).toBe(true))
 
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New patient' })).toBeNull())
     expect(root.hasAttribute('inert')).toBe(false)
     expect(document.documentElement.classList.contains('window-open')).toBe(false)
     // The day list's address, its filters and search, are as they were; the desk has no button of its own for this.
@@ -118,5 +120,32 @@ describe('the front desk’s New window', () => {
     // The list is not filtered by doctor or kind of bill any more: the desk sees the whole day.
     expect(screen.queryByLabelText('Doctor')).toBeNull()
     expect(screen.queryByRole('group', { name: 'Kind of bill' })).toBeNull()
+  })
+
+  it('“add as a new patient” under the top bar’s search starts the details with what was typed', async () => {
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/front-desk', state: { fresh: 1, typed: 'Sample Newcomer' } }]}>
+        <FrontDesk />
+      </MemoryRouter>,
+      { container: root },
+    )
+    const box = await screen.findByRole('dialog', { name: 'New patient' })
+    expect((within(box).getByLabelText(/^Name/) as HTMLInputElement).value).toBe('Sample Newcomer')
+  })
+
+  it('a patient found in the top bar’s search is offered an appointment or a bill', async () => {
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/front-desk', state: { fresh: 1, found: visit.patient } }]}>
+        <FrontDesk />
+      </MemoryRouter>,
+      { container: root },
+    )
+    const box = await screen.findByRole('dialog', { name: 'Appointment or bill' })
+    // The patient is already chosen: no search, no details to fill in.
+    expect(within(box).getByText('Sample Mother')).toBeTruthy()
+    expect(within(box).queryByRole('searchbox')).toBeNull()
+    fireEvent.click(within(box).getByRole('button', { name: 'Book an appointment' }))
+    const booking = await screen.findByRole('dialog', { name: 'New appointment' })
+    expect(within(booking).getByText('Sample Mother')).toBeTruthy()
   })
 })

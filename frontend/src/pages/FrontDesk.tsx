@@ -21,6 +21,7 @@ import { PanelClose, SidePanel } from '../components/SidePanel'
 import { useListCards } from '../listCards'
 import { useScreen } from '../phone'
 import { Icon } from '../components/Icon'
+import type { DeskAsk } from '../deskAsk'
 import { useFreshness } from '../freshness'
 import { FreshnessNote } from '../components/FreshnessNote'
 
@@ -38,7 +39,12 @@ type Panel =
   | { kind: 'bill'; billId: number; back?: Panel }
   /** The lab tests billed to one patient on the day shown, and how far the lab has got with each. */
   | { kind: 'labtests'; patient: PatientShort; appointmentId?: number; doctor?: string }
-  | { kind: 'walkin' }
+  /**
+   * Whoever has just walked up, asked for from the top bar: a new patient's details (its New button, or "add as a new
+   * patient" under its search, which starts them with what was typed), or a patient its search found. Either way the
+   * window ends in an appointment or a bill.
+   */
+  | { kind: 'walkin'; add?: boolean; typed?: string }
   | { kind: 'vitals' | 'attachments' | 'edit'; appointment: Appointment }
   | { kind: 'summary' }
   | null
@@ -84,8 +90,10 @@ export function FrontDesk() {
   // Coming from a patient's page with "book" or "bill", the matching panel opens for that patient straight away.
   const location = useLocation()
   const navigate = useNavigate()
-  const asked = location.state as { book?: Appointment['patient']; bill?: { id: number; name: string; uhid: string }; /** The top bar's New button was pressed: which press it was, so each one counts. */ fresh?: number } | null
-  const [panel, setPanel] = useState<Panel>(() => (asked?.book ? { kind: 'new', preset: { patient: asked.book, doctorId: '', date: today() } } : asked?.bill ? { kind: 'patient', patient: asked.bill } : asked?.fresh ? { kind: 'walkin' } : null))
+  const asked = location.state as ({ book?: Appointment['patient']; bill?: { id: number; name: string; uhid: string } } & Partial<DeskAsk>) | null
+  /** The window the top bar asked for: a found patient is served, anyone else is added. */
+  const walkIn = (ask: Partial<DeskAsk>): Panel => (ask.found ? { kind: 'walkin' } : { kind: 'walkin', add: true, typed: ask.typed })
+  const [panel, setPanel] = useState<Panel>(() => (asked?.book ? { kind: 'new', preset: { patient: asked.book, doctorId: '', date: today() } } : asked?.bill ? { kind: 'patient', patient: asked.bill } : asked?.fresh ? walkIn(asked) : null))
   useEffect(() => {
     // Asked once: a refresh or coming back does not open the panel again.
     if (asked) navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null })
@@ -93,14 +101,14 @@ export function FrontDesk() {
   const [menu, setMenu] = useState<number | null>(null)
   const [menuAt, setMenuAt] = useState({ top: 0, left: 0 })
   const [notice, setNotice] = useState('')
-  const [walkInPatient, setWalkInPatient] = useState<Patient | null>(null)
-  // The top bar's New button, pressed while this screen is already open: the window opens for that press, once.
+  const [walkInPatient, setWalkInPatient] = useState<Patient | null>(asked?.found ?? null)
+  // The top bar asking while this screen is already open: the window opens for that asking, once.
   const [freshSeen, setFreshSeen] = useState(asked?.fresh)
   if (asked?.fresh && asked.fresh !== freshSeen) {
     setFreshSeen(asked.fresh)
-    setWalkInPatient(null)
+    setWalkInPatient(asked.found ?? null)
     setMenu(null)
-    setPanel({ kind: 'walkin' })
+    setPanel(walkIn(asked))
   }
   // Show only the people who still owe money.
   const [duesOnly, setDuesOnly] = useState(() => params.get('dues') === '1')
@@ -683,10 +691,11 @@ export function FrontDesk() {
         </SidePanel>
       )}
       {panel?.kind === 'walkin' && (
-        // One way in for whoever walks up: find them or add them, then book the appointment or go straight to the bill.
+        // Whoever has just walked up. Found in the top bar's search: an appointment or a bill for them. Not on file: their
+        // details first (the New button, or "add as a new patient" under the search), then the same two ways on.
         <Popup
-          title="New"
-          sub="Find the patient or add a new one. Then book an appointment, or make a bill for someone with no appointment: a dressing, an ECG, lab tests."
+          title={walkInPatient ? 'Appointment or bill' : panel.add ? 'New patient' : 'Find or add a patient'}
+          sub={walkInPatient ? 'Book an appointment for this patient, or make a bill: a dressing, an ECG, lab tests.' : 'Add the patient’s details. Then book an appointment or make a bill.'}
           onClose={() => setPanel(null)}
           foot={
             <>
@@ -699,7 +708,7 @@ export function FrontDesk() {
             </>
           }
         >
-          <PatientPicker patient={walkInPatient} onChange={setWalkInPatient} recent />
+          <PatientPicker key={`${freshSeen ?? 0}`} patient={walkInPatient} onChange={setWalkInPatient} recent adding={panel.add} typed={panel.typed} />
         </Popup>
       )}
       {panel?.kind === 'vitals' && <VitalsPanel key={panel.appointment.id} appointment={panel.appointment} onClose={() => setPanel(null)} />}
