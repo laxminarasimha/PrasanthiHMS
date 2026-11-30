@@ -120,4 +120,36 @@ class DoctorFeeTest extends TestCase
         $this->assertEquals(500, DoctorFee::of($made)->price);
         $this->assertEquals(500, collect($this->getJson('/api/workforce/employees')->json('data'))->firstWhere('id', $consultant->id)['login']['opd_fee']);
     }
+
+    public function test_a_consultation_is_billed_only_on_a_visit_with_its_doctor_never_as_a_loose_service(): void
+    {
+        $first = $this->user('doctor', ['name' => 'Dr Sample First']);
+        $second = $this->user('doctor', ['name' => 'Dr Sample Second']);
+        $patient = Patient::factory()->create();
+        Sanctum::actingAs($this->admin);
+        $this->putJson("/api/staff/{$first->id}", $this->page($first, ['opd_fee' => 600]))->assertOk();
+        $own = DoctorFee::of($first->id);
+        $shared = Service::create(['name' => 'Consultation', 'type' => 'appointment', 'price' => 200, 'is_active' => true]);
+        $ecg = Service::create(['name' => 'ECG', 'type' => 'other', 'price' => 300, 'is_active' => true]);
+
+        Sanctum::actingAs($this->user('frontdesk'));
+        // "Make a bill" with no visit: a consultation, a doctor's own or the hospital's shared one, is refused, and the
+        // whole step with it. Billed loose, the patient would be on no doctor's list and the visit counted for no one.
+        foreach ([$own, $shared] as $consultation) {
+            $this->postJson('/api/front-desk/charges', ['patient_id' => $patient->id, 'services' => [['service_id' => $ecg->id], ['service_id' => $consultation->id]]])
+                ->assertStatus(422)->assertJsonValidationErrors('service_id');
+        }
+        $this->assertSame(0, \App\Models\Bill::count());
+        // Other services are billed loose as before.
+        $loose = $this->postJson('/api/front-desk/charges', ['patient_id' => $patient->id, 'services' => [['service_id' => $ecg->id]]])->assertCreated()->json('made.0');
+        $this->postJson("/api/bills/{$loose}/items", ['service_id' => $shared->id])->assertStatus(422)->assertJsonValidationErrors('service_id');
+
+        // A visit booked with nothing charged (pay later): its consultation is added to its bill afterwards, for its doctor only.
+        $visit = $this->postJson('/api/appointments', ['patient_id' => $patient->id, 'doctor_id' => $second->id, 'scheduled_at' => '2026-11-25 11:00', 'status' => 'arrived', 'skip_billing' => true])->assertCreated()->json('id');
+        $this->postJson('/api/front-desk/charges', ['patient_id' => $patient->id, 'appointment_id' => $visit, 'services' => [['service_id' => $own->id]]])
+            ->assertStatus(422)->assertJsonValidationErrors('service_id');
+        $made = $this->postJson('/api/front-desk/charges', ['patient_id' => $patient->id, 'appointment_id' => $visit, 'services' => [['service_id' => $shared->id], ['service_id' => $ecg->id]]])->assertCreated()->json('made.0');
+        $bill = \App\Models\Bill::find($made);
+        $this->assertSame(['appointment', $visit, 500.0], [$bill->kind, $bill->appointment_id, (float) $bill->total]);
+    }
 }

@@ -25,6 +25,10 @@ type Props = {
   /** The patient's visit on that day, when there is one: charges join it, and the visit pad opens it. */
   appointmentId?: number
   doctor?: string
+  /** That visit's doctor, by id: the visit's own consultation is added to its bill, and only what that doctor gives. */
+  doctorId?: number
+  /** The hospital's doctors: with no visit, a consultation with one of them is booked from the bill's search. */
+  doctors?: { id: number; name: string }[]
   /** Tests the doctor advised on the visit pad, put ready in the bill. */
   advised?: string
   /** The part shown on opening; the bill unless said. */
@@ -37,8 +41,8 @@ type Props = {
   onChange: () => void
   /** Opens one bill by itself, over this window: to discount it, refund it or change its lines. */
   onOpenBill: (billId: number) => void
-  /** Books another visit for this patient. */
-  onBook?: () => void
+  /** Books another visit for this patient; with a doctor, that doctor is chosen in the form. */
+  onBook?: (doctorId?: string) => void
 }
 
 type Received = { id: number; at: string; bill_id: number; bill_no: string | null; kind: BillKind | null; type: 'payment' | 'refund'; mode: string; amount: number; reference: string | null; received_by: string | null }
@@ -67,7 +71,7 @@ const furthest = () => {
  * and the patient's details, changed in place. It opens from the patient's name, a bill amount or "+ Bill" on the day
  * list (the owner's requests of 2026-11-30, after the reference app's patient window).
  */
-export function PatientWindow({ patient, date, appointmentId, doctor, advised, tab: first = 'bill', services, tests, packages, onClose, onChange, onOpenBill, onBook }: Props) {
+export function PatientWindow({ patient, date, appointmentId, doctor, doctorId, doctors, advised, tab: first = 'bill', services, tests, packages, onClose, onChange, onOpenBill, onBook }: Props) {
   const { user } = useAuth()
   const [tab, setTab] = useState<PatientTab>(first)
   // The day whose bills are shown and added to: the list's day, changed here by someone allowed to bill an earlier day.
@@ -163,6 +167,9 @@ export function PatientWindow({ patient, date, appointmentId, doctor, advised, t
               patient={patient}
               appointmentId={appointmentId}
               doctor={doctor}
+              doctorId={doctorId}
+              doctors={doctors}
+              onBook={onBook}
               advised={advised}
               date={billDay}
               services={services}
@@ -314,7 +321,7 @@ export function PatientWindow({ patient, date, appointmentId, doctor, advised, t
                 </button>
               </div>
               {onBook && (
-                <button type="button" className="btn ghost small-btn" onClick={onBook}>
+                <button type="button" className="btn ghost small-btn" onClick={() => onBook()}>
                   <Icon name="plus" /> New appointment
                 </button>
               )}

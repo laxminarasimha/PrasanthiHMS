@@ -2729,6 +2729,9 @@ tr.cancelled td { color: var(--muted); }
 .doctor-fee .field { max-width: 260px; margin-bottom: 6px; }
 
 /* The booking form saying a visit is a free follow-up, and its mark on the day list. */
+.no-fee-note { margin: -6px 0 0; }
+/* A consultation among the things found for a bill: it is given with a doctor, not added as a loose line. */
+.pill.consult { background: var(--accent-soft); color: var(--brand); border: 1px solid var(--accent-line); }
 .follow-up-note { margin-top: 14px; padding: 10px 12px; border: 1px solid var(--ok-line); border-radius: 8px; background: var(--ok-soft); }
 .follow-up-note strong { color: var(--ok); }
 .follow-up-note p { margin: 4px 0 8px; font-size: 0.88rem; }

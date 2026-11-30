@@ -120,7 +120,12 @@ const received = [
 ]
 
 // What the desk can add to a bill: a service, two lab tests and a package, from the price list and the lab's list.
-const priceList = [{ id: 9, code: null, name: 'ECG', type: 'other', price: 300, gst_percent: 0, priority: 0, doctor_id: null, is_active: true }]
+const priceList = [
+  { id: 9, code: null, name: 'ECG', type: 'other', price: 300, gst_percent: 0, priority: 0, doctor_id: null, is_active: true },
+  // One doctor with a consultation fee of their own, and the hospital's shared consultation for a doctor with none.
+  { id: 10, code: null, name: 'OPD consultation', type: 'appointment', price: 500, gst_percent: 0, priority: 1, doctor_id: 2, doctor: { id: 2, name: 'Dr Sample Rao' }, is_doctor_fee: true, is_active: true },
+  { id: 11, code: null, name: 'Consultation', type: 'appointment', price: 200, gst_percent: 0, priority: 2, doctor_id: null, is_active: true },
+]
 const labTests = [
   { id: 61, code: 'LIP', name: 'Lipid Profile', kind: 'values', default_comment: null, department: 'Biochemistry', sample_type: 'Blood', price: 450, print_order: 1, is_active: true, version: 1 },
   { id: 62, code: 'HBA', name: 'HbA1c', kind: 'values', default_comment: null, department: 'Biochemistry', sample_type: 'Blood', price: 400, print_order: 2, is_active: true, version: 1 },

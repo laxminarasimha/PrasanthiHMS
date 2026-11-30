@@ -35,7 +35,7 @@ type Panel =
    * One patient in one window: adding to the bill beside the day's bills and their payment, and tabs for all their
    * bills, payments, visits, lab orders and details. It opens from the name, a bill amount or "+ Bill".
    */
-  | { kind: 'patient'; patient: PatientShort; appointmentId?: number; doctor?: string; advised?: string; tab?: PatientTab }
+  | { kind: 'patient'; patient: PatientShort; appointmentId?: number; doctor?: string; doctorId?: number; advised?: string; tab?: PatientTab }
   /** A bill by itself opens over the patient's window; closing goes back to it (back). */
   | { kind: 'bill'; billId: number; back?: Panel }
   /** The lab tests billed to one patient on the day shown, and how far the lab has got with each. */
@@ -216,7 +216,15 @@ export function FrontDesk() {
   // Billing for a visit: services and lab tests chosen in one place. With `advised`, the doctor's tests are put in ready.
   /** Tests the doctor advised that have no lab order yet: put ready in the bill whenever the patient is opened. */
   const toBill = (a: Appointment) => (a.consultation?.tests_advised && !billsOf(a).some((b) => b.lab_order) ? a.consultation.tests_advised : undefined)
-  const charge = (a: Appointment, advised: string | undefined = toBill(a)) => open({ kind: 'patient', patient: a.patient, appointmentId: a.id, doctor: a.doctor.name, advised })
+  const charge = (a: Appointment, advised: string | undefined = toBill(a)) => open({ kind: 'patient', patient: a.patient, appointmentId: a.id, doctor: a.doctor.name, doctorId: a.doctor.id, advised })
+  /**
+   * The bill window for someone found from the top search. If they already have a visit on the day shown, what is
+   * billed joins that visit (its bill, its doctor) as it would from their row, instead of a loose bill beside it.
+   */
+  const billFor = (patient: PatientShort): Panel => {
+    const visit = (fresh.hideRows ? [] : (list?.data ?? [])).find((a) => a.patient.id === patient.id && a.status !== 'cancelled')
+    return visit ? { kind: 'patient', patient, appointmentId: visit.id, doctor: visit.doctor.name, doctorId: visit.doctor.id, advised: toBill(visit) } : { kind: 'patient', patient }
+  }
   /** How many lab tests are on these bills: the words of the link that shows how far the lab has got with them. */
   const testsWord = (bills: { lab_order: { items?: unknown[] } | null }[]) => {
     const orders = bills.filter((b) => b.lab_order)
@@ -585,7 +593,7 @@ export function FrontDesk() {
           as="popup"
           onClose={() => setPanel(panel.back ?? null)}
           onChange={load}
-          onAnotherBill={(bill) => open({ kind: 'patient', patient: bill.patient, appointmentId: bill.appointment?.id, doctor: bill.appointment?.doctor?.name })}
+          onAnotherBill={(bill) => open({ kind: 'patient', patient: bill.patient, appointmentId: bill.appointment?.id, doctor: bill.appointment?.doctor?.name, doctorId: bill.appointment?.doctor?.id })}
         />
       )}
       {panel?.kind === 'patient' && (
@@ -594,6 +602,8 @@ export function FrontDesk() {
           patient={panel.patient}
           appointmentId={panel.appointmentId}
           doctor={panel.doctor}
+          doctorId={panel.doctorId}
+          doctors={doctors}
           advised={panel.advised}
           tab={panel.tab}
           date={date}
@@ -603,7 +613,7 @@ export function FrontDesk() {
           onClose={() => setPanel(null)}
           onChange={load}
           onOpenBill={(billId) => open({ kind: 'bill', billId, back: panel })}
-          onBook={() => open({ kind: 'new', preset: { patient: panel.patient as Appointment['patient'], doctorId: '', date: today() } })}
+          onBook={(doctorId) => open({ kind: 'new', preset: { patient: panel.patient as Appointment['patient'], doctorId: doctorId ?? '', date: today() } })}
         />
       )}
       {panel?.kind === 'labtests' && (
@@ -687,7 +697,7 @@ export function FrontDesk() {
           onClose={() => setPanel(null)}
           foot={
             <>
-              <button className="btn" disabled={!walkInPatient} onClick={() => walkInPatient && open({ kind: 'patient', patient: walkInPatient })}>
+              <button className="btn" disabled={!walkInPatient} onClick={() => walkInPatient && open(billFor(walkInPatient))}>
                 Make a bill
               </button>
               <button className="btn primary" disabled={!walkInPatient} onClick={() => walkInPatient && open({ kind: 'new', preset: { patient: walkInPatient, doctorId: '', date } })}>
