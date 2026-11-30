@@ -390,6 +390,46 @@ class ToDoNursingTest extends TestCase
         $this->assertSame('Due again: last scored yesterday at 8:10 AM (daily)', $this->rowOf($this->line('fall_risk', at: '2026-11-29 08:10'), $daily));
     }
 
+    public function test_a_fall_written_up_after_the_last_score_with_a_time_before_it_makes_the_score_due_from_when_it_was_recorded(): void
+    {
+        $night = $this->stay($this->bed('General Ward', '5'), 'Sample Night Fall');
+        $known = $this->stay($this->bed('General Ward', '6'), 'Sample Fall Known');
+        // Bed 6's fall was on record at 3 AM, before its score; its note's words are mended after the score.
+        $this->travelTo('2026-11-30 03:00');
+        $before = AdmissionNote::create(['admission_id' => $known->id, 'kind' => 'nursing', 'noted_at' => '2026-11-30 03:00', 'body' => 'Sample: found on the floor.', 'created_by' => $this->nurse->id]);
+        $before->forceFill(['fell_at' => Carbon::parse('2026-11-30 02:40')])->save();
+        // The daily scores at 7:30 AM, History of falls No: nothing was on record yet about bed 5's night.
+        $this->travelTo('2026-11-30 07:30');
+        foreach ([$night, $known] as $stay) {
+            AdmissionScore::create(['admission_id' => $stay->id, 'scored_at' => '2026-11-30 07:30', 'items' => [['key' => 'falls', 'answer' => 'no', 'points' => 0]], 'total' => 15, 'band' => 'low', 'scored_by' => $this->other->id]);
+        }
+        // At 7:45 AM the night nurse writes her note: the patient fell at 2:40 AM.
+        $this->travelTo('2026-11-30 07:45');
+        $note = AdmissionNote::create(['admission_id' => $night->id, 'kind' => 'nursing', 'noted_at' => '2026-11-30 07:45', 'body' => 'Sample: fell at night, no injury seen.', 'created_by' => $this->nurse->id]);
+        $note->forceFill(['fell_at' => Carbon::parse('2026-11-30 02:40')])->save();
+        $this->travelTo('2026-11-30 08:05');
+        $before->update(['body' => 'Sample: found on the floor, helped back to bed.']);
+
+        // Due again from the moment the fall was recorded, and pressing at once, as a fall timed after the score is.
+        $line = $this->line('fall_risk', at: '2026-11-30 09:00');
+        $this->assertSame('Due again: fell at 2:40 AM (recorded 7:45 AM, after the last score)', $this->rowOf($line, $night));
+        $this->assertTrue($line['urgent']);
+        // A fall on record before the score was entered is not asked again, however late its note's words were mended.
+        $this->assertNull($this->rowOf($line, $known));
+        Sanctum::actingAs($this->nurse);
+        $ward = collect($this->getJson('/api/ipd/ward')->assertOk()->json('beds'))->firstWhere('admission_id', $night->id)['nursing']['fall_risk'];
+        $this->assertSame(['fall', '2026-11-30 07:45', '2026-11-30 07:45'], [$ward['occasion'], $ward['due_from'], $ward['urgent_from']]);
+        // The fall-risk part says why, and a score saved now is filed under the fall; then nothing is due until tomorrow.
+        $url = "/api/ipd/admissions/{$night->id}/chart/scores";
+        $this->assertSame(['why' => 'Due again: fell at 2:40 AM (recorded 7:45 AM, after the last score)', 'occasion' => 'fall'], $this->getJson($url)->assertOk()->json('due'));
+        $this->assertNull($this->getJson("/api/ipd/admissions/{$known->id}/chart/scores")->assertOk()->json('due'));
+        $answers = ['falls' => 'yes', 'secondary' => 'no', 'aid' => 'none', 'iv' => 'no', 'gait' => 'normal', 'mental' => 'oriented'];
+        $this->postJson($url, ['answers' => $answers])->assertCreated();
+        $this->assertSame('fall', AdmissionScore::query()->where('admission_id', $night->id)->latest('id')->value('occasion'));
+        $this->assertNull($this->rowOf($this->line('fall_risk'), $night));
+        $this->assertNull($this->rowOf($this->line('fall_risk', at: '2026-12-01 08:59'), $night));
+    }
+
     public function test_the_doubled_bed_rows_from_before_29_november_are_no_move(): void
     {
         $bed = $this->bed('General Ward', '6');

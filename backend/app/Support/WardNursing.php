@@ -138,8 +138,9 @@ final class WardNursing
 
     /**
      * The latest Morse score of each stay, by admission id, in one query whatever the number of stays: the latest by
-     * when it was scored, the later entry of two at the same minute. Callers read it inside DoseSlots::safely(), so a
-     * database not given the scores yet loses only what is read from them.
+     * when it was scored, the later entry of two at the same minute, with when it was entered (a fall written up after
+     * that was not on record for it). Callers read it inside DoseSlots::safely(), so a database not given the scores
+     * yet loses only what is read from them.
      *
      * @param  list<int>  $ids
      * @return array<int, AdmissionScore>
@@ -156,7 +157,7 @@ final class WardNursing
                 ->whereColumn('t.admission_id', 's.admission_id')->where('t.scale', 'morse')
                 ->where(fn ($newer) => $newer->whereColumn('t.scored_at', '>', 's.scored_at')
                     ->orWhere(fn ($same) => $same->whereColumn('t.scored_at', 's.scored_at')->whereColumn('t.id', '>', 's.id'))))
-            ->get(['s.id', 's.admission_id', 's.scored_at', 's.total', 's.band', 's.occasion', 's.scored_by'])
+            ->get(['s.id', 's.admission_id', 's.scored_at', 's.total', 's.band', 's.occasion', 's.scored_by', 's.created_at'])
             ->keyBy(fn (AdmissionScore $s) => (int) $s->admission_id)->all();
     }
 
@@ -289,7 +290,7 @@ final class WardNursing
      * bed), and the falls and operation notes of its notes. Null when any of them could not be read.
      *
      * @param  list<int>  $ids
-     * @return array{scores: array<int, AdmissionScore>, moves: array<int, list<array{at: CarbonImmutable, to: string}>>, falls: array<int, list<CarbonImmutable>>, operations: array<int, list<CarbonImmutable>>}|null
+     * @return array{scores: array<int, AdmissionScore>, moves: array<int, list<array{at: CarbonImmutable, to: string}>>, falls: array<int, list<array{at: CarbonImmutable, written: CarbonImmutable|null}>>, operations: array<int, list<CarbonImmutable>>}|null
      */
     private static function fallInputs(array $ids): ?array
     {
@@ -327,35 +328,42 @@ final class WardNursing
     }
 
     /**
-     * Each stay's recorded falls (a nursing note's "Patient fell", at the fall's own time) and its operation notes (by
-     * the time each note gives), oldest first.
+     * Each stay's recorded falls (a nursing note's "Patient fell", at the fall's own time, with when its note was
+     * written: a fall is often written up hours after it) and its operation notes (by the time each note gives), oldest
+     * first.
      *
      * @param  list<int>  $ids
-     * @return array{falls: array<int, list<CarbonImmutable>>, operations: array<int, list<CarbonImmutable>>}
+     * @return array{falls: array<int, list<array{at: CarbonImmutable, written: CarbonImmutable|null}>>, operations: array<int, list<CarbonImmutable>>}
      */
     private static function fallsAndOperations(array $ids): array
     {
         $t = 'admission_notes';
         $rows = AdmissionNote::query()->whereIn("{$t}.admission_id", $ids)
             ->where(fn (Builder $q) => $q->whereNotNull("{$t}.fell_at")->orWhere("{$t}.kind", 'ot'))
-            ->get(["{$t}.id", "{$t}.admission_id", "{$t}.kind", "{$t}.noted_at", "{$t}.fell_at"]);
+            ->get(["{$t}.id", "{$t}.admission_id", "{$t}.kind", "{$t}.noted_at", "{$t}.fell_at", "{$t}.created_at"]);
         $falls = [];
         $operations = [];
         foreach ($rows as $note) {
             if ($note->fell_at !== null) {
-                $falls[(int) $note->admission_id][] = CarbonImmutable::instance($note->fell_at);
+                // When the note was written, never when its words were last saved: mending a note does not record its fall again.
+                $falls[(int) $note->admission_id][] = ['at' => CarbonImmutable::instance($note->fell_at), 'written' => self::moment($note->created_at)];
             }
             if ($note->kind === 'ot' && $note->noted_at !== null) {
                 $operations[(int) $note->admission_id][] = CarbonImmutable::instance($note->noted_at);
             }
         }
-        $oldestFirst = fn (array $lists) => array_map(function (array $list) {
+        $falls = array_map(function (array $list) {
+            usort($list, fn (array $x, array $y) => $x['at'] <=> $y['at']);
+
+            return $list;
+        }, $falls);
+        $operations = array_map(function (array $list) {
             usort($list, fn (CarbonImmutable $x, CarbonImmutable $y) => $x <=> $y);
 
             return $list;
-        }, $lists);
+        }, $operations);
 
-        return ['falls' => $oldestFirst($falls), 'operations' => $oldestFirst($operations)];
+        return ['falls' => $falls, 'operations' => $operations];
     }
 
     /**
@@ -481,12 +489,21 @@ final class WardNursing
                 }
             }
         }
-        // A fall since the last score (or, with none, since the stay began) makes it due at once, and pressing.
-        foreach ($fall['falls'][$id] ?? [] as $at) {
+        // A fall since the last score (or, with none, since the stay began) makes it due at once, and pressing. So does a
+        // fall timed before the last score but written up after that score was entered, which the score could not count:
+        // due, and pressing, from when it was written (the note's own entry, never a later change of its words).
+        $entered = $score instanceof AdmissionScore ? (self::moment($score->created_at) ?? $scoredAt) : null;
+        foreach ($fall['falls'][$id] ?? [] as ['at' => $at, 'written' => $written]) {
             if (self::after($at, $anchor ?? $start, $now)) {
                 $reasons[] = [
                     'occasion' => 'fall', 'asked_from' => $at, 'due_from' => $at, 'urgent_from' => $at,
                     'why' => $anchor !== null ? 'Due again: fell '.self::saidAt($at, $today) : 'Fell '.self::saidAt($at, $today).'; not assessed since '.($isReopened ? 'the case was reopened ' : 'admission ').self::saidAt($start, $today),
+                ];
+            } elseif ($anchor !== null && $entered !== null && $written !== null && $written->gt($entered) && $written->lte($now)
+                && self::minute($at) <= self::minute($anchor) && self::minute($at) >= self::minute($start)) {
+                $reasons[] = [
+                    'occasion' => 'fall', 'asked_from' => $written, 'due_from' => $written, 'urgent_from' => $written,
+                    'why' => 'Due again: fell '.self::saidAt($at, $today).' (recorded '.self::said($written, $today).', after the last score)',
                 ];
             }
         }
