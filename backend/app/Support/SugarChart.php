@@ -20,7 +20,8 @@ use Illuminate\Support\Collection;
  * their own; the insulin drip running at each reading, as the bottle and its rate changes say, never turned into units;
  * and the diabetes and the regular medicines as the health summary has them, read live and labelled, never copied onto
  * the stay. Only an order the doctor marked insulin is insulin; an older one whose dose is decided at each time is in a
- * group of its own, "not marked insulin". Writes nothing.
+ * group of its own, "not marked insulin", and any other medicine recorded at a sugar round is in another ("other"),
+ * never said to be decided at each time. Writes nothing.
  */
 final class SugarChart
 {
@@ -28,7 +29,7 @@ final class SugarChart
     private const LATE_MINUTES = 60;
 
     /**
-     * @return array{dm: ?array<string, mixed>, rows: list<array<string, mixed>>, open: bool, now: string}
+     * @return array{dm: ?array<string, mixed>, rows: list<array<string, mixed>>, running: list<array<string, mixed>>, open: bool, now: string}
      */
     public static function sheet(Admission $admission, User $viewer, ?string $from, ?string $to): array
     {
@@ -94,6 +95,8 @@ final class SugarChart
             // Only for those who may read the health summary; a failure loses only this block.
             'dm' => $viewer->seesClinical() ? DoseSlots::safely(fn () => self::dm($admission), null) : null,
             'rows' => $rows,
+            // The insulin drips running now, read with the log, so the lines above it are as new as it is.
+            'running' => self::runningNow($drips, $orders),
             'open' => $open,
             'now' => $now->format('Y-m-d H:i'),
         ];
@@ -138,8 +141,9 @@ final class SugarChart
             'dose_id' => $d->id,
             'order_id' => $order->id,
             'title' => (string) $order->title,
-            // Marked insulin by the doctor; anything else recorded at a sugar round is not called insulin.
-            'group' => $order->insulinGroup() === 'insulin' ? 'insulin' : 'not_marked',
+            // Marked insulin by the doctor; an older dose decided at each time, not marked (not_marked); or (other) a
+            // medicine chosen under "Another medicine…": not marked insulin, and its dose not decided at each time.
+            'group' => $order->insulinGroup() ?? 'other',
             'dose_given' => $d->dose_given,
             'dose' => $order->dose_each_time === true ? null : $order->dose,
             'route' => $order->route,
@@ -164,9 +168,45 @@ final class SugarChart
         if ($drips->isEmpty()) {
             return collect();
         }
+        // Who stopped a drip's order, said beside its bottle while it still runs ("take it down").
+        $drips->filter(fn (AdmissionOrder $o) => $o->stopped_at !== null)->load('stopper:id,name');
 
         return AdmissionDose::query()->whereIn('admission_order_id', $drips->keys()->all())->where('status', 'given')
             ->with(['giver:id,name', 'rates.changer:id,name', 'order:id,title'])->orderBy('given_at')->orderBy('id')->get();
+    }
+
+    /**
+     * The insulin drips running now (each bottle of an insulin drip with no end): the rate it runs at now (its last
+     * change, else the rate it was started at), since when and who set it, when it was started, and its order's stop,
+     * with who stopped it, while a bottle of a stopped order still runs. Read from the bottles, never turned into units.
+     *
+     * @param  Collection<int, AdmissionDose>  $bottles
+     * @param  Collection<int, AdmissionOrder>  $orders
+     * @return list<array<string, mixed>>
+     */
+    private static function runningNow(Collection $bottles, Collection $orders): array
+    {
+        $running = [];
+        foreach ($bottles as $b) {
+            if ($b->ended_at !== null) {
+                continue;
+            }
+            $order = $orders[$b->admission_order_id];
+            $change = $b->rates->last();
+            $running[] = [
+                'dose_id' => $b->id,
+                'order_id' => $order->id,
+                'title' => (string) $order->title,
+                'rate' => $change?->rate ?? $b->rate,
+                'since' => ($change?->changed_at ?? $b->given_at)->format('Y-m-d H:i'),
+                'by' => self::who($change ? $change->changer : $b->giver),
+                'started_at' => $b->given_at->format('Y-m-d H:i'),
+                'stopped_at' => $order->stopped_at?->format('Y-m-d H:i'),
+                'stopped_by' => $order->stopped_at !== null ? self::who($order->stopper) : null,
+            ];
+        }
+
+        return $running;
     }
 
     /**

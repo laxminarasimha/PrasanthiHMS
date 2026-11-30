@@ -1,8 +1,9 @@
 import { clock } from '../../format'
 import { shortDate, whenAt } from './chartClock'
-import type { ChartOrder, ChartVital } from './marGrid'
+import { isInfusion, openBottles, rateNow } from './ivRows'
+import type { BedsideChart, ChartOrder, ChartVital } from './marGrid'
 import type { MarOrder } from './marTypes'
-import type { SugarBody, SugarDrip, SugarInsulin, SugarMark, SugarRow, UrineKetones, UrineSugar } from './nursingTypes'
+import type { SugarBody, SugarDrip, SugarInsulin, SugarMark, SugarRow, SugarRunning, SugarSheet, UrineKetones, UrineSugar } from './nursingTypes'
 
 /**
  * The diabetic chart laid out for the screen: the sugar round's form as it is sent, the insulin orders offered for it,
@@ -71,13 +72,46 @@ export const reasonFrom = (d: SugarDraft): string | null => (d.mark ? `GRBS ${d.
 export const sugarOut = (grbs: number | null | undefined, mark?: SugarMark | null) => Boolean(mark) || (grbs !== null && grbs !== undefined && (grbs < 70 || grbs > 250))
 
 /** The newest sugar of the chart's readings, a meter's HI or LO included: the latest-reading tile. */
-export function latestSugar(vitals: ChartVital[]): { at: string; grbs: number | null; mark: SugarMark | null } | null {
-  let best: ChartVital | null = null
-  for (const v of vitals) {
-    if (v.blood_sugar === null && !v.blood_sugar_mark) continue
-    if (!best || v.recorded_at > best.recorded_at || (v.recorded_at === best.recorded_at && v.id > best.id)) best = v
+export const latestSugar = (vitals: ChartVital[]) => newestSugar(vitals, null)
+
+/**
+ * The latest sugar of the chart's readings and the log's together, by its time and then the later entry: the newer of
+ * the two, so a HI or LO recorded on another screen shows as the latest once the log's look brings it (A13).
+ */
+export function newestSugar(vitals: ChartVital[], rows: SugarRow[] | null | undefined): { at: string; grbs: number | null; mark: SugarMark | null } | null {
+  const readings = [
+    ...vitals.map((v) => ({ at: v.recorded_at, id: v.id, grbs: v.blood_sugar, mark: v.blood_sugar_mark ?? null })),
+    ...(rows ?? []).map((r) => ({ at: r.at, id: r.vital_id ?? 0, grbs: r.grbs, mark: r.grbs_mark })),
+  ]
+  let best: (typeof readings)[number] | null = null
+  for (const r of readings) {
+    if (r.grbs === null && !r.mark) continue
+    if (!best || r.at > best.at || (r.at === best.at && r.id > best.id)) best = r
   }
-  return best ? { at: best.recorded_at, grbs: best.blood_sugar_mark ? null : best.blood_sugar, mark: best.blood_sugar_mark ?? null } : null
+  return best ? { at: best.at, grbs: best.mark ? null : best.grbs, mark: best.mark } : null
+}
+
+/** The insulin drips running, from the chart's own orders and doses: each open bottle at its rate now, as the log sends them. */
+export function runningFromChart(orders: ChartOrder[]): SugarRunning[] {
+  return orders
+    .filter((o) => o.insulin === true && isInfusion(o))
+    .flatMap((o) =>
+      openBottles(o).map((b) => {
+        const last = b.rates && b.rates.length > 0 ? b.rates[b.rates.length - 1] : null
+        return { dose_id: b.id, order_id: o.id, title: o.title, rate: rateNow(b), since: last ? last.changed_at : b.given_at, by: last ? last.changer : b.giver, started_at: b.given_at, stopped_at: o.stopped_at, stopped_by: o.stopper }
+      }),
+    )
+}
+
+/**
+ * The insulin drips the Diabetic part shows: the log's, once its answer is at least as new as the chart's (by the
+ * server's clock each carries), so a rate changed or an order stopped on another screen shows with the log's look; the
+ * chart's until then, and with a server that does not send them.
+ */
+export function dripsNow(chart: Pick<BedsideChart, 'orders' | 'now' | 'mar'>, sheet: Pick<SugarSheet, 'running' | 'now'> | null): SugarRunning[] {
+  const chartAt = chart.now ?? chart.mar?.now ?? null
+  if (sheet && sheet.running && (chartAt === null || sheet.now >= chartAt)) return sheet.running
+  return runningFromChart(chart.orders)
 }
 
 /** How the sugar round offers an order for the insulin given with it. */
@@ -140,8 +174,14 @@ export const fromSummary = (changedAt: string | null | undefined, by: string | n
 export const NOT_NEEDED = 'Not needed (sugar in range)'
 
 /**
- * Whether an order's dose is decided at each time, or given as needed: the only ones "Not needed (sugar in range)" is
- * offered for. Never a fixed dose, whose hold for a low sugar is "Doctor said hold", with the reading in the note.
+ * Whether an order is an insulin whose dose is decided at each time, or one given as needed: the only ones "Not needed
+ * (sugar in range)" is offered for (T22). An older order decided at each time with the insulin mark left empty keeps it
+ * (the owner's answer 6); one the doctor marked not insulin (heparin by APTT) never has it, and an as-needed order only
+ * when marked insulin. Never a fixed dose, whose hold for a low sugar is "Doctor said hold", with the reading in the note.
  */
-export const mayBeNotNeeded = (o: Pick<MarOrder, 'dose_each_time' | 'timing'> | null | undefined, chart?: Pick<ChartOrder, 'dose_each_time' | 'prn' | 'stat'> | null) =>
-  Boolean(o ? o.dose_each_time || o.timing === 'prn' : chart && (chart.dose_each_time === true || (chart.prn === true && chart.stat !== true)))
+export const mayBeNotNeeded = (o: Pick<MarOrder, 'dose_each_time' | 'timing' | 'insulin'> | null | undefined, chart?: Pick<ChartOrder, 'dose_each_time' | 'prn' | 'stat' | 'insulin'> | null) =>
+  Boolean(
+    o
+      ? (o.dose_each_time && o.insulin !== false) || (o.timing === 'prn' && o.insulin === true)
+      : chart && ((chart.dose_each_time === true && chart.insulin !== false) || (chart.prn === true && chart.stat !== true && chart.insulin === true)),
+  )

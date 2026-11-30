@@ -36,7 +36,7 @@ final class DoseWriter
     /** How a rate that cannot be read is answered. */
     public const RATE_WORDS = 'Write the rate as a number and ml/hr or drops/min, for example 100 ml/hr.';
 
-    /** "Not given" because the sugar was in range: only for a dose decided at each time, or one given as needed. */
+    /** "Not given" because the sugar was in range: only for an insulin whose dose is decided at each time, or one given as needed. */
     public const NOT_NEEDED = 'Not needed (sugar in range)';
 
     /**
@@ -80,8 +80,8 @@ final class DoseWriter
         if ($data['status'] === 'given' && DoseSlots::needsReason($o) && blank($data['remarks'] ?? null)) {
             throw $refuse('remarks', 'Say why it was given.');
         }
-        if ($data['status'] !== 'given' && trim((string) ($data['remarks'] ?? '')) === self::NOT_NEEDED && ! ($o->dose_each_time === true || DoseSlots::isPrn($o))) {
-            throw $refuse('remarks', 'Not needed (sugar in range) is for a dose decided at each time, or one given as needed. A fixed dose held for a low sugar is "Doctor said hold", with the reading in the note.');
+        if ($data['status'] !== 'given' && trim((string) ($data['remarks'] ?? '')) === self::NOT_NEEDED && ! self::mayBeNotNeeded($o)) {
+            throw $refuse('remarks', 'Not needed (sugar in range) is for an insulin whose dose is decided at each time, or one given as needed. A fixed dose held for a low sugar is "Doctor said hold", with the reading in the note.');
         }
         [$slot, $slotOn, $cell, $at] = self::doseCell($o, $data, $sent, $now, $admission, $settings, $others, $refuse);
         $ended = self::endOf($o, $data, $at, $refuse);
@@ -100,6 +100,16 @@ final class DoseWriter
             'given_at' => $at, 'status' => $data['status'], 'remarks' => $data['remarks'] ?? null,
             'slot' => $slot, 'slot_on' => $slotOn, 'dose_given' => $amount, 'given_by' => $by->id,
         ] + $fields);
+    }
+
+    /**
+     * Whether "Not needed (sugar in range)" may be written for this order: an insulin whose dose is decided at each time
+     * (or an older such order with the insulin mark left empty, the owner's answer 6; never one the doctor marked not
+     * insulin, such as heparin by APTT), or an insulin given as needed. Never a fixed dose.
+     */
+    private static function mayBeNotNeeded(AdmissionOrder $o): bool
+    {
+        return ($o->dose_each_time === true && $o->insulin !== false) || (DoseSlots::isPrn($o) && $o->insulin === true);
     }
 
     /**

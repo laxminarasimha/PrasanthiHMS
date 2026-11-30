@@ -169,7 +169,6 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
   const sugarRound = Boolean(reading)
   // An insulin given from the medicine chart may carry its reading too, saved with it (A16); never one from a sugar round.
   const offersReading = insulin && !sugarRound && !infusion
-  const withReading = sugarRound || (offersReading && hasSugarReading(sugar))
   const readingDraft = reading ?? sugar
 
   const setStep = (next: Step) => {
@@ -198,6 +197,12 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
   const asksWhich = choices.length === 2 && (t.kind === 'start' || (t.kind === 'cell' && choices.some((c) => c.day === t.day && c.slot === t.slot)))
   if (asksWhich) offered = { ...offered, actions: offered.actions.filter((a) => a === 'not_given' || a === 'give_at' || a === 'remove'), enter: null }
   const late = Boolean(cell && (state === 'missed' || state === 'stopped' || nowMs > serverMs(cell.window_to)))
+  // The reading goes with a dose only when the dose is recorded as happening now: given now, or not given at its time
+  // now. One recorded with a time of its own never carries it (nothing here asks when the reading was taken), and the
+  // window says where such a reading is recorded instead (W1). A second dose asked after a refusal goes as the first.
+  const readingNow = offersReading && ((step.name === 'given' && step.now && !slotless) || (step.name === 'not_given' && !late && !slotless && t.kind !== 'prn'))
+  const resentNow = offersReading && step.name === 'repeat' && step.body !== null && !step.body.given_at
+  const withReading = sugarRound || ((readingNow || resentNow) && hasSugarReading(sugar))
   const entries: MarDose[] = cell ? cell.doses : t.kind === 'prn' ? (row?.prn ?? []) : t.kind === 'free' ? (row?.other ?? []) : []
   // The server's now, as a date-time box holds it: no time after it is taken.
   const nowBox = inputValue(serverStamp(nowMs))
@@ -581,11 +586,19 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
       )}
     </>
   )
-  // The sugar round's reading, typed on the round's form: saved with this insulin, or (after a refusal) on its own.
+  // The sugar round's reading, typed on the round's form: saved with this insulin, or (after a refusal) on its own. On
+  // the medicine chart, the reading an insulin given or not given now is for; with a dose at a time of its own, where a
+  // reading is recorded instead, naming one typed earlier in this window, which is not sent with it.
   const readingFields = sugarRound ? (
     <p className="dose-reading">
       With the reading: <strong>{draftLine(readingDraft) || 'no reading'}</strong>
     </p>
+  ) : !readingNow ? (
+    offersReading && (
+      <p className={hasSugarReading(sugar) ? 'small mar-warn' : 'muted small'}>
+        {hasSugarReading(sugar) ? `${draftLine(sugar)} is not saved here. Record it on the Sugar part, with the time it was taken.` : 'Record a sugar reading taken earlier on the Sugar part, with the time it was taken.'}
+      </p>
+    )
   ) : (
     offersReading && (
       <fieldset className="dose-sugar">
@@ -675,8 +688,10 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
   const filled =
     !gone &&
     ((step.name !== 'choose' && time !== filledTime) ||
-      ((step.name === 'given' || (step.name === 'repeat' && !step.body)) && ((eachTime && (amount.trim() !== '' || unit !== '')) || (needsWhy && why.trim() !== '') || rateAmount.trim() !== '' || rateUnit !== '' || finishedAt !== '' || hasSugarReading(sugar))) ||
+      ((step.name === 'given' || (step.name === 'repeat' && !step.body)) && ((eachTime && (amount.trim() !== '' || unit !== '')) || (needsWhy && why.trim() !== '') || rateAmount.trim() !== '' || rateUnit !== '' || finishedAt !== '')) ||
       (step.name === 'not_given' && (reason !== '' || otherReason.trim() !== '')) ||
+      // A reading typed or only tapped in (HI, LO, a strip), in whatever step: it stays until the window closes (W10).
+      (offersReading && hasSugarReading(sugar)) ||
       ((step.name === 'finish' || step.name === 'intake') && (volume.trim() !== '' || toIntake || startNext)) ||
       (step.name === 'rate' && (rateAmount.trim() !== '' || rateUnit !== '')))
   const timeShown = (step.name === 'given' && (!step.now || slotless)) || (step.name === 'not_given' && (late || slotless)) || (step.name === 'repeat' && !step.body) || ((step.name === 'finish' || step.name === 'rate') && (!endNow || !chart.open))
@@ -688,7 +703,7 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
     ...((askingMore && infusion) || step.name === 'rate' || (step.name === 'finish' && startNext) ? ['rate'] : []),
     ...(askingMore && infusion === 'drug' ? ['ended_at'] : []),
     ...(step.name === 'finish' || step.name === 'intake' ? ['volume_ml'] : []),
-    ...(offersReading && askingMore ? ['blood_sugar', 'blood_sugar_mark'] : []),
+    ...(readingNow ? ['blood_sugar', 'blood_sugar_mark'] : []),
   ]
   const leftOver = endStood
     ? []
@@ -832,6 +847,7 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
             {!step.body && (
               <>
                 <p className="muted small">Record another dose here only if a second dose really was given.</p>
+                {!sugarRound && readingFields}
                 {timeField('Time the second dose was given')}
                 {amountFields}
                 {whyField}

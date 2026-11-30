@@ -55,6 +55,17 @@ describe('the diabetic chart on paper', () => {
     ])
   })
 
+  it('says a medicine recorded under "Another medicine…" is not marked insulin, never that its dose is decided at each time', () => {
+    const rows = sugarPrint([
+      reading('2026-11-29 06:10', { insulin: [insulin('2026-11-29 06:10', { group: 'other', title: 'Inj Sample premix', dose_given: null, dose: '18 units' })] }),
+      reading('2026-11-29 06:20', { insulin: [insulin('2026-11-29 06:20', { group: 'other', title: 'Tab Sample-glipizide 5 mg', dose_given: null, dose: '5 mg', route: 'Oral' })] }),
+    ])
+    expect(rows.map((r) => [r.insulin, r.insulinNote, r.dose])).toEqual([
+      ['Inj Sample premix', 'not marked insulin', '18 units'],
+      ['Tab Sample-glipizide 5 mg', 'not marked insulin', '5 mg'],
+    ])
+  })
+
   it('says an insulin infusion was running at a reading, at its rate as set, never in units', () => {
     const [row] = sugarPrint([reading('2026-11-30 02:00', { grbs: 210, notes: 'Sample drowsy', drips: [{ dose_id: 9, title: 'Inj Sample Actrapid infusion', rate: '5 ml/hr', since: '2026-11-29 22:00', by: nurseA }] })])
     expect(row.lines).toEqual(['Insulin infusion running · 5 ml/hr since 29 Nov 10:00 PM, Sample Nurse A', 'Sample drowsy'])

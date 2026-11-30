@@ -11,18 +11,19 @@ import { useSendOnce } from '../../sendOnce'
 import { useUnsaved } from '../../unsaved'
 import { inputValue, serverMs, serverStamp, stamp, whenAt } from './chartClock'
 import { DoseWindow, type BottleStep } from './DoseWindow'
-import { isInfusion, logTime, openBottles, rateNow } from './ivRows'
+import { logTime, openBottles, stoppedLine } from './ivRows'
 import { orderLine, serverDay, type BedsideChart, type DoseTarget, type Sent } from './marGrid'
-import { URINE_KETONES, URINE_SUGAR, type ChartPartProps, type SugarMark, type SugarRow, type SugarSheet, type UrineKetones, type UrineSugar } from './nursingTypes'
+import { URINE_KETONES, URINE_SUGAR, type ChartPartProps, type SugarMark, type SugarRow, type SugarRunning, type SugarSheet, type UrineKetones, type UrineSugar } from './nursingTypes'
 import {
   BLANK_SUGAR,
   draftLine,
   dripLine,
+  dripsNow,
   enteredLine,
   fromSummary,
   GROUP_WORDS,
   insulinLine,
-  latestSugar,
+  newestSugar,
   offeredInsulin,
   readingLine,
   sugarBody,
@@ -59,7 +60,7 @@ type Opened = { target: DoseTarget; bottle?: BottleStep; withReading: boolean }
  * them, labelled and read live; and the log of every reading with its insulin. The system never works out an insulin
  * dose: nothing typed here fills an amount, and no scale is offered but the doctor's own note, shown as written.
  */
-export function IpdSugar({ chart, url, offset, write, send, quiet, fromLink }: ChartPartProps) {
+export function IpdSugar({ chart, url, offset, write, canChart, send, reload, quiet, fromLink }: ChartPartProps) {
   const [deviceNow, setDeviceNow] = useState(0)
   const [draft, setDraft] = useState<SugarDraft>(BLANK_SUGAR)
   const [when, setWhen] = useState<'now' | 'at'>('now')
@@ -150,7 +151,15 @@ export function IpdSugar({ chart, url, offset, write, send, quiet, fromLink }: C
       return sendHere(() => api.post(`${url}/sugar`, sugarBody(typed)))
     })
     if (!sent) return
-    if (!sent.ok) return setErrors(sent.errors)
+    if (!sent.ok) {
+      if (sent.status !== null && sent.status < 500) return setErrors(sent.errors)
+      // No reply, or the server failing: the reading may be in. The list is read again and what was typed stays, so
+      // the nurse looks there before saving it a second time.
+      const said = (sent.errors._ ?? 'No reply came back from the server.').trim()
+      setErrors({ ...sent.errors, _: `${said}${/[.!?]$/.test(said) ? '' : '.'} Check the list below before saving again.` })
+      void readLog()
+      return
+    }
     clear()
     setNotice('Reading saved.')
     void readLog()
@@ -207,11 +216,31 @@ export function IpdSugar({ chart, url, offset, write, send, quiet, fromLink }: C
     }
   }
 
+  /**
+   * A drip's own step (its rate, or Finished). A bottle the log shows and the chart does not hold yet (started on another
+   * screen since the chart was read) is first read with the whole chart, so the window finds it.
+   */
+  const openDrip = async (d: SugarRunning, step: 'rate' | 'finish') => {
+    if (busy !== null) return
+    if (!chart.orders.some((o) => o.id === d.order_id && openBottles(o).some((b) => b.id === d.dose_id))) {
+      setBusy(`drip-${d.dose_id}`)
+      try {
+        await reload()
+      } finally {
+        setBusy(null)
+      }
+    }
+    setOpened({ target: { kind: 'start', orderId: d.order_id }, bottle: { doseId: d.dose_id, step }, withReading: false })
+  }
+
   // ---- What is shown ----
 
-  const latest = latestSugar(chart.vitals)
+  // The latest sugar and the drips, from the chart and the log's look together: whichever is newer (A13).
+  const latest = newestSugar(chart.vitals, sheet?.rows ?? null)
   // The insulin drips running (orders marked insulin and given as an infusion), at the rate the nurse last set.
-  const drips = chart.orders.filter((o) => o.insulin === true && isInfusion(o)).flatMap((o) => openBottles(o).map((b) => ({ o, b })))
+  const drips = dripsNow(chart, sheet)
+  // Finished: while the chart is open, or after discharge for a bottle still running then (A6), by a charting login.
+  const mayEnd = write || (canChart && !chart.open)
   const offered = offeredInsulin(chart.orders)
   const groups = (['insulin', 'not_marked'] as const).map((g) => ({ g, orders: offered.filter((o) => o.group === g) })).filter((x) => x.orders.length > 0)
   const others = offered.filter((o) => o.group === 'other')
@@ -256,19 +285,29 @@ export function IpdSugar({ chart, url, offset, write, send, quiet, fromLink }: C
             <span className="muted">Not recorded yet</span>
           )}
         </p>
-        {drips.map(({ o, b }) => (
-          <div key={b.id} className="sugar-drip">
+        {drips.map((d) => (
+          <div key={d.dose_id} className="sugar-drip">
             <p>
-              <strong>{dripLine({ dose_id: b.id, title: o.title, rate: rateNow(b), since: b.rates && b.rates.length > 0 ? b.rates[b.rates.length - 1].changed_at : b.given_at, by: b.rates && b.rates.length > 0 ? b.rates[b.rates.length - 1].changer : b.giver }, today)}</strong>
-              <small className="block muted">{o.title}: its rate in ml/hr, never turned into units.</small>
+              <strong>{dripLine(d, today)}</strong>
+              {/* Its order stopped while it runs: taken down and recorded Finished, never given a new rate (A4). */}
+              {d.stopped_at && <span className="block small mar-warn">{stoppedLine({ stopped_at: d.stopped_at, stopper: d.stopped_by }, today)}: take it down, then record Finished</span>}
+              <small className="block muted">{d.title}: its rate in ml/hr, never turned into units.</small>
             </p>
-            {write && (
-              <div className="mar-actions">
-                <button type="button" className="btn" onClick={() => setOpened({ target: { kind: 'start', orderId: o.id }, bottle: { doseId: b.id, step: 'rate' }, withReading: false })}>
-                  Change the drip’s rate…
-                </button>
-              </div>
-            )}
+            {d.stopped_at
+              ? mayEnd && (
+                  <div className="mar-actions">
+                    <button type="button" className="btn primary" disabled={busy !== null} onClick={() => void openDrip(d, 'finish')}>
+                      Finished…
+                    </button>
+                  </div>
+                )
+              : write && (
+                  <div className="mar-actions">
+                    <button type="button" className="btn" disabled={busy !== null} onClick={() => void openDrip(d, 'rate')}>
+                      Change the drip’s rate…
+                    </button>
+                  </div>
+                )}
           </div>
         ))}
       </div>
@@ -431,7 +470,7 @@ export function IpdSugar({ chart, url, offset, write, send, quiet, fromLink }: C
                     {r.insulin.map((i) => (
                       <span key={i.dose_id} className={`block${i.status !== 'given' ? ' mar-warn' : ''}`}>
                         {insulinLine(i, today)}
-                        {i.group === 'not_marked' && <small className="muted"> (not marked insulin)</small>}
+                        {i.group !== 'insulin' && <small className="muted"> (not marked insulin)</small>}
                         {write && i.removable && (
                           <button type="button" className="link danger mar-inline-btn" disabled={busy !== null} onClick={() => void take(`dose-${i.dose_id}`, () => api.delete(`${url}/doses/${i.dose_id}`), { title: 'Remove this insulin entry?', sub: insulinLine(i, today), yes: 'Remove the entry' })}>
                             {busy === `dose-${i.dose_id}` ? 'Removing…' : 'Remove'}
