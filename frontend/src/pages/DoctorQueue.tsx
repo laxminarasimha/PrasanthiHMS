@@ -16,8 +16,9 @@ import { useFreshness } from '../freshness'
 import { FreshnessNote } from '../components/FreshnessNote'
 
 /** Minutes since the patient arrived, shown only while they are still waiting. */
-function waiting(entry: QueueEntry, now: number) {
-  if (entry.status !== 'arrived' || !entry.arrived_at) return '—'
+function waiting(entry: QueueEntry, now: number, isToday: boolean) {
+  // Counted for today only: someone marked arrived on an earlier day and never seen has not waited 300 hours.
+  if (!isToday || entry.status !== 'arrived' || !entry.arrived_at) return null
   const minutes = Math.max(0, Math.round((now - new Date(entry.arrived_at.replace(' ', 'T')).getTime()) / 60000))
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
@@ -132,7 +133,7 @@ export function DoctorQueue() {
       )}
       <FreshnessNote fresh={fresh} what="the queue" onRetry={load} />
       <div ref={listBox} className={`table-wrap ${cards ? 'as-cards' : 'sticky-head'}`}>
-        <table className="queue-table">
+        <table className={isDoctor ? 'queue-table own' : 'queue-table'}>
           <thead>
             <tr>
               <th>Time</th>
@@ -166,10 +167,10 @@ export function DoctorQueue() {
                   </small>
                 </td>
                 {!isDoctor && <td className="wrap doctor"><DoctorLink id={q.doctor.id}>{q.doctor.name}</DoctorLink></td>}
-                <td className="wrap purpose" data-label="For">{q.service?.name ?? '—'}</td>
+                <td className="wrap purpose" data-label="For">{q.service?.name ?? <span className="none">—</span>}</td>
                 <td className="last" data-label="Last visit">{q.last_visit ? longDate(q.last_visit) : 'First visit'}</td>
                 <td className="num visits" data-label="Visits">{q.visits}</td>
-                <td className="wait" data-label="Waiting">{waiting(q, now)}</td>
+                <td className="wait" data-label="Waiting">{waiting(q, now, date === today()) ?? <span className="none">—</span>}</td>
                 <td className="status">
                   {q.status === 'ongoing' && q.awaiting_reports ? (
                     <>

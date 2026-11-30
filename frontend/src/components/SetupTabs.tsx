@@ -1,4 +1,5 @@
 import { NavLink } from 'react-router-dom'
+import { TabStrip } from './TabStrip'
 import { useAuth } from '../auth'
 import { setupPages } from '../nav'
 
@@ -8,12 +9,12 @@ export function SetupTabs() {
   const pages = user ? setupPages(user) : []
   if (pages.length < 2) return null
   return (
-    <nav className="subnav no-print">
+    <TabStrip label="Setup pages">
       {pages.map((p) => (
         <NavLink key={p.to} to={p.to}>
           {p.label}
         </NavLink>
       ))}
-    </nav>
+    </TabStrip>
   )
 }

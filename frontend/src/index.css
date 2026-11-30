@@ -606,7 +606,15 @@ input.result.low { border-color: var(--info); color: var(--info); font-weight: 7
     linear-gradient(to left, rgba(40, 20, 60, 0.2), rgba(40, 20, 60, 0)) right center / 14px 100% no-repeat scroll,
     var(--surface);
 }
-.subnav:not(.grouped)::after { content: ''; position: sticky; right: -20px; flex: none; width: 40px; margin-left: -28px; background: linear-gradient(to right, rgba(255, 255, 255, 0), var(--surface) 75%); pointer-events: none; }
+/* A section's row of tabs (TabStrip) bleeds to the page's edges as the bare row did; an arrow sits at each end that
+   has more tabs, over a fade, and moves the row along when pressed. */
+.subnav-strip { position: relative; margin: -22px -22px 20px; }
+.subnav-strip > .subnav { margin: 0; }
+.strip-arrow { position: absolute; top: 0; bottom: 1px; z-index: 2; display: flex; align-items: center; width: 48px; padding: 0 6px; border: 0; font: inherit; cursor: pointer; }
+.strip-arrow.after { right: 0; justify-content: flex-end; background: linear-gradient(to right, rgba(255, 255, 255, 0), var(--surface) 45%); }
+.strip-arrow.before { left: 0; justify-content: flex-start; background: linear-gradient(to left, rgba(255, 255, 255, 0), var(--surface) 45%); }
+.strip-arrow span { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--brand-soft); color: var(--brand-dark); font-size: 1.35rem; font-weight: 700; line-height: 1; box-shadow: 0 1px 4px var(--shadow-soft); }
+.strip-arrow:hover span { background: var(--brand); color: #fff; }
 .subnav a, .subnav-menu > button { font: inherit; font-weight: 500; white-space: nowrap; padding: 11px 13px 8px; border: 0; border-bottom: 3px solid transparent; background: none; text-decoration: none; color: var(--muted); cursor: pointer; transition: background 0.15s, color 0.15s, border-color 0.15s; }
 .subnav a:hover, .subnav-menu > button:hover { background: var(--hover); color: var(--text); }
 .subnav a.active, .subnav-menu > button.active { color: var(--brand-dark); font-weight: 700; border-bottom-color: var(--brand); }
@@ -708,8 +716,9 @@ tr.added-line td { background: var(--ok-soft); }
 @media print { .backup-alert { display: none; } }
 /* On a phone the reminders above a screen take one line each, so the screen's own work starts near the top: the
    backup reminder's words end in "…" (a tap opens it in full on the backups page), and the install offer keeps only
-   its heading and buttons until "Show me how" is pressed. */
-@media screen and (max-width: 640px) {
+   its heading and buttons until "Show me how" is pressed. Up to 768px, where the phone layout and its bottom bar
+   begin (live test 2026-11-30: at 660px the two took a third of the screen). */
+@media screen and (max-width: 768px) {
   .backup-alert { gap: 10px; margin-bottom: 10px; padding: 7px 12px; font-size: 0.86rem; }
   .backup-alert a { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .install-hint:not(.how) { flex-wrap: nowrap; margin-bottom: 10px; padding: 8px 12px; }
@@ -1754,6 +1763,7 @@ tbody tr.empty .link { font-weight: 600; }
 }
 @media screen and (max-width: 700px) {
   .subnav { margin: -12px -12px 12px; padding: 0 6px; }
+  .subnav-strip { margin: -12px -12px 12px; }
   /* On a phone a group's list opens under the whole menu, as wide as the screen. */
   .subnav.grouped { flex-wrap: wrap; position: relative; }
   .subnav-menu { position: static; }
@@ -2297,18 +2307,24 @@ th.sortable button:focus-visible { outline: 3px solid var(--ring); outline-offse
 .queue-table td.who { min-width: 170px; }
 .queue-table td.doctor, .queue-table td.purpose { min-width: 130px; }
 .queue-table td.status { min-width: 130px; white-space: normal; }
-/* The doctor's queue as cards: who and when, the doctor and what for, the status and the wait, then the button. */
-.as-cards .queue-table tbody tr { grid-template-areas: "who time" "doctor purpose" "status wait" "last visits" "act act"; }
+/* The doctor's queue as cards: who and the status first, then when they came and how long they have waited, the
+   doctor and what for, the visits, then the button. Lines with nothing to say ("—") are left out of a card. */
+.as-cards .queue-table tbody tr { grid-template-areas: "who status" "time wait" "doctor purpose" "last visits" "act act"; }
+.as-cards .queue-table.own tbody tr { grid-template-areas: "who status" "time wait" "purpose purpose" "last visits" "act act"; }
 .as-cards .queue-table td.who { grid-area: who; min-width: 0; }
-.as-cards .queue-table td.time { grid-area: time; text-align: right; }
+.as-cards .queue-table td.who > .link { font-size: 1.05rem; font-weight: 700; }
+.as-cards .queue-table td.status { grid-area: status; text-align: right; }
+.as-cards .queue-table td.time { grid-area: time; }
+.as-cards .queue-table td.time small.block, .as-cards .queue-table td.time .app-tag.block { display: inline-block; margin-left: 8px; }
+.as-cards .queue-table td.wait { grid-area: wait; text-align: right; font-weight: 700; }
 .as-cards .queue-table td.doctor { grid-area: doctor; }
 .as-cards .queue-table td.purpose { grid-area: purpose; text-align: right; }
-.as-cards .queue-table td.status { grid-area: status; }
-.as-cards .queue-table td.wait { grid-area: wait; text-align: right; }
+.as-cards .queue-table.own td.purpose { text-align: left; }
 .as-cards .queue-table td.last { grid-area: last; }
 .as-cards .queue-table td.visits { grid-area: visits; text-align: right; }
 .as-cards .queue-table td.act { grid-area: act; }
 .as-cards .queue-table td.act .btn { display: flex; width: 100%; max-width: 360px; margin-left: auto; align-items: center; justify-content: center; }
+.as-cards .queue-table td:has(> .none:only-child) { display: none; }
 /* The IPD list as cards: who and the IPD number, the bed and the status, the doctor and the stay, the bill and what is due. */
 .as-cards .ipd-table tbody tr { grid-template-areas: "who ipdno" "bed status" "doctor stay" "bill due"; }
 .as-cards .ipd-table td.who { grid-area: who; min-width: 0; }

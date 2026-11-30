@@ -1,15 +1,16 @@
 import { NavLink } from 'react-router-dom'
+import { TabStrip } from './TabStrip'
 
 /** Links between the lab's day list and its setup pages. */
 export function LabTabs() {
   return (
-    <nav className="subnav no-print">
+    <TabStrip label="Lab pages">
       <NavLink to="/lab" end>
         Lab orders
       </NavLink>
       <NavLink to="/lab/tests">Report templates</NavLink>
       <NavLink to="/lab/packages">Packages</NavLink>
       <NavLink to="/lab/settings">Preferences</NavLink>
-    </nav>
+    </TabStrip>
   )
 }
