@@ -41,7 +41,8 @@ class IpdRecordsController extends Controller
     private const NOTE_PARTS = [
         'round' => ['admission_vital_id'],
         'fell' => ['fell_at', 'fell_noted_at'],
-        'handover' => ['handover_for', 'handover_kind', 'handover_at'],
+        // A handover is given only where it can also be taken.
+        'handover' => ['handover_for', 'handover_kind', 'handover_at', 'taken_by', 'taken_at', 'taken_mark'],
     ];
 
     /**
@@ -205,6 +206,10 @@ class IpdRecordsController extends Controller
     {
         abort_unless((int) $note->admission_id === (int) $admission->id, 404);
         $data = $request->validate(['handover_kind' => ['nullable', Rule::in(['shift', 'move'])]], ['handover_kind.in' => 'Choose the shift’s handover or the bed move.']);
+        // On a database a release behind, as a new handover note is (the card shows the words under `note`).
+        if (self::waiting(['handover' => true]) !== []) {
+            throw ValidationException::withMessages(['note' => 'The chart is being updated: give this handover again in a few minutes.']);
+        }
         Handover::give($admission, $note, $request->user(), $data['handover_kind'] ?? null, CarbonImmutable::instance(now()), NursingTimes::settings());
 
         return response()->json(Handover::present($admission, $request->user()));

@@ -256,6 +256,21 @@ describe('the IV part: each order given as an infusion, with its running bottle'
     expect((within(dialog()).getByLabelText(/Time it finished/) as HTMLInputElement).min).toBe('2026-11-29T10:30')
   })
 
+  it('opens a bottle’s window as the chart has it while the chart is newer than the log: the list and the window agree (W5)', async () => {
+    // A rate change at 9:02 from another device reached this screen with the whole chart (no medicine chart worked out);
+    // the log, read at 9:00, still has the bottle at its start rate.
+    const changed = chartDose({ rates: [{ id: 3, admission_dose_id: 70, changed_at: '2026-11-29 09:02', rate: '60 ml/hr', changed_by: 12, changer: B }] })
+    show({ ...chartOf(null, [chartOrder(tds, [changed]), chartOrder(rl, [])]), now: '2026-11-29 09:05' }, sheet([row()]))
+    const list = await infusions()
+    await screen.findByRole('table')
+    const line = 'Running · 60 ml/hr since 9:02 AM · started 6:05 AM at 100 ml/hr · Sample Nurse A'
+    expect(within(list).getByText(line)).toBeTruthy()
+    fireEvent.click(within(list).getByRole('button', { name: 'Finished…' }))
+    expect(within(dialog()).getByText(line)).toBeTruthy()
+    fireEvent.click(inDialog('At another time…'))
+    expect((within(dialog()).getByLabelText(/Time it finished/) as HTMLInputElement).min).toBe('2026-11-29T09:02')
+  })
+
   it('names an order the chart does not hold yet in its bottle’s window from the log’s row, never "Medicine" (W5)', async () => {
     const dns = row({ dose_id: 76, order_id: 3, title: 'IVF Sample DNS 500 ml', started_at: '2026-11-29 10:50', started_by: B, rate: '80 ml/hr' })
     show(running(), looks([row(), dns]))

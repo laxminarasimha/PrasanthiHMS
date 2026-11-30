@@ -328,6 +328,11 @@ class NursingChartMigrationTest extends TestCase
             ->assertStatus(422)->assertJsonPath('errors.fell.0', $waits);
         $this->putJson("{$notes}/{$plain->id}", ['noted_at' => '2026-11-29 09:30', 'body' => 'Sample: plain note, changed.'])->assertOk();
         $this->assertSame([2, 1, 'Sample: plain note, changed.'], [...$saved(), $plain->fresh()->body]);
+
+        // A note already written, given as the handover: it waits too, under the words its card shows, and is left as it was.
+        $this->postJson("{$notes}/{$plain->id}/handover")->assertStatus(422)->assertJsonPath('errors.note.0', 'The chart is being updated: give this handover again in a few minutes.');
+        $this->assertSame([2, 'Sample: plain note, changed.'], [AdmissionNote::count(), $plain->fresh()->body]);
+        Exceptions::assertNothingReported();
     }
 
     /**

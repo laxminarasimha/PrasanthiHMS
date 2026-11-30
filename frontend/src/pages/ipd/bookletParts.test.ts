@@ -317,7 +317,13 @@ describe('keeping the nursing pages to some days of the stay', () => {
   const rounds: Rounds = {
     day_starts: '08:00',
     columns: [],
-    days: [fluidDay('2026-11-24', '2026-11-24 02:00', '2026-11-24 08:00', false), fluidDay('2026-11-24', '2026-11-24 08:00', '2026-11-25 08:00'), fluidDay('2026-11-25', '2026-11-25 08:00', '2026-11-26 08:00'), fluidDay('2026-11-26', '2026-11-26 08:00', '2026-11-26 09:40', false)],
+    days: [
+      fluidDay('2026-11-24', '2026-11-24 02:00', '2026-11-24 08:00', false),
+      // Its rows: 8 AM on the 24th, and 3 AM on the 25th (still the 24th's fluid day).
+      { ...fluidDay('2026-11-24', '2026-11-24 08:00', '2026-11-25 08:00'), rows: [fluidDay('2026-11-24', '2026-11-24 08:00', '').rows[0], { ...fluidDay('2026-11-24', '2026-11-25 03:00', '').rows[0], vital_id: 2 }] },
+      fluidDay('2026-11-25', '2026-11-25 08:00', '2026-11-26 08:00'),
+      fluidDay('2026-11-26', '2026-11-26 08:00', '2026-11-26 09:40', false),
+    ],
     pain: [pain(1, '2026-11-24 10:00'), pain(2, '2026-11-25 07:30'), pain(3, '2026-11-26 09:00')],
     open: true,
     now: '2026-11-26 09:40',
@@ -334,7 +340,11 @@ describe('keeping the nursing pages to some days of the stay', () => {
     expect(fromThe25th.days[0]).toBe(rounds.days[1])
     // A day that starts after the last day chosen is left out: the 25th's starts at 8 AM on the 25th.
     expect(tprBetween(rounds, '2026-11-24', '2026-11-24').days.map((day) => day.from)).toEqual(['2026-11-24 02:00', '2026-11-24 08:00'])
-    expect(tprBetween(rounds, '2026-11-26', '2026-11-26').days.map((day) => day.from)).toEqual(['2026-11-25 08:00', '2026-11-26 08:00'])
+    // The 25th's day reaches into the 26th's early hours, but nothing was charted in it then: printed for the 26th, only
+    // the 26th's own day comes, never a whole earlier day for empty early hours.
+    expect(tprBetween(rounds, '2026-11-26', '2026-11-26').days.map((day) => day.from)).toEqual(['2026-11-26 08:00'])
+    // Days asked back to front hold nothing, as on every other part.
+    expect(tprBetween(rounds, '2026-11-26', '2026-11-25')).toMatchObject({ days: [], pain: [] })
     // The pain scores go by their own day, a 7:30 AM score on the day it was scored, whatever fluid days print.
     expect(kept.pain.map((row) => row.vital_id)).toEqual([1, 2])
     expect(fromThe25th.pain.map((row) => row.vital_id)).toEqual([2])
@@ -397,7 +407,15 @@ describe('keeping the nursing pages to some days of the stay', () => {
     // The admission's own minute starts the first day; 8:00 AM closes the day ending then; 3:00 AM on the 25th is still
     // the 24th's, as on paper. So the entries kept are exactly those the two totals kept add up.
     expect(first.fluids.map((f) => f.id)).toEqual([5, 4, 3, 2, 1])
-    expect(chartBetween(chart, '2026-11-25', '2026-11-25').fluids.map((f) => f.id)).toEqual([6])
+    // Printed for the 25th alone, the 24th's whole day comes too, with its total, because something was charted in it on
+    // the 25th (3:00 AM): that entry is never lost, and the entries printed are still those the totals add up.
+    const second = chartBetween(chart, '2026-11-25', '2026-11-25')
+    expect(second.fluids.map((f) => f.id)).toEqual([6, 5, 4, 3])
+    expect(second.fluid_days.map((day) => day.from)).toEqual(['2026-11-25 08:00', '2026-11-24 08:00'])
+    // With nothing charted in the 24th's day on the 25th (3:00 AM, and 8:00 AM, which closes it, both gone), it stays off.
+    const quiet: Chart = { ...chart, fluids: chart.fluids.filter((f) => f.id !== 4 && f.id !== 5) }
+    expect(chartBetween(quiet, '2026-11-25', '2026-11-25').fluid_days.map((day) => day.from)).toEqual(['2026-11-25 08:00'])
+    expect(chartBetween(chart, '2026-11-26', '2026-11-25')).toMatchObject({ fluids: [], fluid_days: [], vitals: [], orders: [] })
     expect([fluidDateOf('2026-11-24 02:00', chart.fluid_days), fluidDateOf('2026-11-25 08:00', chart.fluid_days), fluidDateOf('2026-11-25 08:01', chart.fluid_days)]).toEqual(['2026-11-24', '2026-11-24', '2026-11-25'])
     expect(fluidDateOf('2026-11-25 08:00', [])).toBeNull()
 

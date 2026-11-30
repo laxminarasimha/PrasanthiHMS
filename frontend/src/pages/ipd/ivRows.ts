@@ -315,10 +315,9 @@ export function bottleFrom(orders: ChartOrder[], mar: Mar | null | undefined, do
       intake_addable: Boolean(entry.intake_addable),
     }
   }
-  if (row) return fromRow(row)
   const d = order?.doses.find((x) => x.id === doseId)
-  if (!order || !d) return null
-  return {
+  if (!order || !d) return row ? fromRow(row) : null
+  const own: Bottle = {
     id: d.id,
     orderId: order.id,
     given_at: d.given_at,
@@ -332,6 +331,16 @@ export function bottleFrom(orders: ChartOrder[], mar: Mar | null | undefined, do
     end_removable: false,
     end_takes_intake: false,
     intake_addable: open && Boolean(d.ended_at) && !d.intake,
+  }
+  if (!row) return own
+  // The chart is newer than the log (its list is the chart's): the bottle as the chart has it, its start, rates and end,
+  // so the window says what the list says; what may be done with it (removals, intake) as the log's row says (W5).
+  return {
+    ...own,
+    rates: own.rates.map((r) => ({ ...r, removable: row.rates.find((x) => x.id === r.id)?.removable ?? false })),
+    end_removable: row.end_removable,
+    end_takes_intake: Boolean(row.end_removable && row.end_takes_intake),
+    intake_addable: row.intake_addable,
   }
 }
 

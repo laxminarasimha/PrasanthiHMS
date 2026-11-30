@@ -253,6 +253,11 @@ export const labBetween = (orders: LabOrder[], from: string, to: string) => orde
  * so an entry is in the latest day that started before it, or in the first day when nothing started before it.
  */
 export function fluidDateOf(at: string, days: { date: string; from?: string }[]): string | null {
+  return fluidDayOf(at, days)?.date ?? null
+}
+
+/** The fluid day an entry is in, by fluidDateOf's rule: told apart by its start, as two days may share a date. */
+export function fluidDayOf(at: string, days: { date: string; from?: string }[]): { date: string; from: string } | null {
   let found: { date: string; from: string } | null = null
   let first: { date: string; from: string } | null = null
   for (const { date, from } of days) {
@@ -260,7 +265,7 @@ export function fluidDateOf(at: string, days: { date: string; from?: string }[])
     if (from < at && (found === null || from > found.from)) found = { date, from }
     if (first === null || from < first.from) first = { date, from }
   }
-  return (found ?? first)?.date ?? null
+  return found ?? first
 }
 
 /**
@@ -272,10 +277,18 @@ export function fluidDateOf(at: string, days: { date: string; from?: string }[])
  * prints, the chart leaves intake and output to it.
  */
 export function chartBetween(chart: Chart, from: string, to: string): Chart {
+  // Days asked back to front hold nothing, as on every other part.
+  if (from > to) return { ...chart, vitals: [], orders: [], fluids: [], fluid_days: [] }
   const byWindow = chart.fluid_days.length > 0 && chart.fluid_days.every((d) => Boolean(d.from))
+  const opens = `${from} 00:00`
+  // The fluid day that holds the first day's early hours (it started the day before): kept whole, with its total, when
+  // something was charted in it on the first day, as the TPR sheet keeps it, so an entry at 3 AM is never lost.
+  const early = byWindow ? fluidDayOf(opens, chart.fluid_days) : null
+  const earlyKept = early !== null && early.from < opens && chart.fluids.some((f) => f.recorded_at >= opens && fluidDayOf(f.recorded_at, chart.fluid_days)?.from === early.from)
   const fluidKept = (at: string) => {
-    const date = byWindow ? fluidDateOf(at, chart.fluid_days) : null
-    return date === null ? onDays(at, from, to) : date >= from && date <= to
+    const day = byWindow ? fluidDayOf(at, chart.fluid_days) : null
+    if (day === null) return onDays(at, from, to)
+    return (day.date >= from && day.date <= to) || (earlyKept && day.from === early?.from)
   }
   return {
     ...chart,
@@ -284,7 +297,7 @@ export function chartBetween(chart: Chart, from: string, to: string): Chart {
       .filter((o) => o.started_at.slice(0, 10) <= to && !(o.stopped_at && o.stopped_at.slice(0, 10) < from))
       .map((o) => ({ ...o, doses: o.doses.filter((d) => onDays(d.given_at, from, to)) })),
     fluids: chart.fluids.filter((f) => fluidKept(f.recorded_at)),
-    fluid_days: chart.fluid_days.filter((d) => onDays(d.date, from, to)),
+    fluid_days: chart.fluid_days.filter((d) => onDays(d.date, from, to) || (earlyKept && d.from === early?.from)),
   }
 }
 
@@ -308,11 +321,17 @@ export function marBetween(mar: Mar, from: string, to: string): Mar {
  * before, as on paper, which then prints with it. The pain scores are kept by their own day.
  */
 export function tprBetween(rounds: Rounds, from: string, to: string): Rounds {
+  // Days asked back to front hold nothing, as on every other part.
+  if (from > to) return { ...rounds, days: [], pain: [] }
   const opens = `${from} 00:00`
   const closes = `${nextDate(to)} 00:00`
   // A day runs from its start, left out, to the next start, kept (an entry at 8:00 AM closes the day ending then): it
-  // runs into the days chosen when it starts before the midnight after the last and ends at or after the first's.
-  const days = rounds.days.filter((day) => day.from < closes && fluidDayEnd(day.from, rounds.day_starts) >= opens)
+  // runs into the days chosen when it starts before the midnight after the last and ends at or after the first's. A day
+  // that started before the first day chosen comes only when something was charted in it on that day: never a whole
+  // earlier day for the empty early hours of a day with nothing charted.
+  const days = rounds.days.filter(
+    (day) => day.from < closes && fluidDayEnd(day.from, rounds.day_starts) >= opens && (day.from >= opens || day.rows.some((row) => row.at >= opens)),
+  )
   return { ...rounds, days, pain: painBetween(rounds.pain, from, to) }
 }
 
