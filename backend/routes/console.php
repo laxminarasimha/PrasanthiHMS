@@ -200,6 +200,9 @@ Artisan::command('hms:clear-test-data {--remote : Act on the remote database} {-
         'lab_orders', 'lab_order_items', 'lab_results', 'lab_order_files',
         'pharmacy_sales', 'pharmacy_sale_items', 'pharmacy_sale_returns', 'pharmacy_payments', 'pharmacy_changes',
         'admissions', 'admission_charges', 'admission_bills', 'admission_notes', 'admission_payments', 'discharge_summaries',
+        // A stay's beds and its chart go with it: the tables are emptied with foreign keys off, so nothing cascades, and
+        // rows left behind would point at case numbers given out again.
+        'admission_beds', 'admission_vitals', 'admission_fluids', 'admission_orders', 'admission_doses', 'admission_dose_rates', 'admission_scores',
         'day_closes', 'past_records', 'past_record_results',
     ];
     $stock = ['stock_batches', 'stock_adjustments', 'stock_returns', 'stock_return_items', 'purchase_invoices', 'purchase_orders', 'purchase_order_items'];

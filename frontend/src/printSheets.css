@@ -1,7 +1,8 @@
 /*
  * The case sheet on paper: the admission pages print and the whole case-sheet print (pages/ipd/AdmissionPagesPrint.tsx
- * and IpdBookletPrint.tsx, with the medication administration record of pages/ipd/MarSheet.tsx), sheets of the
- * hospital's booklet one after another.
+ * and IpdBookletPrint.tsx, with the medication administration record of pages/ipd/MarSheet.tsx and the nursing pages
+ * of TprSheet, PainSheet, MorseSheet, IvSheet, SugarSheet and NurseNotesSheet), sheets of the hospital's booklet one
+ * after another.
  *
  * Every rule here is kept under .booklet. These pages are fetched in the background with the rest of the app, so a
  * rule left open would reach every other screen (".tick" is a table column elsewhere, for one). Kept to what Chrome 73
@@ -128,6 +129,111 @@
   .booklet .mar-log tbody, .booklet .mar-log tr { break-inside: avoid; page-break-inside: avoid; }
 }
 
+/*
+ * The nursing pages (pain, fall risk, the diabetic chart, TPR and intake / output, IV fluids, nurse notes), as on the
+ * booklet: ruled tables, never shaded, A4 upright, each log in millimetres within the 182 the paper leaves. The first
+ * head row says whose sheet it is and repeats on every printed page, as the booklet's running header does. Their
+ * class names are their own (log-, tpr-, pain-, morse-, iv-, dm-, nn-), with no rule in index.css and no screen class
+ * of those names (printRules.test.ts checks). The heads keep their own capitals: "mmHg", "SpO₂".
+ */
+.booklet .log-sheet { font-size: 12px; line-height: 1.35; }
+.booklet .log-sheet section { margin-top: 12px; }
+.booklet .log-sheet h3 { margin: 0 0 4px; }
+/* Room for the tables' right-hand rule, as for the medicine record's. */
+.booklet .log-wrap { padding-right: 1px; margin-bottom: 8px; }
+.booklet .log-sheet table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px; }
+.booklet .log-sheet th, .booklet .log-sheet td { padding: 3px 4px; border: 1px solid var(--text); border-radius: 0; background: none; color: var(--text); white-space: normal; vertical-align: top; text-align: left; overflow-wrap: break-word; word-wrap: break-word; }
+.booklet .log-sheet th { font-size: 0.72rem; font-weight: 700; text-transform: none; letter-spacing: 0.02em; }
+.booklet .log-sheet th.log-whose { font-size: 0.8rem; letter-spacing: 0; }
+.booklet .log-sheet .log-key { display: block; font-weight: 400; }
+.booklet .log-sheet .log-unit { display: block; font-weight: 400; }
+/* The booklet's own words for a column, small under what it holds. */
+.booklet .log-sheet .log-booklet { display: block; font-weight: 400; font-size: 0.9em; font-style: italic; }
+.booklet .log-sheet td small { display: block; font-size: 0.88em; }
+.booklet .log-sheet td.log-n { text-align: right; }
+.booklet .log-sheet tr.log-day td { font-weight: 700; }
+.booklet .log-sheet tr.log-total td { font-weight: 700; border-top: 2px solid var(--text); }
+.booklet .log-sheet tr.log-note td { font-size: 0.88em; }
+/* TPR and intake / output: the booklet's 11 columns, its widths kept to the 182 mm. */
+.booklet .tpr-log col.tpr-c-when { width: 30mm; }
+.booklet .tpr-log col.tpr-c-bp { width: 18mm; }
+.booklet .tpr-log col.tpr-c-pulse { width: 13mm; }
+.booklet .tpr-log col.tpr-c-resp { width: 13mm; }
+.booklet .tpr-log col.tpr-c-temp { width: 15mm; }
+.booklet .tpr-log col.tpr-c-spo2 { width: 13mm; }
+.booklet .tpr-log col.tpr-c-iv { width: 15mm; }
+.booklet .tpr-log col.tpr-c-oral { width: 15mm; }
+.booklet .tpr-log col.tpr-c-intake { width: 17mm; }
+.booklet .tpr-log col.tpr-c-output { width: 16mm; }
+.booklet .tpr-log col.tpr-c-others { width: 17mm; }
+/* Pain: the FLACC scale and its log, the 0-10 scale in a row of eleven and its log. */
+.booklet .pain-legend col.pain-c-category { width: 32mm; }
+.booklet .pain-legend col.pain-c-words { width: 50mm; }
+.booklet .pain-scale td { text-align: center; }
+.booklet .pain-log col.pain-c-when { width: 30mm; }
+.booklet .pain-flacc col.pain-c-item { width: 20mm; }
+.booklet .pain-flacc col.pain-c-total { width: 22mm; }
+.booklet .pain-flacc col.pain-c-by { width: 30mm; }
+.booklet .pain-nrs col.pain-c-score { width: 22mm; }
+.booklet .pain-nrs col.pain-c-word { width: 70mm; }
+.booklet .pain-nrs col.pain-c-by { width: 60mm; }
+/* Fall risk (Morse): the scale once, then a row for each assessment. */
+.booklet .morse-legend col.morse-c-factor { width: 56mm; }
+.booklet .morse-legend col.morse-c-scale { width: 126mm; }
+.booklet .morse-log col.morse-c-when { width: 26mm; }
+.booklet .morse-log col.morse-c-item { width: 17mm; }
+.booklet .morse-log col.morse-c-total { width: 12mm; }
+.booklet .morse-log col.morse-c-risk { width: 20mm; }
+.booklet .morse-log col.morse-c-by { width: 22mm; }
+.booklet .morse-log .morse-high { text-transform: uppercase; letter-spacing: 0.04em; }
+/* IV fluids, then IV medications: a row a bottle or a run. */
+.booklet .iv-fluids col.iv-c-start { width: 24mm; }
+.booklet .iv-fluids col.iv-c-fluid { width: 54mm; }
+.booklet .iv-fluids col.iv-c-rate { width: 20mm; }
+.booklet .iv-fluids col.iv-c-by { width: 28mm; }
+.booklet .iv-fluids col.iv-c-end { width: 34mm; }
+.booklet .iv-fluids col.iv-c-volume { width: 22mm; }
+.booklet .iv-drugs col.iv-c-date { width: 22mm; }
+.booklet .iv-drugs col.iv-c-medicine { width: 58mm; }
+.booklet .iv-drugs col.iv-c-span { width: 36mm; }
+.booklet .iv-drugs col.iv-c-who { width: 42mm; }
+.booklet .iv-drugs col.iv-c-drug-rate { width: 24mm; }
+/* The diabetic chart: "DM since" and the drugs, with lines to write on, then the booklet's 8 columns. */
+.booklet .dm-drugs col.dm-c-drug { width: 62mm; }
+.booklet .dm-drugs col.dm-c-dose { width: 36mm; }
+.booklet .dm-drugs col.dm-c-route { width: 36mm; }
+.booklet .dm-drugs col.dm-c-frequency { width: 48mm; }
+.booklet .dm-drugs tr.dm-head td { font-weight: 700; }
+.booklet .dm-drugs tr.dm-blank td { height: 7mm; }
+.booklet .dm-part .dm-from { margin: 2px 0 0; font-size: 0.88em; }
+.booklet .dm-log col.dm-c-date { width: 19mm; }
+.booklet .dm-log col.dm-c-time { width: 15mm; }
+.booklet .dm-log col.dm-c-urine-sugar { width: 19mm; }
+.booklet .dm-log col.dm-c-ketones { width: 21mm; }
+.booklet .dm-log col.dm-c-grbs { width: 16mm; }
+.booklet .dm-log col.dm-c-insulin { width: 36mm; }
+.booklet .dm-log col.dm-c-amount { width: 18mm; }
+.booklet .dm-log col.dm-c-sign { width: 38mm; }
+/* A meter's HI or LO, in bold and in red as on screen: a word, never a figure. */
+.booklet .dm-log .dm-mark { color: var(--danger); }
+/* A dose not given, ringed, as the booklet asks for a dose left out. */
+.booklet .dm-log .dm-omitted { display: inline-block; padding: 0 3px; border: 1px solid var(--text); border-radius: 50%; }
+/* Nurse notes: the booklet's four columns; the words keep their lines. */
+.booklet .nn-log col.nn-c-when { width: 26mm; }
+.booklet .nn-log col.nn-c-note { width: 84mm; }
+.booklet .nn-log col.nn-c-given { width: 36mm; }
+.booklet .nn-log col.nn-c-taken { width: 36mm; }
+.booklet .nn-log .nn-text { display: block; white-space: pre-wrap; }
+.booklet .nn-log .nn-fell { display: block; }
+.booklet .nn-log .nn-untaken { font-style: italic; }
+@media print {
+  /* Whose sheet it is and the column heads at the top of every page; every row kept whole where it fits, and a day of
+     the logs kept on one page where it fits. A day of nurse notes runs on: its rows only are kept whole. */
+  .booklet .log-sheet thead { display: table-header-group; }
+  .booklet .log-sheet tr { break-inside: avoid; page-break-inside: avoid; }
+  .booklet .log-sheet tbody.log-keep { break-inside: avoid; page-break-inside: avoid; }
+}
+
 @media screen and (max-width: 700px) {
   .booklet .form-lines { grid-template-columns: 1fr; grid-gap: 2px; gap: 2px; }
   .booklet .form-lines dd { margin-bottom: 6px; }
@@ -137,4 +243,7 @@
   .booklet .mar-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .booklet .mar-wrap .mar-log { min-width: 720px; }
   .booklet .mar-wrap .mar-orders { min-width: 600px; }
+  /* The nursing pages' logs, the same way. */
+  .booklet .log-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .booklet .log-wrap .log-table { min-width: 720px; }
 }

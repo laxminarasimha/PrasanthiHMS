@@ -79,6 +79,7 @@ export function DoctorHome({ user, onSignOut }: { user: StaffUser; onSignOut: ()
         subtitle={viewing.subtitle}
         onBack={() => setViewing(null)}
         canWrite={Boolean(user.can_consult)}
+        user={user}
         // Only a doctor starts a visit from here: it is put in their own name. Not while a pad is already open underneath.
         onStartVisit={user.role === 'doctor' && pad === null ? (id) => { setViewing(null); setPad(id) } : undefined}
       />

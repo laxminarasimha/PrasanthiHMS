@@ -1,13 +1,27 @@
 import { useState } from 'react'
 
-export type Reading = { recorded_at: string; temperature_f: number | null; pulse: number | null; bp_systolic: number | null; bp_diastolic: number | null; resp_rate: number | null; spo2: number | null; blood_sugar: number | null }
+export type Reading = {
+  recorded_at: string
+  temperature_f: number | null
+  pulse: number | null
+  bp_systolic: number | null
+  bp_diastolic: number | null
+  resp_rate: number | null
+  spo2: number | null
+  blood_sugar: number | null
+  /** 0 to 10 on either scale: drawn only where the pain panel is asked for. */
+  pain_score?: number | null
+  /** A sugar meter's HI or LO: never drawn as a number, said under the sugar panel. */
+  blood_sugar_mark?: 'HI' | 'LO' | null
+}
 
 /** Colours checked for colour-blind separation and contrast (dataviz palette slots 1 and 2); each theme supplies its own step. */
 const BLUE = 'var(--series-1)'
 const ORANGE = 'var(--series-2)'
 
 type Series = { key: keyof Reading; label: string; color: string }
-const PANELS: { title: string; unit: string; series: Series[]; digits?: number }[] = [
+type PanelSpec = { title: string; unit: string; series: Series[]; digits?: number }
+const PANELS: PanelSpec[] = [
   { title: 'Temperature', unit: '°F', digits: 1, series: [{ key: 'temperature_f', label: 'Temperature', color: BLUE }] },
   { title: 'Pulse', unit: '/min', series: [{ key: 'pulse', label: 'Pulse', color: BLUE }] },
   { title: 'Blood pressure', unit: 'mmHg', series: [{ key: 'bp_systolic', label: 'Systolic', color: BLUE }, { key: 'bp_diastolic', label: 'Diastolic', color: ORANGE }] },
@@ -15,6 +29,8 @@ const PANELS: { title: string; unit: string; series: Series[]; digits?: number }
   { title: 'Respiration', unit: '/min', series: [{ key: 'resp_rate', label: 'Respiration', color: BLUE }] },
   { title: 'Blood sugar', unit: 'mg/dL', series: [{ key: 'blood_sugar', label: 'Blood sugar', color: BLUE }] },
 ]
+/** Pain, 0 to 10 (FLACC's total on the same line): only where it is asked for, so the printed chart stays as it was. */
+const PAIN: PanelSpec = { title: 'Pain', unit: '0 to 10', series: [{ key: 'pain_score', label: 'Pain', color: BLUE }] }
 
 const W = 360
 const H = 150
@@ -39,10 +55,20 @@ function ticks(low: number, high: number): number[] {
   return out
 }
 
-function Panel({ panel, readings, from, to, hover, onHover }: { panel: (typeof PANELS)[number]; readings: Reading[]; from: number; to: number; hover: number | null; onHover: (t: number | null) => void }) {
-  const lines = panel.series.map((s) => ({ ...s, points: readings.filter((r) => r[s.key] !== null).map((r) => ({ t: time(r.recorded_at), v: Number(r[s.key]) })) }))
+function Panel({ panel, readings, from, to, hover, onHover, below }: { panel: PanelSpec; readings: Reading[]; from: number; to: number; hover: number | null; onHover: (t: number | null) => void; below?: string | null }) {
+  const lines = panel.series.map((s) => ({ ...s, points: readings.filter((r) => r[s.key] !== null && r[s.key] !== undefined).map((r) => ({ t: time(r.recorded_at), v: Number(r[s.key]) })) }))
   const values = lines.flatMap((l) => l.points.map((p) => p.v))
-  if (values.length === 0) return null
+  if (values.length === 0) {
+    // Nothing to draw, but a meter's HI or LO is still said where its graph would be.
+    return below ? (
+      <figure className="obs-panel">
+        <figcaption>
+          <strong>{panel.title}</strong> <span className="muted">{panel.unit}</span>
+        </figcaption>
+        <p className="obs-below">{below}</p>
+      </figure>
+    ) : null
+  }
 
   const marks = ticks(Math.min(...values), Math.max(...values))
   const low = marks[0]
@@ -78,6 +104,7 @@ function Panel({ panel, readings, from, to, hover, onHover }: { panel: (typeof P
           </span>
         )}
       </figcaption>
+      {below && <p className="obs-below">{below}</p>}
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${panel.title} over time: ${lines.map((l) => `${l.label} ${l.points.map((p) => show(p.v)).join(', ')}`).join('; ')}`} onPointerMove={move} onPointerLeave={() => onHover(null)}>
         {marks.map((m) => (
           <g key={m}>
@@ -129,18 +156,33 @@ function Panel({ panel, readings, from, to, hover, onHover }: { panel: (typeof P
   )
 }
 
-/** Each observation drawn over the stay, one small graph per measure on the same time line. */
-export function ObservationGraphs({ readings }: { readings: Reading[] }) {
+/**
+ * "HI at 3:00 AM, not drawn": the meter's words for readings beyond its range, said under the sugar panel; with the
+ * day ("HI at 29 Nov, 10:05 PM") whenever the graphs span more than one day, so a time is never read as today's.
+ */
+function marksBelow(readings: Reading[]): string | null {
+  const marked = readings.filter((r) => r.blood_sugar_mark === 'HI' || r.blood_sugar_mark === 'LO')
+  if (marked.length === 0) return null
+  const multiDay = new Date(time(readings[0].recorded_at)).toDateString() !== new Date(time(readings[readings.length - 1].recorded_at)).toDateString()
+  return `${marked.map((r) => `${r.blood_sugar_mark} at ${stamp(time(r.recorded_at), multiDay)}`).join(', ')}, not drawn`
+}
+
+/**
+ * Each observation drawn over the stay, one small graph per measure on the same time line. The pain panel is drawn
+ * only where `withPain` asks for it (the TPR and intake / output part), so the printed chart stays as it was.
+ */
+export function ObservationGraphs({ readings, withPain = false }: { readings: Reading[]; withPain?: boolean }) {
   const [hover, setHover] = useState<number | null>(null)
   if (readings.length < 2) return null
   const ordered = [...readings].sort((a, b) => time(a.recorded_at) - time(b.recorded_at))
   const from = time(ordered[0].recorded_at)
   const to = time(ordered[ordered.length - 1].recorded_at)
+  const sugarMarks = marksBelow(ordered)
 
   return (
     <div className="obs-graphs">
-      {PANELS.map((panel) => (
-        <Panel key={panel.title} panel={panel} readings={ordered} from={from} to={to} hover={hover} onHover={setHover} />
+      {(withPain ? [...PANELS, PAIN] : PANELS).map((panel) => (
+        <Panel key={panel.title} panel={panel} readings={ordered} from={from} to={to} hover={hover} onHover={setHover} below={panel.title === 'Blood sugar' ? sugarMarks : null} />
       ))}
     </div>
   )

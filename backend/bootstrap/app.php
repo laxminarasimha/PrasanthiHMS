@@ -1,9 +1,16 @@
 <?php
 
+use App\Http\Middleware\LoginLimits;
+use App\Http\Middleware\MoneyInOneStep;
+use App\Http\Middleware\OnlyActor;
+use App\Http\Middleware\RecordActivity;
+use App\Http\Middleware\RequireAbility;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -13,10 +20,19 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->alias(['ability' => \App\Http\Middleware\RequireAbility::class, 'actor' => \App\Http\Middleware\OnlyActor::class, 'activity' => \App\Http\Middleware\RecordActivity::class, 'money' => \App\Http\Middleware\MoneyInOneStep::class, 'limits' => \App\Http\Middleware\LoginLimits::class]);
+        $middleware->alias(['ability' => RequireAbility::class, 'actor' => OnlyActor::class, 'activity' => RecordActivity::class, 'money' => MoneyInOneStep::class, 'limits' => LoginLimits::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+        // A record named in the address that is no longer there (most often removed on another screen a moment
+        // before): said in plain words, never the framework's "No query results for model [App\Models\…] 143".
+        $exceptions->render(function (NotFoundHttpException $e, Request $request) {
+            if ($request->is('api/*') && $e->getPrevious() instanceof ModelNotFoundException) {
+                return response()->json(['message' => 'This is no longer there: it may have been removed on another screen. Read the page again to see it as it is now.'], 404);
+            }
+
+            return null;
+        });
     })->create();

@@ -4,11 +4,14 @@ export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? 'https://hms.prasanth
 export class ApiError extends Error {
   status: number
   fields: Record<string, string>
+  /** The whole answer that came with the refusal, for what it carries besides its words (a handover's two choices). */
+  body: unknown
 
-  constructor(message: string, status: number, fields: Record<string, string> = {}) {
+  constructor(message: string, status: number, fields: Record<string, string> = {}, body: unknown = null) {
     super(message)
     this.status = status
     this.fields = fields
+    this.body = body
   }
 }
 
@@ -48,7 +51,7 @@ async function request<T>(method: string, path: string, body?: unknown, query?: 
   for (const [key, messages] of Object.entries((data?.errors ?? {}) as Record<string, string[]>)) fields[key] = messages[0]
   const first = Object.values(fields)[0]
   const message = first ?? data?.message ?? (response.status === 429 ? 'Too many tries. Wait a minute and try again.' : 'Something went wrong. Please try again.')
-  throw new ApiError(message, response.status, fields)
+  throw new ApiError(message, response.status, fields, data)
 }
 
 export const api = {
@@ -70,7 +73,33 @@ export type MedicineName = { id: number; name: string; type: string | null }
 export type SubscriptionItem = { medicine_id: number | null; name: string; quantity: number }
 export type Subscription = { id: number; title: string; items: SubscriptionItem[]; day_of_month: number; status: 'active' | 'paused' | 'cancelled'; next_due_on: string; last_prepared_on: string | null; notes: string | null }
 
-export type StaffUser = { id: number; name: string; role: string; role_label: string; /** A login opened with a PIN, and one that must choose its own PIN before anything else opens. */ sign_in_with?: 'password' | 'pin'; must_change_secret?: boolean; can_consult: boolean; can_view_reports?: boolean; can_front_desk?: boolean; can_run_lab?: boolean; can_run_pharmacy?: boolean; can_view_pharmacy?: boolean; can_approve_lab?: boolean; can_audit_pharmacy?: boolean; can_ipd?: boolean; abilities?: Record<string, string | boolean>; branch: { name: string } | null }
+export type StaffUser = {
+  id: number
+  name: string
+  role: string
+  role_label: string
+  /** A login opened with a PIN, and one that must choose its own PIN before anything else opens. */
+  sign_in_with?: 'password' | 'pin'
+  must_change_secret?: boolean
+  can_consult: boolean
+  can_view_reports?: boolean
+  can_front_desk?: boolean
+  can_run_lab?: boolean
+  can_run_pharmacy?: boolean
+  can_view_pharmacy?: boolean
+  can_approve_lab?: boolean
+  can_audit_pharmacy?: boolean
+  can_ipd?: boolean
+  /** Writes the bedside chart (sent by the server since the medicine chart; older servers leave it out). */
+  can_chart_ipd?: boolean
+  /** Approves IPD work: a doctor or the admin. */
+  can_approve_ipd?: boolean
+  abilities?: Record<string, string | boolean>
+  branch: { name: string } | null
+}
+
+/** Works on the ward: charts and does not approve IPD work (the nurses). Their notes are nursing notes, and they give handovers. */
+export const onWard = (user: StaffUser | null | undefined) => Boolean(user?.can_chart_ipd) && !user?.can_approve_ipd
 export type QueueEntry = {
   id: number
   scheduled_at: string
@@ -129,7 +158,24 @@ export type HealthSummary = { allergies: string | null; sections: { kind: string
 export type PastVisit = { id: number; completed_at: string | null; diagnosis: string | null; complaints: string | null; advice: string | null; bp_systolic: number | null; bp_diastolic: number | null; weight_kg: number | null; medicines: { id: number; medicine: string; dose: string | null; frequency: string | null; duration: string | null }[]; doctor?: { name: string } }
 export type Trends = { tests: { test: string; parameter: string; unit: string | null; reference_range: string | null; points: { date: string; value: string; flag: string | null }[] }[] }
 export type Inpatient = { id: number; ipd_no: string; admitted_at: string; reason: string | null; patient: { id: number; uhid: string; name: string; title?: string | null; gender: string; age_label: string }; doctor: { id: number; name: string }; bed: { ward: string; bed_no: string } | null }
-export type BedsideVital = { id: number; recorded_at: string; temperature_f: number | null; pulse: number | null; bp_systolic: number | null; bp_diastolic: number | null; resp_rate: number | null; spo2: number | null; blood_sugar: number | null }
+/**
+ * One set of bedside observations. A row may hold some readings only (a sugar round, a BP check): each reading's latest
+ * is read on its own. A sugar meter's HI or LO comes as its word, the number then empty.
+ */
+export type BedsideVital = {
+  id: number
+  recorded_at: string
+  temperature_f: number | null
+  pulse: number | null
+  bp_systolic: number | null
+  bp_diastolic: number | null
+  resp_rate: number | null
+  spo2: number | null
+  blood_sugar: number | null
+  blood_sugar_mark?: 'HI' | 'LO' | null
+  pain_score?: number | null
+  pain_scale?: 'nrs' | 'flacc' | null
+}
 
 // ---- Family, bills and today's notices ----
 
@@ -155,7 +201,22 @@ export const nowStamp = () => {
 
 export type AbnormalOrder = { order_id: number; order_no: string; reported_at: string; patient: { id: number; uhid: string; title?: string | null; name: string; gender: string; age_label: string }; results: { test: string; parameter: string; value: string; unit: string | null; range: string | null; flag: 'high' | 'low' }[] }
 export type FoundPatient = { id: number; uhid: string; title?: string | null; name: string; gender: string; age_label: string; mobile: string | null }
-export type WardNote = { id: number; kind: string; noted_at: string; body: string | null; author?: { name: string } | null }
+/** A note of a stay. Given as a handover, it says for which and whether it was taken; a fall it records has its own time. */
+export type WardNote = {
+  id: number
+  kind: string
+  noted_at: string
+  body: string | null
+  author?: { name: string } | null
+  handover_for?: string | null
+  handover_kind?: 'shift' | 'other' | 'move' | null
+  taker?: { name: string } | null
+  taken_at?: string | null
+  fell_at?: string | null
+}
+
+/** After a bed move in a handover's window, the two answers the nurse chooses between, as the server words them. */
+export type HandoverChoices = { shift: string; move: string }
 export type Department = { label: string; billed: number; collected: Record<string, number>; collected_total: number; refunded?: number; due?: number }
 export type PaidOut = { expenses: number; suppliers: number; cash: number; total: number; by_category: Record<string, number> | []; by_mode: Record<string, number> | [] }
 export type Summary = { from: string; to: string; modes: string[]; departments: Record<string, Department>; counts: Record<string, number>; paid_out?: PaidOut }

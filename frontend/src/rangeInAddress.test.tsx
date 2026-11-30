@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { MemoryRouter, useLocation, useSearchParams } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { dayIn, useAskedRecord, useBringIntoView, useKeptInAddress } from './rangeInAddress'
+import { dayIn, useAskedRecord, useBringIntoView, useKeptInAddress, useLandOn } from './rangeInAddress'
 
 afterEach(cleanup)
 
@@ -95,3 +95,39 @@ describe('a record named by a To do card', () => {
   })
 })
 
+
+/** A part of the chart as the parts have it: its form brought into view when a link named the part and its data came. */
+function Part({ named, ready }: { named: boolean; ready: boolean }) {
+  const form = useLandOn<HTMLFormElement>(named, ready)
+  const [typed, setTyped] = useState('')
+  return ready ? (
+    <form ref={form} aria-label="Round">
+      <input aria-label="Pulse" value={typed} onChange={(e) => setTyped(e.target.value)} />
+    </form>
+  ) : (
+    <p>Loading chart…</p>
+  )
+}
+
+describe('a place named by a link', () => {
+  it('is brought into view once its data has come, and only once: typing there never moves the page', () => {
+    const scrolled = vi.fn()
+    window.HTMLElement.prototype.scrollIntoView = scrolled
+    const { rerender } = render(<Part named ready={false} />)
+    expect(scrolled).not.toHaveBeenCalled()
+    rerender(<Part named ready />)
+    expect(scrolled).toHaveBeenCalledTimes(1)
+    expect(scrolled.mock.contexts[0]).toBe(screen.getByRole('form', { name: 'Round' }))
+    expect(scrolled.mock.calls[0]).toEqual([{ block: 'center' }])
+    fireEvent.change(screen.getByLabelText('Pulse'), { target: { value: '84' } })
+    rerender(<Part named ready />)
+    expect(scrolled).toHaveBeenCalledTimes(1)
+  })
+
+  it('is left where it is when it was reached by a tap', () => {
+    const scrolled = vi.fn()
+    window.HTMLElement.prototype.scrollIntoView = scrolled
+    render(<Part named={false} ready />)
+    expect(scrolled).not.toHaveBeenCalled()
+  })
+})

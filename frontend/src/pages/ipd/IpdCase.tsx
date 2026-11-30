@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { PatientDocuments } from '../../components/PatientDocuments'
 import { IpdCharts } from './IpdCharts'
 import { HealthSummary } from '../../components/HealthSummary'
@@ -23,13 +23,14 @@ import { PatientLink } from '../../components/PatientLink'
 import { DoctorLink } from '../../components/DoctorLink'
 import { AdmissionPapersCard } from './AdmissionPapersCard'
 import { personWithRelation } from './admissionPapers'
-import { chartsIpd } from '../../access'
+import { chartsIpd, onWard } from '../../access'
 import { CASE_KEYS, caseTabsFor, caseViewOf, usualCaseTab, usualChartPart, type CaseTab } from './caseTabs'
 import { ask } from '../../questions'
 import { useSendOnce } from '../../sendOnce'
 import { BillSummary } from '../../components/BillSummary'
 import { BillDiscountBox } from '../../components/BillDiscountBox'
 import { discountRupees, noDiscount, type BillDiscount } from '../../components/billDiscount'
+import type { FallRisk } from './nursingTypes'
 
 const CLOSE_OPTIONS = ['discharged', 'lama', 'dama', 'absconded', 'died'].map((s) => ({
   value: s,
@@ -97,8 +98,19 @@ export function IpdCase() {
   const [fixing, setFixing] = useState<NonNullable<Admission['payments']>[number] | null>(null)
   const [fix, setFix] = useState({ mode: 'cash', reference: '', reason: '' })
 
-  const apply = (next: Admission) => {
-    setAdmission(next)
+  // The fall risk the chart told the header of after a score, and when, in the order of the case's own reads and writes:
+  // a case answer asked before it (a money write on its way), or one whose asking this screen did not see (the
+  // admission papers' own saves, asked as 0), never puts the earlier risk back.
+  const asks = useRef(0)
+  const told = useRef<{ after: number; risk: FallRisk | null } | null>(null)
+  const tellFallRisk = (risk: FallRisk | null) => {
+    told.current = { after: ++asks.current, risk }
+    setAdmission((a) => a && { ...a, fall_risk: risk })
+  }
+
+  const apply = (next: Admission, asked: number) => {
+    const kept = told.current && asked < told.current.after ? { ...next, fall_risk: told.current.risk } : next
+    setAdmission(kept)
     setDiscount({ mode: 'amount', typed: next.discount ? String(next.discount) : '' })
     setBedId(next.bed ? String(next.bed.id) : '')
     setError('')
@@ -108,7 +120,8 @@ export function IpdCase() {
   useEffect(() => {
     // An answer for a case no longer in the address (a notice opened another patient meanwhile) is dropped.
     let live = true
-    api.get<Admission>(`/ipd/admissions/${id}`).then((res) => live && apply(res.data))
+    const asked = ++asks.current
+    api.get<Admission>(`/ipd/admissions/${id}`).then((res) => live && apply(res.data, asked))
     api.get<IpdService[]>('/ipd/services').then((res) => live && setServices(res.data))
     api.get<Bed[]>('/ipd/beds').then((res) => live && setBeds(res.data))
     api.get<IpdBillTemplate[]>('/ipd/templates').then((res) => live && setTemplates(res.data))
@@ -136,8 +149,9 @@ export function IpdCase() {
   const run = async (request: () => Promise<{ data: Admission }>, done?: string) =>
     (await once(async () => {
       setNotice('')
+      const asked = ++asks.current
       try {
-        apply((await request()).data)
+        apply((await request()).data, asked)
         if (done) setNotice(done)
         return true
       } catch (err) {
@@ -145,8 +159,16 @@ export function IpdCase() {
         return false
       }
     })) ?? false
+  /** Reads the case again (after a lab order is made from it), its answer taken in order as any other. */
+  const readAgain = () => {
+    const asked = ++asks.current
+    return api.get<Admission>(url).then((res) => apply(res.data, asked))
+  }
   /** Who the case is, under each question asked about it. */
   const whose = `${admission.patient.name} · ${admission.ipd_no}`
+  /** The stay's latest fall-risk score is High, and the patient is still admitted. A stay with no score has no pill. */
+  const highFall = open && admission.fall_risk?.band === 'high'
+  const sex = admission.patient.gender ? admission.patient.gender.charAt(0).toUpperCase() : ''
 
   /** Typing a service's name picks it and fills its rate; anything else is a charge described by hand. */
   const pickCharge = (text: string) => {
@@ -200,10 +222,11 @@ export function IpdCase() {
             <span className="muted">
               {admission.patient.uhid} · {admission.patient.age_label} / {admission.patient.gender.charAt(0).toUpperCase()} · {admission.patient.mobile}
             </span>
-            {(admission.patient.allergies || admission.is_mlc) && (
+            {(admission.patient.allergies || admission.is_mlc || highFall) && (
               <div className="case-alerts">
                 {admission.patient.allergies && <span className="pill off">Allergies: {admission.patient.allergies}</span>}
                 {admission.is_mlc && <span className="pill warn">MLC</span>}
+                {highFall && <span className="pill off">High fall risk</span>}
               </div>
             )}
           </div>
@@ -316,6 +339,19 @@ export function IpdCase() {
             Forms
           </button>
         </div>
+        {/* On a phone, scrolled down the chart or the notes, whose they are stays in sight under the top bar. One run of
+            text, so the patient's name is never a second element of its own. */}
+        {(tab === 'charts' || tab === 'notes') && (
+          <p className="case-identity">
+            {`${admission.bed ? bedName(admission.bed) : 'No bed'} · ${admission.patient.name}${admission.patient.age_label || sex ? ` · ${[admission.patient.age_label, sex].filter(Boolean).join(' / ')}` : ''}`}
+            {admission.patient.allergies && (
+              <span className="pill off" title={`Allergies: ${admission.patient.allergies}`}>
+                Allergies
+              </span>
+            )}
+            {highFall && <span className="pill off">High fall risk</span>}
+          </p>
+        )}
 
         {tab === 'charts' && (
           <IpdCharts
@@ -327,10 +363,12 @@ export function IpdCase() {
             canTelephone={charts && !user?.can_approve_ipd}
             usualPart={usualChartPart(user)}
             caseDoctor={admission.doctor}
+            onFallRisk={tellFallRisk}
+            patientAge={admission.patient.age ?? null}
           />
         )}
         {tab === 'consultants' && <IpdConsultants admissionId={admission.id} canEdit={canEdit} minDate={admission.admitted_at.slice(0, 10)} maxDate={admission.discharged_at?.slice(0, 10)} />}
-        {tab === 'results' && <IpdInvestigations admission={admission} canOrder={canEdit} onOrdered={() => api.get<Admission>(url).then((res) => apply(res.data))} />}
+        {tab === 'results' && <IpdInvestigations admission={admission} canOrder={canEdit} onOrdered={() => readAgain()} />}
         {tab === 'forms' && <FormsPanel url={`/ipd/admissions/${admission.id}/forms`} use="ipd" canEdit={canEdit} />}
         {tab === 'files' && <AttachmentsPanel patient={{ id: admission.patient.id, name: admission.patient.name, uhid: admission.patient.uhid }} />}
         {tab === 'files' && (
@@ -348,7 +386,7 @@ export function IpdCase() {
               </summary>
               <HealthSummary patientId={admission.patient.id} canEdit={Boolean(user?.can_consult)} onAllergies={(allergies) => setAdmission((a) => a && { ...a, patient: { ...a.patient, allergies } })} />
             </details>
-            <IpdNotes admissionId={admission.id} canEdit={canEdit} />
+            <IpdNotes admissionId={admission.id} canEdit={canEdit} open={open} charts={charts} userId={user?.id} onWard={onWard(user)} />
           </>
         )}
         {tab === 'summary' && <IpdSummary admissionId={admission.id} canEdit={canEdit} canApprove={Boolean(user?.can_approve_ipd)} dischargedOn={admission.discharged_at?.slice(0, 10)} doctor={admission.doctor} userId={user?.id} />}
@@ -808,7 +846,7 @@ export function IpdCase() {
           </div>
         </div>
 
-        <AdmissionPapersCard admission={admission} canEdit={canEdit} canSetup={Boolean(user?.can_manage_setup)} userName={user?.name ?? ''} onSaved={apply} />
+        <AdmissionPapersCard admission={admission} canEdit={canEdit} canSetup={Boolean(user?.can_manage_setup)} userName={user?.name ?? ''} onSaved={(next) => apply(next, 0)} />
 
         <div className="card">
           <h2>Bed</h2>

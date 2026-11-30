@@ -4,8 +4,13 @@ namespace Tests\Feature;
 
 use App\Models\Admission;
 use App\Models\AdmissionCharge;
+use App\Models\AdmissionDose;
+use App\Models\AdmissionFluid;
+use App\Models\AdmissionNote;
 use App\Models\AdmissionOrder;
 use App\Models\AdmissionPayment;
+use App\Models\AdmissionScore;
+use App\Models\AdmissionVital;
 use App\Models\AuditLog;
 use App\Models\Bed;
 use App\Models\FormRecord;
@@ -18,7 +23,10 @@ use App\Models\PatientDocument;
 use App\Models\Setting;
 use App\Models\User;
 use App\Support\BedCharges;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Schema;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -225,13 +233,21 @@ class IpdRecordsTest extends TestCase
         $url = "/api/ipd/admissions/{$this->case}";
         $admission = Admission::find($this->case);
 
-        // As the nurse on the ward: every part there is, each readable, and nothing written yet.
+        // As the nurse on the ward: every part there is, each readable, and nothing written yet. The nursing pages (case
+        // sheet stage 3) take their places in the booklet's order: pain and fall risk after the admission pages, the
+        // nurse's own pages after the chart.
         $this->assertSame([
             'parts' => [
                 'admission' => ['ready' => true, 'readable' => true],
+                'pain' => ['ready' => false, 'readable' => true, 'count' => 0],
+                'morse' => ['ready' => false, 'readable' => true, 'count' => 0],
                 'notes' => ['ready' => false, 'readable' => true, 'count' => 0],
                 'lab' => ['ready' => false, 'readable' => true, 'orders' => []],
                 'chart' => ['ready' => false, 'readable' => true, 'count' => 0],
+                'diabetic' => ['ready' => false, 'readable' => true, 'count' => 0],
+                'tpr' => ['ready' => false, 'readable' => true, 'count' => 0],
+                'iv' => ['ready' => false, 'readable' => true, 'count' => 0],
+                'nursing' => ['ready' => false, 'readable' => true, 'count' => 0],
                 'summary' => ['ready' => false, 'readable' => true, 'approved' => false],
                 'mar' => ['ready' => false, 'readable' => true, 'count' => 0],
                 'papers' => ['ready' => false, 'readable' => true, 'documents' => [], 'forms' => []],
@@ -259,6 +275,9 @@ class IpdRecordsTest extends TestCase
         $this->assertSame(['ready' => true, 'readable' => true, 'count' => 1], $parts['notes']);
         $this->assertSame(['ready' => true, 'readable' => true, 'orders' => [$during->id]], $parts['lab']);
         $this->assertSame(['ready' => true, 'readable' => true, 'count' => 1], $parts['chart']);
+        // The pulse is a reading of the TPR chart; a clinical note is not one of the nurse notes.
+        $this->assertSame(['ready' => true, 'readable' => true, 'count' => 1], $parts['tpr']);
+        $this->assertSame(['ready' => false, 'readable' => true, 'count' => 0], $parts['nursing']);
         $this->assertSame(['ready' => true, 'readable' => true, 'approved' => false], $parts['summary']);
         // The admission papers print with the admission pages, not among the certificates; a cancelled one is left out.
         $this->assertSame(['ready' => true, 'readable' => true, 'documents' => [$kept->id], 'forms' => [$form->id]], $parts['papers']);
@@ -268,6 +287,11 @@ class IpdRecordsTest extends TestCase
         $parts = $this->getJson("{$url}/booklet")->assertOk()->json('parts');
         $this->assertSame(['ready' => false, 'readable' => false, 'count' => 0], $parts['chart']);
         $this->assertSame(['ready' => false, 'readable' => false, 'count' => 0], $parts['mar']);
+        // Nor of the nursing pages read under the chart's rule; the nurse notes stay open, as the notes are.
+        foreach (['pain', 'morse', 'diabetic', 'tpr', 'iv'] as $part) {
+            $this->assertSame(['ready' => false, 'readable' => false, 'count' => 0], $parts[$part], $part);
+        }
+        $this->assertSame(['ready' => false, 'readable' => true, 'count' => 0], $parts['nursing']);
         $this->assertSame([true, true, [$kept->id]], [$parts['admission']['readable'], $parts['papers']['readable'], $parts['papers']['documents']]);
 
         // The pharmacy reads no documents and no admission papers; the forms and notes stay open, as they are today.
@@ -277,6 +301,7 @@ class IpdRecordsTest extends TestCase
         $this->assertSame(['ready' => true, 'readable' => false, 'documents' => [], 'forms' => [$form->id]], $parts['papers']);
         $this->assertSame(['ready' => false, 'readable' => false, 'count' => 0], $parts['chart']);
         $this->assertSame(['ready' => false, 'readable' => false, 'count' => 0], $parts['mar']);
+        $this->assertSame(['ready' => false, 'readable' => false, 'count' => 0], $parts['tpr']);
         $this->assertSame(1, $parts['notes']['count']);
 
         // Opening it writes nothing: not a day's bed charge, not a line in the activity log.
@@ -305,7 +330,7 @@ class IpdRecordsTest extends TestCase
         // The record follows the discharge summary, as on the booklet, and counts every medicine of the stay, stopped or
         // not, and no instruction. The chart still counts every order.
         $parts = $this->getJson("{$url}/booklet")->assertOk()->json('parts');
-        $this->assertSame(['admission', 'notes', 'lab', 'chart', 'summary', 'mar', 'papers'], array_keys($parts));
+        $this->assertSame(['admission', 'pain', 'morse', 'notes', 'lab', 'chart', 'diabetic', 'tpr', 'iv', 'nursing', 'summary', 'mar', 'papers'], array_keys($parts));
         $this->assertSame(['ready' => true, 'readable' => true, 'count' => 1], $parts['mar']);
         $this->assertSame(['ready' => true, 'readable' => true, 'count' => 2], $parts['chart']);
 
@@ -316,6 +341,103 @@ class IpdRecordsTest extends TestCase
             $expected = $reads ? ['ready' => true, 'readable' => true, 'count' => 1] : ['ready' => false, 'readable' => false, 'count' => 0];
             $this->assertSame($expected, $this->getJson("{$url}/booklet")->assertOk()->json('parts.mar'), $role);
         }
+    }
+
+    public function test_the_case_sheet_counts_each_nursing_page_by_its_own_rows(): void
+    {
+        $url = "/api/ipd/admissions/{$this->case}";
+        $at = now()->subHour()->format('Y-m-d H:i');
+        $nurse = $this->nurse->id;
+
+        // A round (its readings with a pain score, and an intake), a sugar round (a reading and the insulin given on it),
+        // a Morse score, a bottle of an IV fluid, and a nursing note given as a handover. Made-up figures throughout.
+        $round = AdmissionVital::create(['admission_id' => $this->case, 'recorded_at' => $at, 'pulse' => 84, 'temperature_f' => 99.1, 'pain_scale' => 'nrs', 'pain_score' => 3, 'recorded_by' => $nurse]);
+        AdmissionFluid::create(['admission_id' => $this->case, 'recorded_at' => $at, 'direction' => 'in', 'kind' => 'Oral', 'amount_ml' => 200, 'recorded_by' => $nurse, 'admission_vital_id' => $round->id]);
+        $reading = AdmissionVital::create(['admission_id' => $this->case, 'recorded_at' => $at, 'blood_sugar' => 186, 'urine_sugar' => '+', 'recorded_by' => $nurse]);
+        $insulin = AdmissionOrder::create(['admission_id' => $this->case, 'kind' => 'medicine', 'title' => 'Inj Sample Actrapid', 'route' => 'SC', 'frequency' => 'TDS', 'started_at' => now()->subDay(), 'ordered_by' => $this->doctor->id, 'insulin' => true, 'dose_each_time' => true]);
+        AdmissionDose::create(['admission_order_id' => $insulin->id, 'given_at' => $at, 'status' => 'given', 'dose_given' => '6 units', 'given_by' => $nurse, 'admission_vital_id' => $reading->id]);
+        $fluid = AdmissionOrder::create(['admission_id' => $this->case, 'kind' => 'medicine', 'title' => 'Sample NS 500 ml', 'route' => 'IV', 'frequency' => 'TDS', 'started_at' => now()->subDay(), 'ordered_by' => $this->doctor->id, 'infusion' => 'fluid']);
+        AdmissionDose::create(['admission_order_id' => $fluid->id, 'given_at' => $at, 'status' => 'given', 'given_by' => $nurse, 'rate' => '100 ml/hr']);
+        AdmissionScore::create(['admission_id' => $this->case, 'scale' => 'morse', 'scored_at' => $at, 'items' => AdmissionScore::morse(['falls' => 'no', 'secondary' => 'no', 'aid' => 'none', 'iv' => 'yes', 'gait' => 'normal', 'mental' => 'oriented'])['items'], 'total' => 20, 'band' => 'low', 'occasion' => 'admission', 'scored_by' => $nurse]);
+        $handover = AdmissionNote::create(['admission_id' => $this->case, 'kind' => 'nursing', 'noted_at' => $at, 'body' => 'Sample handover words', 'created_by' => $nurse]);
+        $handover->forceFill(['handover_for' => now()->format('Y-m-d H:i'), 'handover_kind' => 'shift', 'handover_at' => $at])->save();
+
+        $before = AuditLog::count();
+        $parts = $this->getJson("{$url}/booklet")->assertOk()->json('parts');
+        $this->assertSame(['ready' => true, 'readable' => true, 'count' => 1], $parts['pain']);
+        $this->assertSame(['ready' => true, 'readable' => true, 'count' => 1], $parts['morse']);
+        // The reading and the insulin given on it: each is an entry of the diabetic chart.
+        $this->assertSame(['ready' => true, 'readable' => true, 'count' => 2], $parts['diabetic']);
+        // The round's readings (one row) and its intake entry; the sugar reading is not a TPR row.
+        $this->assertSame(['ready' => true, 'readable' => true, 'count' => 2], $parts['tpr']);
+        $this->assertSame(['ready' => true, 'readable' => true, 'count' => 1], $parts['iv']);
+        $this->assertSame(['ready' => true, 'readable' => true, 'count' => 1], $parts['nursing']);
+        // The chart and the medicine record count as they always have: every reading, order and entry; every medicine.
+        $this->assertSame(['ready' => true, 'readable' => true, 'count' => 5], $parts['chart']);
+        $this->assertSame(['ready' => true, 'readable' => true, 'count' => 2], $parts['mar']);
+        $this->assertSame(1, $parts['notes']['count']);
+        // Opening it writes nothing.
+        $this->assertSame($before, AuditLog::count());
+
+        // Only what each page prints is counted: a held insulin dose counts; an older order whose dose was decided at
+        // each time, with the mark left empty, is on the diabetic chart ("not marked insulin"); an order marked not
+        // insulin is not, nor is a bottle of an insulin drip (its own IV chart's); a medicine pushed in one go is not a
+        // bottle; a dose of a bottle not given (held) started nothing.
+        AdmissionDose::create(['admission_order_id' => $insulin->id, 'given_at' => $at, 'status' => 'held', 'remarks' => 'Not needed (sugar in range)', 'given_by' => $nurse]);
+        $older = AdmissionOrder::create(['admission_id' => $this->case, 'kind' => 'medicine', 'title' => 'Inj Sample Older Order', 'route' => 'SC', 'frequency' => 'TDS', 'started_at' => now()->subDay(), 'ordered_by' => $this->doctor->id, 'dose_each_time' => true]);
+        AdmissionDose::create(['admission_order_id' => $older->id, 'given_at' => $at, 'status' => 'given', 'dose_given' => '4 units', 'given_by' => $nurse]);
+        $notInsulin = AdmissionOrder::create(['admission_id' => $this->case, 'kind' => 'medicine', 'title' => 'Inj Sample Heparin', 'route' => 'SC', 'frequency' => 'BD', 'started_at' => now()->subDay(), 'ordered_by' => $this->doctor->id, 'dose_each_time' => true, 'insulin' => false]);
+        AdmissionDose::create(['admission_order_id' => $notInsulin->id, 'given_at' => $at, 'status' => 'given', 'dose_given' => '5000 units', 'given_by' => $nurse]);
+        $drip = AdmissionOrder::create(['admission_id' => $this->case, 'kind' => 'medicine', 'title' => 'Inj Sample Actrapid 50 units in 50 ml', 'route' => 'IV', 'frequency' => 'Continuous', 'started_at' => now()->subDay(), 'ordered_by' => $this->doctor->id, 'insulin' => true, 'infusion' => 'drug']);
+        AdmissionDose::create(['admission_order_id' => $drip->id, 'given_at' => $at, 'status' => 'given', 'given_by' => $nurse, 'rate' => '5 ml/hr']);
+        $push = AdmissionOrder::create(['admission_id' => $this->case, 'kind' => 'medicine', 'title' => 'Inj Sample Pantoprazole', 'route' => 'IV', 'frequency' => 'OD', 'started_at' => now()->subDay(), 'ordered_by' => $this->doctor->id]);
+        AdmissionDose::create(['admission_order_id' => $push->id, 'given_at' => $at, 'status' => 'given', 'given_by' => $nurse]);
+        AdmissionDose::create(['admission_order_id' => $fluid->id, 'given_at' => $at, 'status' => 'held', 'remarks' => 'Sample cannula out', 'given_by' => $nurse]);
+        // Another stay's entries are never this one's.
+        $other = Admission::create(['patient_id' => Patient::factory()->create()->id, 'doctor_id' => $this->doctor->id, 'admitted_at' => now()->subDay(), 'status' => 'admitted']);
+        AdmissionVital::create(['admission_id' => $other->id, 'recorded_at' => $at, 'pulse' => 70, 'pain_score' => 2, 'blood_sugar' => 99, 'recorded_by' => $nurse]);
+        AdmissionScore::create(['admission_id' => $other->id, 'scale' => 'morse', 'scored_at' => $at, 'items' => [], 'total' => 0, 'band' => 'low']);
+        AdmissionNote::create(['admission_id' => $other->id, 'kind' => 'nursing', 'noted_at' => $at, 'body' => 'Sample other stay', 'created_by' => $nurse]);
+
+        $parts = $this->getJson("{$url}/booklet")->assertOk()->json('parts');
+        $this->assertSame(4, $parts['diabetic']['count']);
+        $this->assertSame(2, $parts['iv']['count']);
+        $this->assertSame([1, 1, 2, 1], [$parts['pain']['count'], $parts['morse']['count'], $parts['tpr']['count'], $parts['nursing']['count']]);
+
+        // The desk and the pharmacy are told nothing of the five pages read under the chart's rule; the nurse notes are
+        // counted for every login, as the notes are.
+        foreach (['frontdesk', 'pharmacist'] as $role) {
+            Sanctum::actingAs(User::factory()->create(['role' => $role]));
+            $parts = $this->getJson("{$url}/booklet")->assertOk()->json('parts');
+            foreach (['pain', 'morse', 'diabetic', 'tpr', 'iv'] as $part) {
+                $this->assertSame(['ready' => false, 'readable' => false, 'count' => 0], $parts[$part], "{$role} {$part}");
+            }
+            $this->assertSame(['ready' => true, 'readable' => true, 'count' => 1], $parts['nursing'], $role);
+        }
+        // Those who may read clinical records see them, as they see the chart.
+        Sanctum::actingAs(User::factory()->create(['role' => 'manager']));
+        $this->assertSame(['ready' => true, 'readable' => true, 'count' => 2], $this->getJson("{$url}/booklet")->assertOk()->json('parts.iv'));
+    }
+
+    public function test_the_case_sheet_still_opens_when_a_nursing_page_cannot_be_counted(): void
+    {
+        // Code uploaded before the database was given the nursing chart: a page whose table is not there reads as having
+        // nothing, and the case sheet opens with every other part counted as before.
+        $url = "/api/ipd/admissions/{$this->case}";
+        $at = now()->subHour()->format('Y-m-d H:i');
+        AdmissionVital::create(['admission_id' => $this->case, 'recorded_at' => $at, 'pulse' => 84, 'pain_score' => 3, 'recorded_by' => $this->nurse->id]);
+        AdmissionScore::create(['admission_id' => $this->case, 'scale' => 'morse', 'scored_at' => $at, 'items' => [], 'total' => 0, 'band' => 'low']);
+        $this->assertSame(1, $this->getJson("{$url}/booklet")->assertOk()->json('parts.morse.count'));
+
+        Exceptions::fake();
+        Schema::drop('admission_scores');
+        $parts = $this->getJson("{$url}/booklet")->assertOk()->json('parts');
+        $this->assertSame(['ready' => false, 'readable' => true, 'count' => 0], $parts['morse']);
+        $this->assertSame(['ready' => true, 'readable' => true, 'count' => 1], $parts['pain']);
+        $this->assertSame(['ready' => true, 'readable' => true, 'count' => 1], $parts['tpr']);
+        $this->assertSame(['ready' => true, 'readable' => true, 'count' => 1], $parts['chart']);
+        // Let go of out loud, never silently.
+        Exceptions::assertReported(QueryException::class);
     }
 
     public function test_the_stays_own_records_are_offered_for_the_summary(): void

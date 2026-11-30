@@ -9,6 +9,7 @@ use App\Models\Setting;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use DateTimeInterface;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Throwable;
@@ -32,6 +33,12 @@ use Throwable;
  *   blank to sign, never asked and never listed, and it prints as a time with no dose.
  * - A dose written without a time (before the chart, or from a page not refreshed) is filed in the nearest of the
  *   order's times within three hours when the chart is read, and never written back.
+ * - A bottle of an order given as an infusion (a dose given, its end not yet recorded) holds off only the order's next
+ *   time after the cell it was given in (a bottle with no cell: the next time after its start), which reads covered
+ *   and running while it runs. A later time is asked as usual, naming the bottle still recorded as running, so one
+ *   forgotten Finished never silences the order's later bottles. Once the end is recorded, a time whose whole window
+ *   passed while the bottle ran stays covered; one whose window is still open is asked at once. A later bottle of the
+ *   same order ends an older one's hold from its own start on.
  *
  * Models and settings in, plain arrays out. Nothing here writes, and odd stored data never makes it throw: one bad
  * row must not blank the ward's chart or anyone's To do. Times out are the server's local "Y-m-d H:i".
@@ -663,12 +670,16 @@ final class DoseSlots
             $last = AdmissionDose::query()->whereIn('admission_order_id', $ids)->where('status', 'given')
                 ->groupBy('admission_order_id')->selectRaw('admission_order_id, MAX(given_at) as last_at')->pluck('last_at', 'admission_order_id');
 
-            return [$orders->groupBy('admission_id'), $doses, $last];
+            return [$orders, $doses, $last];
         }, null);
         if ($loaded === null) {
             return $cases->map(fn () => $failed)->all();
         }
-        [$ordersOf, $doses, $last] = $loaded;
+        [$orders, $doses, $last] = $loaded;
+        // The bottles still recorded as running, however long ago they were started (the doses above go back two days
+        // only), read on their own: a database not yet given the nursing chart's columns loses only the running words.
+        $doses = self::safely(fn () => self::withOpenBottles($orders, $doses), $doses);
+        $ordersOf = $orders->groupBy('admission_id');
 
         $out = [];
         foreach ($cases as $id => $a) {
@@ -676,6 +687,43 @@ final class DoseSlots
         }
 
         return $out;
+    }
+
+    /**
+     * The doses the Ward view reads, with every bottle still recorded as running of the stays' infusion orders added,
+     * however long ago it was started, each with its rate changes; and who stopped an order whose bottle still runs.
+     * Nothing more is read when no order is given as an infusion, and never one query a bed.
+     *
+     * @param  Collection<int, AdmissionOrder>  $orders
+     * @param  Collection<int|string, Collection<int, AdmissionDose>>  $doses
+     * @return Collection<int|string, Collection<int, AdmissionDose>>
+     */
+    private static function withOpenBottles(Collection $orders, Collection $doses): Collection
+    {
+        $infusions = $orders->filter(fn ($o) => $o instanceof AdmissionOrder && self::infusionOf($o) !== null);
+        if ($infusions->isEmpty()) {
+            return $doses;
+        }
+        $open = AdmissionDose::query()->whereIn('admission_order_id', $infusions->pluck('id')->all())->where('status', 'given')->whereNull('ended_at')
+            ->with(['giver:id,name', 'rates'])->orderBy('given_at')->orderBy('id')->get();
+        if ($open->isEmpty()) {
+            return $doses;
+        }
+        $stopped = $infusions->filter(fn (AdmissionOrder $o) => self::raw($o, 'stopped_at') !== null && $open->contains('admission_order_id', $o->id))->values();
+        if ($stopped->isNotEmpty()) {
+            (new EloquentCollection($stopped->all()))->load('stopper:id,name');
+        }
+        $merged = $doses->map(fn ($list) => collect($list));
+        foreach ($open->groupBy('admission_order_id') as $orderId => $bottles) {
+            $kept = collect($merged->get($orderId, []))->keyBy('id');
+            foreach ($bottles as $bottle) {
+                // The one read with its rate changes.
+                $kept[$bottle->id] = $bottle;
+            }
+            $merged[$orderId] = $kept->values();
+        }
+
+        return $merged;
     }
 
     /**
@@ -808,10 +856,13 @@ final class DoseSlots
             'discharged' => self::moment(self::raw($a, 'discharged_at')),
             'open' => $a->status === 'admitted',
             'each_time' => self::flag($o, 'dose_each_time') === true,
+            // Given as an infusion (fluid or drug), as the doctor marked it: its doses given are bottles.
+            'infusion' => self::infusionOf($o),
             'due_before' => self::minutesSetting($settings, 'due_before_minutes'),
             'late_after' => self::minutesSetting($settings, 'late_after_minutes'),
             'stat_late_after' => self::minutesSetting($settings, 'stat_late_after_minutes'),
             'entries' => [],
+            'bottles' => [],
         ];
 
         $entries = [];
@@ -825,12 +876,166 @@ final class DoseSlots
                 'dose' => $dose, 'id' => (int) $dose->id, 'at' => $at, 'status' => (string) $dose->status,
                 'slot' => is_string($slot) && $slot !== '' ? $slot : null, 'slot_on' => self::dayOf(self::raw($dose, 'slot_on')),
                 'lane' => 'other', 'day' => $at->toDateString(), 'cell' => null, 'placed' => false,
+                // A bottle's end as recorded; never before its start (an odd row is read as ended at its start).
+                'ended' => ($ended = self::moment(self::raw($dose, 'ended_at'))) !== null && $ended < $at ? $at : $ended,
             ];
         }
         usort($entries, fn (array $x, array $y) => [$x['at'], $x['id']] <=> [$y['at'], $y['id']]);
         $chart['entries'] = self::file($chart, $entries);
+        $chart['bottles'] = self::bottlesOf($chart);
 
         return $chart;
+    }
+
+    /** How an order is given as an infusion, as the doctor marked it (fluid or drug), or null: never read from its words. */
+    private static function infusionOf(AdmissionOrder $o): ?string
+    {
+        $infusion = self::text($o, 'infusion');
+
+        return $o->kind === 'medicine' && in_array($infusion, AdmissionOrder::INFUSIONS, true) ? $infusion : null;
+    }
+
+    /**
+     * An infusion order's bottles, its doses given, oldest first. Each holds off one time of a timed order (the next
+     * after the cell it was given in, or, with no cell, the next after its start) until its end, or until a later
+     * bottle of the order was started, whichever came first: null while it is still recorded as running and no later
+     * bottle has been started. Nothing for an order that is not given as an infusion.
+     *
+     * @param  array<string, mixed>  $chart
+     * @return list<array{entry: array<string, mixed>, holds: ?CarbonImmutable, until: ?CarbonImmutable, later: ?CarbonImmutable}>
+     */
+    private static function bottlesOf(array $chart): array
+    {
+        if ($chart['infusion'] === null) {
+            return [];
+        }
+        $given = array_values(array_filter($chart['entries'], fn (array $e) => $e['status'] === 'given'));
+        $bottles = [];
+        foreach ($given as $i => $e) {
+            $later = isset($given[$i + 1]) ? $given[$i + 1]['at'] : null;
+            $until = $e['ended'];
+            if ($later !== null && ($until === null || $later < $until)) {
+                $until = $later;
+            }
+            $bottles[] = ['entry' => $e, 'holds' => self::heldTime($chart, $e), 'until' => $until, 'later' => $later];
+        }
+
+        return $bottles;
+    }
+
+    /**
+     * The one time of a timed order a bottle holds off: the next after the cell it was given in, or, given with no cell,
+     * the next after its start. Null for an order with no set times.
+     *
+     * @param  array<string, mixed>  $chart
+     * @param  array<string, mixed>  $e
+     */
+    private static function heldTime(array $chart, array $e): ?CarbonImmutable
+    {
+        if ($chart['kind'] !== 'times') {
+            return null;
+        }
+        if ($e['lane'] === 'cell' && is_string($e['cell']) && self::isTime($e['cell'])) {
+            return self::nextTickAt($chart, $e['day'], $e['cell']);
+        }
+        $day = $e['at']->toDateString();
+        for ($i = 0; $i < 8; $i++) {
+            foreach (self::ticksOn($chart, $day) as $tick) {
+                $at = self::atOn($day, $tick);
+                if ($at > $e['at']) {
+                    return $at;
+                }
+            }
+            $day = self::nextDay($day);
+        }
+
+        return null;
+    }
+
+    /**
+     * The bottle that holds off this time of the order, if one does: while it runs, and after its end when the time's
+     * whole window had passed by then (that time was never owed, as on paper).
+     *
+     * @param  array<string, mixed>  $chart
+     * @return array<string, mixed>|null the bottle's entry
+     */
+    private static function runningCover(array $chart, CarbonImmutable $at, CarbonImmutable $windowTo): ?array
+    {
+        foreach (array_reverse($chart['bottles']) as $bottle) {
+            if ($bottle['holds'] !== null && $bottle['holds']->equalTo($at) && ($bottle['until'] === null || $bottle['until'] >= $windowTo)) {
+                return $bottle['entry'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The latest bottle of the order still recorded as running that was started before this moment: when a later time
+     * of the order is asked, the ward is told to check it.
+     *
+     * @param  array<string, mixed>  $chart
+     * @return array<string, mixed>|null the bottle's entry
+     */
+    private static function openBefore(array $chart, CarbonImmutable $at): ?array
+    {
+        $found = null;
+        foreach ($chart['bottles'] as $bottle) {
+            if ($bottle['entry']['ended'] === null && $bottle['entry']['at'] < $at) {
+                $found = $bottle['entry'];
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * The bottles of the order still recorded as running, oldest first.
+     *
+     * @param  array<string, mixed>  $chart
+     * @return list<array<string, mixed>> their entries
+     */
+    private static function openBottles(array $chart): array
+    {
+        return array_values(array_map(fn (array $b) => $b['entry'], array_filter($chart['bottles'], fn (array $b) => $b['entry']['ended'] === null)));
+    }
+
+    /**
+     * The bottle running at a moment, for the check before another is started: of this order, or else of the same
+     * medicine under another order given as an infusion. A bottle runs from its start until its end is recorded; the
+     * latest started of those running then is named.
+     *
+     * @param  array<string, mixed>  $settings
+     * @param  iterable<AdmissionOrder>  $others  the same medicine's other orders of the stay, with their doses
+     * @return array{at: CarbonImmutable, by: ?string, order: ?AdmissionOrder}|null
+     */
+    public static function runningAt(AdmissionOrder $o, CarbonInterface $at, Admission $a, CarbonInterface $now, array $settings, iterable $others = []): ?array
+    {
+        $now = self::immutable($now);
+        $at = self::immutable($at);
+        $running = function (array $chart) use ($at): ?array {
+            $found = null;
+            foreach ($chart['bottles'] as $bottle) {
+                $e = $bottle['entry'];
+                if ($e['at'] <= $at && ($e['ended'] === null || $e['ended'] > $at)) {
+                    $found = $e;
+                }
+            }
+
+            return $found;
+        };
+        $own = $running(self::chartOf($o, $a, $o->doses, $now, $settings));
+        if ($own !== null) {
+            return ['at' => $own['at'], 'by' => self::nameOf($own['dose'], 'giver'), 'order' => null];
+        }
+        foreach ($others as $other) {
+            $theirs = $running(self::chartOf($other, $a, $other->doses, $now, $settings));
+            if ($theirs !== null) {
+                return ['at' => $theirs['at'], 'by' => self::nameOf($theirs['dose'], 'giver'), 'order' => $other];
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -1056,6 +1261,7 @@ final class DoseSlots
 
         $chase = null;
         $cover = null;
+        $running = false;
         if (self::has($own, ['given'])) {
             $state = 'done';
         } elseif ($own !== []) {
@@ -1066,6 +1272,11 @@ final class DoseSlots
             $state = 'stopped';
         } elseif (! $chart['each_time'] && ($cover = self::coverOf($chart, $at, $day, $own)) !== null) {
             $state = 'covered';
+            $running = self::runningCover($chart, $at, $windowTo) !== null;
+        } elseif (! $chart['each_time'] && ($cover = self::runningCover($chart, $at, $windowTo)) !== null) {
+            // The order's next time after a bottle still running (or one that ran through this time's whole window).
+            $state = 'covered';
+            $running = true;
         } elseif ($chart['stopped'] !== null || ! $chart['open']) {
             $state = $now < $dueFrom ? 'upcoming' : 'missed';
         } else {
@@ -1081,7 +1292,7 @@ final class DoseSlots
             $state = $now < $dueFrom ? 'upcoming' : ($now >= $chase ? 'missed' : ($now < $lateFrom ? 'due' : 'overdue'));
         }
 
-        return [
+        $cell = [
             'slot' => $slot,
             'at' => self::fmt($at),
             'due_from' => self::fmt($dueFrom),
@@ -1090,10 +1301,20 @@ final class DoseSlots
             'window_to' => self::fmt($windowTo),
             'chase_until' => $chase !== null ? self::fmt($chase) : null,
             'state' => $state,
-            'doses' => array_map(fn (array $e) => self::doseOut($e, $viewer, $now), $own),
+            'doses' => array_map(fn (array $e) => self::doseOut($e, $viewer, $now, $chart), $own),
             'covered_by' => $cover !== null ? ['dose_id' => $cover['id'], 'at' => self::fmt($cover['at']), 'slot' => self::filedSlot($cover), 'slot_on' => self::filedDay($cover)] : null,
             'other_order_dose' => self::otherOrderDose($chart, $at, $day, $others),
         ];
+        // Said only when there is something to say, so a medicine's cell reads as it always has.
+        if ($running) {
+            $cell['running'] = true;
+        }
+        $open = in_array($state, ['upcoming', 'due', 'overdue'], true) ? self::openBefore($chart, $at) : null;
+        if ($open !== null) {
+            $cell['open_bottle'] = ['dose_id' => $open['id'], 'at' => self::fmt($open['at'])];
+        }
+
+        return $cell;
     }
 
     /**
@@ -1138,7 +1359,7 @@ final class DoseSlots
             'window_to' => self::fmt($chart['stopped'] !== null && $chart['stopped'] < $end ? $chart['stopped'] : $end),
             'chase_until' => $chase !== null ? self::fmt($chase) : null,
             'state' => $state,
-            'doses' => array_map(fn (array $e) => self::doseOut($e, $viewer, $now), $own),
+            'doses' => array_map(fn (array $e) => self::doseOut($e, $viewer, $now, $chart), $own),
             'covered_by' => $cover !== null ? ['dose_id' => $cover['id'], 'at' => self::fmt($cover['at']), 'slot' => self::filedSlot($cover), 'slot_on' => self::filedDay($cover)] : null,
             'other_order_dose' => self::otherOrderDose($chart, $at, $day, $others),
         ];
@@ -1218,7 +1439,7 @@ final class DoseSlots
                 $cells[$slot] = self::timeCell($chart, $day, $slot, $now, $others, $viewer);
             }
         }
-        $lane = fn (string $which) => array_values(array_map(fn (array $e) => self::doseOut($e, $viewer, $now), array_filter($filed, fn (array $e) => $e['lane'] === $which)));
+        $lane = fn (string $which) => array_values(array_map(fn (array $e) => self::doseOut($e, $viewer, $now, $chart), array_filter($filed, fn (array $e) => $e['lane'] === $which)));
 
         return [
             'order_id' => (int) $o->id,
@@ -1276,10 +1497,19 @@ final class DoseSlots
         $tomorrow = self::nextDay($today);
         $lists = ['stat' => [], 'overdue' => [], 'due' => [], 'untimed' => []];
         $next = null;
+        $stoppedBottles = [];
 
         foreach ($orders as $o) {
             $chart = $charts[$o->id];
             if ($chart['stopped'] !== null) {
+                // Its doses are no longer asked for, but a bottle of it still running must be taken down.
+                foreach (self::openBottles($chart) as $e) {
+                    $stoppedBottles[] = [
+                        'dose_id' => $e['id'], 'order_id' => (int) $o->id, 'title' => (string) $o->title, 'started_at' => self::fmt($e['at']),
+                        'rate' => self::rateNow($e['dose']), 'stopped_at' => self::fmt($chart['stopped']), 'stopped_by' => self::loadedWho($o, 'stopper')['name'] ?? null,
+                    ];
+                }
+
                 continue;
             }
             $lastGiven = self::moment($last->get($o->id));
@@ -1307,17 +1537,43 @@ final class DoseSlots
                     }
                 }
             } elseif ($chart['kind'] === 'unset') {
-                $lists['untimed'][] = [
+                $item = [
                     'order_id' => (int) $o->id, 'title' => (string) $o->title, 'frequency' => $o->frequency,
                     'last_given_at' => $lastAt, 'about_next' => self::aboutNext($chart, $lastGiven),
                 ];
+                // A bottle running: since when (the latest started), and when the ward is asked to check it. Said only
+                // while it runs; no next bottle is guessed meanwhile.
+                $open = self::openBottles($chart);
+                if ($open !== []) {
+                    $since = $open[count($open) - 1]['at'];
+                    $item['about_next'] = null;
+                    $item['running_since'] = self::fmt($since);
+                    $item['check_from'] = self::fmt($since->addHours(AdmissionDose::UNENDED_CHECK_HOURS));
+                }
+                $lists['untimed'][] = $item;
             }
         }
         foreach (['stat', 'overdue', 'due'] as $list) {
             usort($lists[$list], fn (array $x, array $y) => [$x['at'], $x['order_id']] <=> [$y['at'], $y['order_id']]);
         }
+        $bed = $lists + ['next' => $next, 'failed' => false];
+        // Only a bed that has one says so, so every other bed reads as it always has.
+        if ($stoppedBottles !== []) {
+            usort($stoppedBottles, fn (array $x, array $y) => [$x['started_at'], $x['dose_id']] <=> [$y['started_at'], $y['dose_id']]);
+            $bed['bottles_stopped'] = $stoppedBottles;
+        }
 
-        return $lists + ['next' => $next, 'failed' => false];
+        return $bed;
+    }
+
+    /** A bottle's rate now: its latest change, or the rate it was started at. Never worked out. */
+    private static function rateNow(AdmissionDose $dose): ?string
+    {
+        $rates = $dose->relationLoaded('rates') ? $dose->getRelation('rates') : null;
+        $latest = $rates instanceof Collection ? $rates->sortBy(fn (Model $r) => [(string) self::raw($r, 'changed_at'), (int) $r->getKey()])->last() : null;
+        $rate = $latest instanceof Model ? self::text($latest, 'rate') : self::text($dose, 'rate');
+
+        return $rate !== null && $rate !== '' ? $rate : null;
     }
 
     /**
@@ -1332,7 +1588,7 @@ final class DoseSlots
         $o = $chart['order'];
         $held = $cell['state'] === 'not_given' ? end($cell['doses']) : false;
 
-        return [
+        $item = [
             'order_id' => (int) $o->id,
             'title' => (string) $o->title,
             // Never the dose of one decided at each time: what is due is decided at the bedside.
@@ -1352,6 +1608,13 @@ final class DoseSlots
             'course_ended_on' => self::courseEnded($chart, $now),
             'ordered_by' => $o->isTelephone() ? self::nameOf($o, 'telephoneDoctor') : self::nameOf($o, 'orderer'),
         ];
+        // An earlier bottle of the order still recorded as running: "(the 9:00 AM bottle is still recorded as running:
+        // check it)". Said only when there is one.
+        if (isset($cell['open_bottle'])) {
+            $item['open_bottle'] = $cell['open_bottle'];
+        }
+
+        return $item;
     }
 
     // ---- What is sent ----
@@ -1410,6 +1673,9 @@ final class DoseSlots
             'course_ended_on' => self::courseEnded($chart, $now),
             'planned_stop_on' => self::dayOf(self::raw($o, 'planned_stop_on')),
             'dose_each_time' => $chart['each_time'],
+            // As the doctor marked it: given as an infusion (fluid or drug), and insulin (null on an order written before).
+            'infusion' => $chart['infusion'],
+            'insulin' => self::flag($o, 'insulin'),
             'orderer' => self::whoOf($o, 'orderer'),
             'stopper' => self::whoOf($o, 'stopper'),
             'telephone' => $o->isTelephone() ? [
@@ -1426,13 +1692,17 @@ final class DoseSlots
      * @param  array<string, mixed>  $e
      * @return array<string, mixed>
      */
-    private static function doseOut(array $e, ?int $viewer, CarbonImmutable $now): array
+    private static function doseOut(array $e, ?int $viewer, CarbonImmutable $now, array $chart): array
     {
         $dose = $e['dose'];
         $created = self::moment(self::raw($dose, 'created_at'));
         $by = $dose->given_by !== null ? (int) $dose->given_by : null;
+        // The intake a finished bottle was added to, only as read with the chart: never a read of its own here.
+        $intake = $dose->relationLoaded('intake') ? $dose->getRelation('intake') : null;
+        $intakeId = $intake instanceof Model ? (int) $intake->getKey() : null;
+        $today = $now->startOfDay();
 
-        return [
+        $out = [
             'id' => $e['id'],
             'given_at' => self::fmt($e['at']),
             'status' => $e['status'],
@@ -1444,9 +1714,48 @@ final class DoseSlots
             'giver' => self::whoOf($dose, 'giver'),
             'given_by' => $by,
             'created_at' => self::fmt($created ?? $e['at']),
-            // The same rule as removing it: one's own entry, made today.
-            'removable' => $viewer !== null && $by === $viewer && $created !== null && $created >= $now->startOfDay(),
+            // The same rule as removing it: one's own entry, made today, while the patient is admitted, and never while
+            // an intake entry was made from it.
+            'removable' => $viewer !== null && $by === $viewer && $created !== null && $created >= $today && $chart['open'] && $intakeId === null,
         ];
+        if ($chart['infusion'] !== null && $e['status'] === 'given') {
+            $ended = $e['ended'];
+            $endedBy = self::raw($dose, 'ended_by');
+            $entered = self::moment(self::raw($dose, 'ended_entered_at'));
+            $rates = $dose->relationLoaded('rates') ? $dose->getRelation('rates') : null;
+            // Taken back by who recorded it, on the day it was entered, while nothing was added to the intake from it, or
+            // only what that person added from it that day, which goes with it (InfusionChart's rule).
+            $endRemovable = $ended !== null && $viewer !== null && $endedBy !== null && (int) $endedBy === $viewer && $entered !== null && $entered >= $today
+                && ($intakeId === null || ($intake instanceof Model && InfusionChart::intakeGoesWithEnd(self::raw($intake, 'recorded_by'), self::moment(self::raw($intake, 'created_at')), $endedBy, $entered)));
+            $out += [
+                'rate' => self::text($dose, 'rate'),
+                'rates' => $rates instanceof Collection ? $rates->sortBy(fn (Model $r) => [(string) self::raw($r, 'changed_at'), (int) $r->getKey()])->values()->map(function (Model $r) use ($viewer, $today, $chart, $ended) {
+                    $at = self::moment(self::raw($r, 'changed_at'));
+                    $made = self::moment(self::raw($r, 'created_at'));
+                    $maker = self::raw($r, 'changed_by');
+
+                    return [
+                        'id' => (int) $r->getKey(), 'at' => $at !== null ? self::fmt($at) : null, 'rate' => self::text($r, 'rate'), 'by' => self::loadedWho($r, 'changer'),
+                        'removable' => $viewer !== null && $maker !== null && (int) $maker === $viewer && $made !== null && $made >= $today && $chart['open'] && $ended === null,
+                    ];
+                })->all() : [],
+                'ended_at' => $ended !== null ? self::fmt($ended) : null,
+                'ender' => self::loadedWho($dose, 'ender'),
+                'volume_ml' => self::raw($dose, 'volume_ml') !== null ? (int) self::raw($dose, 'volume_ml') : null,
+                'intake_id' => $intakeId,
+                'end_removable' => $endRemovable,
+                // Taking it back takes that intake entry too: the screen asks first.
+                'end_takes_intake' => $endRemovable && $intakeId !== null,
+                // Added later, once: the patient admitted, or a bottle that ended by the discharge.
+                'intake_addable' => $ended !== null && $intakeId === null && ($chart['open'] || ($chart['discharged'] !== null && $ended <= $chart['discharged'])),
+            ];
+        }
+        $vital = self::raw($dose, 'admission_vital_id');
+        if ($vital !== null) {
+            $out['vital_id'] = (int) $vital;
+        }
+
+        return $out;
     }
 
     /**
@@ -1570,6 +1879,17 @@ final class DoseSlots
     private static function nameOf(Model $model, string $relation): ?string
     {
         return self::whoOf($model, $relation)['name'] ?? null;
+    }
+
+    /**
+     * Who a relation names, only when it was read with the model: never a read of its own, which would be one query an
+     * entry on the Ward view and To do.
+     *
+     * @return array{id: int, name: string}|null
+     */
+    private static function loadedWho(Model $model, string $relation): ?array
+    {
+        return $model->relationLoaded($relation) ? self::whoOf($model, $relation) : null;
     }
 
     /** A stored value as it is, before any cast. */

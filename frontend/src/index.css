@@ -3029,3 +3029,312 @@ span.soon { color: var(--warn); font-weight: 600; }
   .mar-cell-time { display: none; }
   .mar-other-day { width: 100%; }
 }
+
+/* ---- The case sheet, stage 3: the nursing chart, notes and handover ---- */
+/* Stage 3 begins. Every rule from here to "Stage 3 ends" keeps to what Chrome 64-73 lays out, and stage3Css.test.ts
+   checks it: spaced by margins, never by a flex gap (a grid takes grid-gap); no inset; no min, max or clamp functions;
+   no is, where or has selectors; no aspect-ratio; focus-visible only in a rule of its own; overflow-wrap anywhere only
+   beside word-break break-word; no sticky top read from the bar's height. A phone's rules say "screen and". Each part
+   of the stage writes only inside its own block below, reusing the classes above and setting their margins there. */
+
+/* Stage 3 · Part 0: what every part shares */
+/* A note named by a link (a handover to take), marked as a row named by a link is. */
+.note.asked { outline: 2px solid var(--brand); outline-offset: 2px; background: var(--brand-soft); }
+/* A part of the chart, under its heading. */
+.chart-part > h3 { margin: 0 0 8px; }
+/* Each part's own print link, shown on a phone, where the print links leave the bar. */
+.chart-part-print { display: none; margin: 14px 0 0; }
+/* Whose chart or notes these are, kept in sight under the top bar on a phone. */
+.case-identity { display: none; }
+@media screen and (max-width: 768px) {
+  /* The top bar is 52 px here, below a notch where there is one: the line sits just under it. */
+  .case-identity { display: block; position: sticky; top: 52px; top: calc(52px + env(safe-area-inset-top, 0px)); z-index: 4; margin: 0 0 10px; padding: 8px 0; background: var(--surface); border-bottom: 1px solid var(--border); font-weight: 600; line-height: 1.35; word-break: break-word; overflow-wrap: break-word; }
+  .case-identity .pill { margin: 0 0 0 6px; vertical-align: middle; }
+}
+@media screen and (max-width: 700px) {
+  /* The chart's parts and the notes' filters: a finger's height each, spaced by margins (two rows are fine). */
+  .chart > .tabs.sub, .notes-bar .tabs.sub { column-gap: 0; row-gap: 0; }
+  .chart > .tabs.sub > button, .notes-bar .tabs.sub > button { min-height: 44px; margin-right: 14px; }
+  /* The print links leave the bar: each part ends with its own. */
+  .chart > .tabs.sub > .chart-prints { display: none; }
+  .chart-part-print { display: block; }
+  .chart-part-print .btn { display: inline-flex; align-items: center; min-height: 44px; }
+}
+/* end of Part 0 */
+
+/* Stage 3 · Part A: rounds (TPR, intake and output, pain) */
+/* The round form: the readings two to a row, pain, then each column of intake and output on its own row. */
+.round-form { margin: 0 0 14px; padding: 12px 12px 0; border-radius: 8px; background: var(--bg); }
+.round-form h3 { margin: 0 0 10px; }
+/* A round's figures and its time, wherever they are drawn (the TPR part's form, a nursing note): each field's label,
+   chips and words spaced by margins, the gap a newer browser would add taken away so the two never add up. */
+.round-fields .field, .round-time.field { row-gap: 0; column-gap: 0; margin: 0 0 10px; }
+.round-fields .field-label, .round-time .field-label { display: block; margin: 0 0 4px; }
+.round-fields .field-error, .round-time .field-error { display: block; margin: 4px 0 0; }
+.round-boxes { display: flex; flex-wrap: wrap; margin: 0 -6px; }
+.round-pair { display: flex; width: 33.333%; box-sizing: border-box; }
+.round-box { display: block; flex: 1 1 0; min-width: 0; padding: 0 6px; margin: 0 0 10px; box-sizing: border-box; }
+.round-box small { font-weight: 400; }
+.round-box input { width: 100%; box-sizing: border-box; }
+.round-pain { margin: 4px 0 6px; }
+.round-pain-word { margin: -4px 0 10px; font-weight: 700; }
+.round-flacc-item { margin: 0 0 6px; }
+.round-fields .round-flacc-item .field { margin-bottom: 0; }
+.round-hint { display: block; margin: -2px 0 6px; color: var(--muted); font-size: 0.8rem; line-height: 1.35; }
+.round-io { margin: 4px 0 6px; }
+.round-io-col { margin: 0 0 8px; padding: 0; border: 0; min-width: 0; }
+.round-io-col legend { padding: 0; margin: 0 0 4px; font-size: 0.84rem; font-weight: 700; color: var(--text); }
+.round-io-col legend small { font-weight: 400; color: var(--muted); }
+.round-line { display: flex; flex-wrap: wrap; align-items: flex-end; margin: 0 0 4px; }
+.round-line > * { margin: 0 12px 8px 0; }
+.round-line > .field-error { flex-basis: 100%; margin-top: -4px; }
+.round-fields .round-line .field { margin-bottom: 0; }
+.round-amount { display: block; width: 120px; }
+.round-amount input { width: 100%; box-sizing: border-box; }
+.round-line .chips.choice-chips { margin-bottom: -8px; }
+.round-nil.on { border-color: var(--brand); color: var(--brand); font-weight: 700; }
+.round-another { display: inline-block; margin: 0 0 6px; }
+.round-time { margin: 0 0 10px; }
+.round-at { display: block; max-width: 260px; margin: 2px 0 0; }
+.round-at input { width: 100%; box-sizing: border-box; }
+.round-note { display: block; margin: 0 0 10px; }
+.round-note .field-label { display: block; margin: 0 0 4px; }
+.round-note input { width: 100%; box-sizing: border-box; }
+/* What will be saved and Record stay in reach at the foot while the form is scrolled. */
+.round-foot { position: sticky; bottom: 0; z-index: 5; margin: 0 -12px; padding: 10px 12px; background: var(--surface); border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; }
+.round-foot > * { margin: 0 0 8px; }
+.round-foot > :last-child { margin-bottom: 0; }
+.round-foot .form-error, .round-foot .notice { margin: 0 0 8px; }
+.round-saves { margin: 0 0 8px; }
+.round-spot { margin: 0 0 8px; color: var(--warn); }
+.round-repeat { padding: 10px 12px; border-left: 4px solid var(--warn); border-radius: 8px; background: var(--warn-soft); }
+.round-repeat p { margin: 0 0 8px; }
+/* The fluid days' tiles, and what a day's intake leaves out. */
+.round-left-out { display: block; margin: 4px 0 0; color: var(--warn); font-size: 0.8rem; line-height: 1.35; }
+.round-table tr.round-day th { padding: 8px 6px; text-align: left; background: var(--bg); font-weight: 700; }
+.round-table tr.round-total td { padding: 8px 6px 12px; border-bottom: 2px solid var(--border); }
+.round-table .num small, .round-table td small { font-size: 0.78rem; }
+.round-earlier { margin: 10px 0 0; }
+.round-pains { margin: 16px 0 0; }
+.round-pains h3 { margin: 0 0 6px; }
+.round-pains ul { margin: 0; padding: 0; list-style: none; }
+.round-pains li { display: flex; flex-wrap: wrap; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.round-pains li > .grow { margin: 0 10px 0 0; }
+.obs-panel .obs-below { margin: 2px 0 6px; font-size: 0.8rem; font-weight: 700; color: var(--danger); }
+/* As cards on a phone, a round is at most four lines; the day line and its total are bands across the list. */
+.as-cards > .round-table > tbody > tr.round-band { display: block; }
+.as-cards > .round-table > tbody > tr.round-band > th, .as-cards > .round-table > tbody > tr.round-band > td { display: block; text-align: left; }
+.as-cards > .round-table > tbody > tr.round-card { grid-template-areas: "when act" "read read" "io io" "note note"; }
+.as-cards > .round-table td.round-when { grid-area: when; }
+.as-cards > .round-table td.round-act { grid-area: act; text-align: right; }
+.as-cards > .round-table td.round-readings { grid-area: read; }
+.as-cards > .round-table td.round-inout { grid-area: io; }
+.as-cards > .round-table td.round-notes { grid-area: note; word-break: break-word; overflow-wrap: anywhere; }
+@media screen and (max-width: 768px) {
+  /* Above the bar at the foot of the screen (58 px, as the save bars of other forms sit), clear of a phone's own
+     gesture bar where it has one. */
+  .round-foot { bottom: 58px; bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
+}
+@media screen and (max-width: 700px) {
+  .round-pair { width: 100%; }
+  /* A finger's height for every chip, button and link of a round, the form's and a nursing note's alike. */
+  .round-fields .chip, .round-time .chip, .round-form .btn, .round-earlier .btn { min-height: 44px; }
+  .round-fields .link, .round-form .link, .round-pains .link, .round-table .round-remove, .round-left-out a, .round-left-out .link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
+  /* "try again" in the line that says the earlier days could not be loaded. */
+  .round-part > .form-error .link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
+  .round-another { margin-left: -8px; }
+  .round-record { width: 100%; }
+}
+/* end of Part A */
+
+/* Stage 3 · Part B: the IV fluid and diabetic charts */
+/* A bottle in the dose window: its line, a later start or a stop, and what may be done with it. */
+.bottle-box { margin: 8px 0 0; padding: 6px 0 0 10px; border-left: 3px solid var(--info-line); }
+.bottle-box > p { margin: 0 0 4px; }
+.bottle-line { margin: 0 0 6px; font-weight: 600; word-break: break-word; overflow-wrap: break-word; }
+/* The doctor's note of a dose decided at each time or an insulin, in full as written: never read for a number. */
+.dose-note { margin: 10px 0 0; padding: 8px 10px; border: 1px solid var(--border); border-left: 4px solid var(--info); border-radius: 8px; background: var(--surface-2); }
+.dose-note p { margin: 2px 0 0; white-space: pre-wrap; word-break: break-word; overflow-wrap: break-word; }
+/* A value offered to tap (the order's volume, the reading as a reason), never filled in. */
+.dose-use { display: block; margin: 6px 0 0; }
+.dose-reading { margin: 10px 0 0; }
+.dose-which { flex-basis: 100%; margin: 0 8px 8px 0; }
+/* The reading an insulin given from the medicine chart may carry (optional). */
+.dose-sugar { margin: 12px 0 0; padding: 4px 10px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.dose-sugar legend { padding: 0 4px; font-size: 0.84rem; font-weight: 600; color: var(--muted); }
+/* A running bottle under its order's row on the medicine chart, and in a plain list, with Finished. */
+.mar-lane.bottle-lane { display: block; margin-top: 8px; }
+.bottle-item { display: flex; flex-wrap: wrap; align-items: center; margin: 0 0 6px; }
+.bottle-item > .bottle-running { margin: 0 12px 4px 0; min-width: 0; word-break: break-word; overflow-wrap: break-word; }
+.bottle-item > .btn { margin: 0 0 4px; }
+/* The IV part: each infusion order with its running bottle, then every bottle of the stay. */
+.infusion-orders { list-style: none; margin: 0 0 14px; padding: 0; }
+.infusion-order { margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.infusion-order.stopped { border-left: 4px solid var(--warn); }
+.infusion-head { word-break: break-word; overflow-wrap: break-word; }
+.infusion-order > p { margin: 8px 0 0; }
+.infusion-bottle { margin: 8px 0 0; padding: 8px 0 0; border-top: 1px dashed var(--border); }
+.infusion-bottle > p { margin: 0 0 4px; }
+.infusion-log-head, .sugar-log-head { margin: 18px 0 8px; }
+.infusion-log td.act .btn, .infusion-log td.act .link, .sugar-log td.act .link { margin: 0 6px 6px 0; }
+.as-cards .infusion-log tbody tr { grid-template-areas: "what what" "start start" "rate rate" "end end" "act act"; }
+.as-cards .infusion-log td.what { grid-area: what; min-width: 0; }
+.as-cards .infusion-log td.start { grid-area: start; }
+.as-cards .infusion-log td.rate { grid-area: rate; min-width: 0; }
+.as-cards .infusion-log td.end { grid-area: end; min-width: 0; }
+.as-cards .infusion-log td.act { grid-area: act; }
+/* The diabetic part: the latest sugar and a drip running, the sugar round, the health summary's block, the log. */
+.sugar-now { margin: 0 0 12px; }
+.sugar-latest { margin: 0 0 8px; }
+.sugar-drip { margin: 0 0 10px; padding: 8px 12px; border: 1px solid var(--info-line); border-left: 4px solid var(--info); border-radius: 8px; background: var(--info-soft); }
+.sugar-drip p { margin: 0; word-break: break-word; overflow-wrap: break-word; }
+.sugar-form { margin: 0 0 14px; padding: 10px 12px; border-radius: 8px; background: var(--bg); }
+.sugar-form > .field, .sugar-form > small { margin-top: 10px; }
+.sugar-form .choice-chips { margin-top: 4px; }
+.sugar-reading > .field { margin: 10px 0 0; max-width: 220px; }
+.sugar-insulin { margin: 14px 0 0; padding: 10px 0 0; border-top: 1px solid var(--border); }
+.sugar-insulin > p { margin: 0 0 6px; }
+.sugar-group { margin: 8px 0 0; }
+.sugar-group-head { margin: 0 0 4px; font-weight: 700; color: var(--muted); }
+.sugar-offered { list-style: none; margin: 0; padding: 0; }
+.sugar-offered > li { margin: 0 0 8px; word-break: break-word; overflow-wrap: break-word; }
+.sugar-offered .btn { white-space: normal; text-align: left; }
+.sugar-order-note { margin: 2px 0 0; white-space: pre-wrap; }
+.sugar-dm { margin: 0 0 14px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; }
+.sugar-dm > summary { cursor: pointer; font-weight: 600; }
+.sugar-dm-body > p { margin: 10px 0 4px; }
+.sugar-conditions, .sugar-home { list-style: none; margin: 0; padding: 0; }
+.sugar-conditions > li { display: flex; flex-wrap: wrap; align-items: center; padding: 6px 0; border-top: 1px dashed var(--border); }
+.sugar-conditions > li > .grow { margin: 0 10px 0 0; min-width: 0; }
+.sugar-home > li { padding: 6px 0; border-top: 1px dashed var(--border); word-break: break-word; overflow-wrap: break-word; }
+.as-cards .sugar-log tbody tr { grid-template-areas: "time grbs" "urine ketones" "insulin insulin" "by act"; }
+.as-cards .sugar-log td.time { grid-area: time; }
+.as-cards .sugar-log td.grbs { grid-area: grbs; text-align: right; }
+.as-cards .sugar-log td.urine { grid-area: urine; }
+.as-cards .sugar-log td.ketones { grid-area: ketones; text-align: right; }
+.as-cards .sugar-log td.insulin { grid-area: insulin; min-width: 0; }
+.as-cards .sugar-log td.by { grid-area: by; }
+.as-cards .sugar-log td.act { grid-area: act; text-align: right; }
+@media screen and (max-width: 700px) {
+  /* A finger's height for every button and chip the two parts add. */
+  .mar-window .dose-use .chip, .sugar-form .choice-chips .chip { min-height: 44px; }
+  .bottle-lane .btn, .infusion-order .btn, .sugar-form .btn, .sugar-drip .btn, .sugar-conditions .btn { min-height: 44px; }
+  .infusion-log td .link, .sugar-log td .link, .sugar-dm-body .link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
+  .sugar-dm > summary { display: flex; align-items: center; min-height: 44px; }
+  /* "Another medicine…", the fold of the medicines not marked insulin at the sugar round. */
+  .sugar-group > summary { display: flex; align-items: center; min-height: 44px; }
+  .sugar-reading > .field { max-width: none; }
+}
+/* end of Part B */
+
+/* Stage 3 · Part C: print (the sheets' own rules live in printSheets.css; only a screen rule around them here) */
+/* end of Part C */
+
+/* Stage 3 · Part D: notes and handover */
+/* The filters say "Clinical notes" on a computer and "Clinical" on a phone. Inside a tab row every span is drawn as a
+   count's badge (.tabs button span), so these two words are told apart from it, and from each other, at that weight. */
+.tabs button .note-filter-long, .tabs button .note-filter-short { min-width: 0; margin: 0; padding: 0; border-radius: 0; background: none; color: inherit; font-size: inherit; font-weight: inherit; text-align: inherit; }
+.tabs button .note-filter-long { display: inline; }
+.tabs button .note-filter-short { display: none; }
+/* The add buttons and the form's foot, spaced by margins: the gap a newer browser would add is taken away. */
+.notes-bar > .row { column-gap: 0; row-gap: 0; }
+.notes-bar > .row > * { margin: 0 0 6px; }
+.notes-bar > .row > * + * { margin-left: 6px; }
+.note-form .note-foot { column-gap: 0; row-gap: 0; margin-top: 10px; }
+.note-form .note-foot > * + * { margin-left: 8px; }
+/* The form: the text first, the handover and fall ticks under it, the readings folded, then the time. */
+.note-form .note-text { display: block; margin: 0 0 10px; }
+.note-form .note-text .field-label { display: block; margin: 0 0 4px; }
+.note-form .note-text textarea { width: 100%; box-sizing: border-box; }
+.note-offer { margin: 0 0 10px; padding: 8px 12px; border-left: 4px solid var(--accent); border-radius: 8px; background: var(--accent-soft); }
+.note-ticks { display: flex; flex-wrap: wrap; align-items: center; margin: 0 0 4px; }
+.note-ticks .check.note-tick { column-gap: 0; row-gap: 0; margin: 0 22px 6px 0; font-weight: 600; cursor: pointer; }
+.note-ticks .check.note-tick input { margin: 0 8px 0 0; }
+.note-handover-now, .note-fall { margin: 0 0 10px; }
+.note-handover-now .field, .note-fall .field { row-gap: 0; column-gap: 0; margin: 0 0 6px; }
+.note-handover-now .field-label, .note-fall .field-label { display: block; margin: 0 0 4px; }
+.note-for { margin: 0; color: var(--brand); font-weight: 700; }
+.note-fall .field { display: inline-block; max-width: 260px; margin-right: 12px; vertical-align: bottom; }
+.note-fall .field input { width: 100%; box-sizing: border-box; }
+.note-fall-chip { vertical-align: bottom; margin: 0 0 6px; }
+.note-fall .field-error, .note-handover-now .field-error { display: block; margin: 4px 0 0; }
+.note-obs { margin: 4px 0 10px; padding: 10px 12px 2px; border-radius: 8px; background: var(--surface); }
+.note-obs-say { margin: 0 0 8px; }
+.note-obs-open { display: inline-block; margin: 0 0 10px; }
+.note-form .note-when { display: block; max-width: 280px; margin: 0 0 10px; }
+.note-form .note-when .field-label { display: block; margin: 0 0 4px; }
+.note-form .note-when input { width: 100%; box-sizing: border-box; }
+.note-old-boxes { margin: 0 0 10px; }
+.note-repeat { margin: 10px 0 0; }
+.note-done .note-ward-link { white-space: nowrap; }
+/* A card: what it is as a handover, whether it changed after it was taken, a fall, its figures from the chart. */
+.note .note-handover { font-weight: 600; color: var(--text); }
+.note .note-changed { color: var(--warn); font-weight: 600; }
+.note .note-fell { color: var(--danger); font-weight: 700; }
+.note .note-figures { font-size: 0.92rem; color: var(--muted); }
+.note-form .note-figures { margin: 0 0 10px; font-size: 0.92rem; color: var(--muted); }
+.note .report-text { word-break: break-word; overflow-wrap: break-word; }
+.note .note-edited { margin-top: 4px; }
+/* Taken and the other handover steps: a row of their own under the note, apart from Edit and Delete. */
+.note-acts { display: flex; flex-wrap: wrap; align-items: center; margin: 8px 0 0; }
+.note-acts > * { margin: 0 8px 6px 0; }
+.note-choose .small { margin-right: 10px; }
+@media screen and (max-width: 700px) {
+  .tabs button .note-filter-long { display: none; }
+  .tabs button .note-filter-short { display: inline; }
+  /* A finger's height for every step of a note and its form. */
+  .note-acts .btn, .notes-bar > .row .btn, .note-form .chip, .note-form .note-foot .btn { min-height: 44px; }
+  .note-ticks .check.note-tick { min-height: 44px; margin-top: 0; }
+  .note-obs-open, .note-offer .link, .note-done .note-ward-link { display: inline-flex; align-items: center; min-height: 44px; }
+  .note-take { min-width: 120px; }
+  .note-fall .field { display: block; max-width: none; margin-right: 0; }
+}
+/* end of Part D */
+
+/* Stage 3 · Part E: fall risk, To do, the Ward view, pills, nursing times */
+/* The Ward view's "Show" strip: one chip a choice, each with its count, spaced by margins. */
+.ward-show { display: flex; flex-wrap: wrap; align-items: center; margin: 0 0 10px; }
+.ward-show .chip { display: inline-flex; align-items: center; margin: 0 8px 8px 0; padding: 6px 12px; font-size: 0.9rem; }
+.ward-show-count { margin-left: 6px; font-weight: 700; color: var(--text); }
+.ward-show .chip.on .ward-show-count { color: var(--brand); }
+@media screen and (max-width: 700px) {
+  .ward-show .chip { min-height: 44px; }
+}
+/* The fall-risk part: the latest score, why one is due and Assess now, then every score of the stay. */
+.fallrisk-latest { margin: 0 0 12px; }
+.fallrisk-latest > p { margin: 0 0 8px; }
+.fallrisk-latest > p > .pill { margin-right: 4px; }
+.fallrisk-latest > .btn { margin: 0 0 4px; }
+/* The window's six questions, each with what was recorded under it, and its own foot with Save. */
+.fallrisk-item { margin: 0 0 10px; }
+.fallrisk-hint { display: block; margin: -4px 0 0; line-height: 1.35; }
+.fallrisk-foot { display: flex; justify-content: flex-end; align-items: center; margin-top: 12px; }
+.fallrisk-foot > * + * { margin-left: 8px; }
+/* Each score as a card on a narrow screen: when and the score, then the answers, then why and who. */
+.as-cards .fallrisk-table tbody tr { grid-template-areas: "when score" "answers answers" "why by" "act act"; }
+.as-cards .fallrisk-table td.when { grid-area: when; font-weight: 600; }
+.as-cards .fallrisk-table td.score { grid-area: score; text-align: right; }
+.as-cards .fallrisk-table td.answers { grid-area: answers; }
+.as-cards .fallrisk-table td.why { grid-area: why; }
+.as-cards .fallrisk-table td.by { grid-area: by; text-align: right; }
+.as-cards .fallrisk-table td.act { grid-area: act; }
+@media screen and (max-width: 700px) {
+  .fallrisk-window .choice-chips .chip, .fallrisk-foot .btn, .fallrisk-latest > .btn, .fallrisk-table .btn { min-height: 44px; }
+}
+@media screen and (max-width: 640px) {
+  /* Save always in reach: the window's foot stays at the bottom of the screen while its questions scroll, across the
+     window's whole width (its padding is 14 px here). */
+  .fallrisk-foot { position: sticky; bottom: 0; z-index: 2; margin: 12px -14px -14px; padding: 10px 14px; background: var(--surface); border-top: 1px solid var(--border); border-radius: 0 0 14px 14px; }
+}
+/* Setup's nursing times: the handover times in a row, each with its Remove, then the reminders' numbers. */
+.nursing-times-handovers { display: flex; flex-wrap: wrap; align-items: center; margin: 2px 0 4px; }
+.nursing-time { display: inline-flex; align-items: center; margin: 0 14px 8px 0; }
+.nursing-time > input { width: auto; }
+.nursing-time > .btn { margin-left: 4px; }
+.nursing-times-handovers > .btn { margin: 0 0 8px; }
+.nursing-times-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); grid-gap: 4px 16px; margin: 6px 0 4px; }
+@media screen and (max-width: 700px) {
+  .nursing-time > input, .nursing-time > .btn, .nursing-times-handovers > .btn { min-height: 44px; }
+}
+/* end of Part E */
+/* Stage 3 ends. */

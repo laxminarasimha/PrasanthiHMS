@@ -15,14 +15,22 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * as needed (prn) or once now (stat), the last day of a course, and whether the dose is decided at each time. Each is
  * empty on an order written before the chart had them: App\Support\DoseSlots then reads its times from the word.
  * An order a doctor gave by telephone names that doctor, and stays "not yet confirmed" until that doctor confirms it.
+ *
+ * From the nursing chart on, a medicine order may be given as an infusion (infusion: fluid, a bottle of IV fluid; drug,
+ * a medicine run in), whose doses are its bottles, and may be marked insulin by the doctor. Neither is ever worked out
+ * from the order's name, route or the pharmacy's type: empty is an order written before, never "no".
  */
 #[Fillable([
     'admission_id', 'kind', 'title', 'dose', 'route', 'frequency', 'instructions', 'started_at', 'stopped_at', 'ordered_by', 'stopped_by',
     'slots', 'prn', 'stat', 'planned_stop_on', 'dose_each_time', 'telephone_doctor_id', 'confirmed_at', 'confirmed_by',
+    'infusion', 'insulin',
 ])]
 class AdmissionOrder extends Model
 {
     public const KINDS = ['medicine', 'instruction'];
+
+    /** How an infusion is given: fluid, a bottle of IV fluid; drug, a medicine run in. */
+    public const INFUSIONS = ['fluid', 'drug'];
 
     /**
      * @return array<string, string>
@@ -33,6 +41,7 @@ class AdmissionOrder extends Model
             'started_at' => 'datetime:Y-m-d H:i', 'stopped_at' => 'datetime:Y-m-d H:i',
             'slots' => 'array', 'prn' => 'boolean', 'stat' => 'boolean', 'planned_stop_on' => 'date:Y-m-d', 'dose_each_time' => 'boolean',
             'telephone_doctor_id' => 'integer', 'confirmed_at' => 'datetime:Y-m-d H:i', 'confirmed_by' => 'integer',
+            'insulin' => 'boolean',
         ];
     }
 
@@ -95,6 +104,50 @@ class AdmissionOrder extends Model
         if (! self::confirms($user)) {
             $query->whereRaw('1 = 0');
         }
+    }
+
+    /**
+     * The orders of the IV chart: medicines the doctor marked as given as an infusion (an IV fluid, or a medicine run
+     * in). Nothing else is one, whatever its route says.
+     *
+     * @param  Builder<AdmissionOrder>  $query
+     */
+    public function scopeInfusions(Builder $query): void
+    {
+        $query->where('kind', 'medicine')->whereIn('infusion', self::INFUSIONS);
+    }
+
+    /**
+     * The orders whose doses are rows of the diabetic chart: those the doctor marked insulin, and, from before the
+     * mark, those whose dose is decided at each time with the mark left empty, which the chart lists in a group of
+     * their own, "not marked insulin" (the owner, 30 Nov). An order marked "not insulin" is never one. Nor is an
+     * insulin drip (an infusion marked insulin): its bottles are on the IV chart, and the diabetic chart shows it
+     * running beside each reading, read from the bottle.
+     *
+     * @param  Builder<AdmissionOrder>  $query
+     */
+    public function scopeOnDiabeticChart(Builder $query): void
+    {
+        $query->where('kind', 'medicine')->whereNull('infusion')
+            ->where(fn (Builder $q) => $q->where('insulin', true)->orWhere(fn (Builder $older) => $older->whereNull('insulin')->where('dose_each_time', true)));
+    }
+
+    /**
+     * Which group of the diabetic chart this order's doses are in, by the same rule as scopeOnDiabeticChart():
+     * insulin (marked so by the doctor), not_marked (an older dose decided at each time, the mark left empty), or null
+     * when they are not on that chart.
+     */
+    public function insulinGroup(): ?string
+    {
+        if ($this->kind !== 'medicine' || $this->infusion !== null) {
+            return null;
+        }
+
+        return match (true) {
+            $this->insulin === true => 'insulin',
+            $this->insulin === null && $this->dose_each_time === true => 'not_marked',
+            default => null,
+        };
     }
 
     /** Whether this person confirms the telephone orders that name them: approving IPD work, on the chart. */

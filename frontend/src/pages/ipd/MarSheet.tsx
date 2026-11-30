@@ -28,10 +28,11 @@ function Box({ box }: { box: MarBox }) {
  * The medication administration record of a stay on paper, for the case sheet, as on the booklet's last page: whose it
  * is, the medicines ordered, then the administration log, a row a day for each medicine with a box for each chart time,
  * the notes the boxes point to, and who the initials are. Only what was recorded is printed. A box with nothing
- * recorded in it is left blank, never marked as due or late, and no dose is ever worked out or suggested.
+ * recorded in it is left blank, never marked as due or late, and no dose is ever worked out or suggested. `labels`:
+ * the case sheet's initials, so each person reads the same on every sheet of it.
  */
-export function MarBody({ a, mar }: { a: Admission; mar: Mar }) {
-  const plan = marPrint(mar)
+export function MarBody({ a, mar, labels }: { a: Admission; mar: Mar; labels?: Map<string, string> }) {
+  const plan = marPrint(mar, labels)
   const allergies = (a.patient.allergies ?? '').trim()
   const across = plan.columns.length + 4
 

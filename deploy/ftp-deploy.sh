@@ -15,6 +15,15 @@
 #   DEPLOY_FTP_TLS_NAME  optional: the name on the server's certificate when it differs from the
 #                        FTP host (shared hosts often use the hosting company's own certificate).
 #                        The connection still goes to DEPLOY_FTP_HOST's address and is verified.
+#
+# Before anything is built, the live database's migrations are read (db:sync-remote --status, with
+# the REMOTE_DB_* settings in backend/.env). The deploy stops while a migration of this release has
+# not run there, or when they cannot be read: code uploaded before its tables and columns are there
+# fails on them. Run cd backend && php artisan db:sync-remote, then deploy again. It stops too when
+# this checkout has no backend/vendor (a fresh worktree, say), which reading them needs: deploy from
+# the main checkout, or link its backend/vendor here.
+#   SKIP_SYNC_CHECK=1    leaves that check out: only when the live database cannot be reached and
+#                        this release adds no migration.
 
 set -euo pipefail
 
@@ -31,6 +40,29 @@ NAME="${TLS_NAME:-$HOST}"
 FTP=(curl -sS --fail --ssl-reqd --user "$USER_NAME:$PASS")
 if [[ -n "$TLS_NAME" ]]; then
   FTP+=(--resolve "$TLS_NAME:21:$(dig +short "$HOST" | grep -E '^[0-9.]+$' | head -1)")
+fi
+
+# The live database first: never code that needs a table or column it has not been given yet.
+if [[ "${SKIP_SYNC_CHECK:-}" == "1" ]]; then
+  SYNC_CHECKED="its migrations were not checked (SKIP_SYNC_CHECK=1). Run: cd backend && php artisan db:sync-remote --status"
+else
+  # Read with this checkout's artisan, which needs its PHP packages.
+  if [[ ! -f "$ROOT/backend/vendor/autoload.php" ]]; then
+    echo "Stopped: this checkout has no backend/vendor, so the live database's migrations cannot be read. Deploy from the main checkout, or link its backend/vendor here, then deploy again." >&2
+    exit 1
+  fi
+  echo "==> Reading the live database's migrations"
+  if ! SYNC_STATUS="$(cd "$ROOT/backend" && php artisan db:sync-remote --status 2>&1)"; then
+    echo "$SYNC_STATUS" >&2
+    echo "Stopped: the live database's migrations could not be read. Run: cd backend && php artisan db:sync-remote --status" >&2
+    exit 1
+  fi
+  if grep -q 'Pending' <<< "$SYNC_STATUS"; then
+    grep 'Pending' <<< "$SYNC_STATUS" >&2
+    echo "Stopped: run cd backend && php artisan db:sync-remote first, then deploy again." >&2
+    exit 1
+  fi
+  SYNC_CHECKED="its migrations were checked before the upload: none was pending"
 fi
 
 "$ROOT/deploy/build.sh" "$APP_URL"
@@ -118,4 +150,4 @@ echo "site:      $(curl -s -m 30 -o /dev/null -w '%{http_code}' "$APP_URL/")"
 echo "api:       $(curl -s -m 30 "$APP_URL/api/health")"
 echo "app/.env:  $(curl -s -m 30 -o /dev/null -w '%{http_code}' "$APP_URL/app/.env") (must be 403)"
 echo "storage:   $(curl -s -m 30 -o /dev/null -w '%{http_code}' "$APP_URL/app/storage/framework/.gitignore") (must be 403)"
-echo "Remember: cd backend && php artisan db:sync-remote   (if this release adds tables)"
+echo "database:  $SYNC_CHECKED"
