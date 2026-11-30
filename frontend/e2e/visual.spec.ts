@@ -195,6 +195,59 @@ test.describe('the patient’s window at the front desk', () => {
     await expect(box).toBeHidden()
   })
 
+  test('a discount is typed on each line being added, a lab test too, and given on a line already billed from its own cell', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await open(page, '/front-desk', 'Sample Lakshmi Devi')
+    await page.getByRole('button', { name: 'Sample Lakshmi Devi', exact: true }).click()
+    const box = page.getByRole('dialog', { name: 'Sample Lakshmi Devi' })
+    await expect(box.getByText('B000033', { exact: true }).first()).toBeVisible()
+
+    // Adding: a lab test and a package have a box for rupees off, like a service; the reason is asked once below them.
+    const find = box.getByLabel('Find a service or lab test to add')
+    for (const words of ['Lipid', 'Diabetes', 'ECG']) {
+      await find.fill(words)
+      await find.press('Enter')
+    }
+    await box.getByLabel('Discount on Lipid Profile').fill('50')
+    await box.getByLabel('Discount on Sample Diabetes Check').fill('100')
+    await expect(box.getByLabel('Discount on ECG')).toBeVisible()
+    await expect(box.getByText('after ₹150 discount')).toBeVisible()
+    await expect(box.getByPlaceholder('Why it is given')).toBeVisible()
+    expect(await cutOff(page)).toEqual([])
+    await box.getByRole('button', { name: 'Save to the bill' }).scrollIntoViewIfNeeded()
+    await expect(page).toHaveScreenshot('patient-window-add-discount-1280.png')
+
+    // Billed already: the discount on a line shows as its amount, a line with none says Add; either opens a small window.
+    await expect(box.getByRole('button', { name: 'Discount on Thyroid Profile (T3, T4, TSH): ₹50. Change it' })).toBeVisible()
+    await box.getByRole('button', { name: 'Give a discount on Fasting Blood Sugar' }).click()
+    const small = page.getByRole('dialog', { name: 'Discount on Fasting Blood Sugar' })
+    await small.getByRole('button', { name: '%' }).click()
+    await small.getByLabel('Discount on Fasting Blood Sugar in percent').fill('10')
+    await expect(small.getByText('= ₹30')).toBeVisible()
+    // The bill already says why it is discounted, so that is shown and not asked again.
+    await expect(small.getByText('Discount on this bill: Staff or staff family · allowed by Dr Sample Rao')).toBeVisible()
+    await expect(small.getByRole('button', { name: 'Save discount' })).toBeEnabled()
+    expect(await cutOff(page)).toEqual([])
+    await expect(page).toHaveScreenshot('line-discount-1280.png')
+    // Escape asks before the typed discount is lost; the small window goes, the patient's window stays.
+    await small.getByRole('button', { name: 'Cancel' }).click()
+    await expect(small).toBeHidden()
+    await expect(box).toBeVisible()
+  })
+
+  test('the discount window fits a 660px window', async ({ page }) => {
+    await page.setViewportSize(NARROW)
+    await open(page, '/front-desk', 'Sample Lakshmi Devi')
+    await page.getByRole('button', { name: 'Sample Lakshmi Devi', exact: true }).click()
+    const box = page.getByRole('dialog', { name: 'Sample Lakshmi Devi' })
+    await box.getByRole('button', { name: 'Give a discount on Complete Blood Picture' }).click()
+    const small = page.getByRole('dialog', { name: 'Discount on Complete Blood Picture' })
+    await small.getByLabel('Discount on Complete Blood Picture in rupees').fill('40')
+    await expect(small.getByText('₹260')).toBeVisible()
+    expect(await cutOff(page)).toEqual([])
+    await expect(page).toHaveScreenshot('line-discount-660.png')
+  })
+
   test('fits a 660px window: the tabs stay in reach and the two parts stack', async ({ page }) => {
     await page.setViewportSize(NARROW)
     await open(page, '/front-desk', 'Sample Lakshmi Devi')
@@ -251,8 +304,67 @@ test.describe('the patient’s window at the front desk', () => {
   })
 })
 
+test.describe('the top bar on a computer', () => {
+  test('folds the modules into one button, shows the open module’s pages, and keeps pinned modules one press away', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await open(page, '/front-desk', 'Sample Lakshmi Devi')
+    const bar = page.locator('.topbar')
+    // The open module's own pages are in the top bar; there is no second bar of tabs under it.
+    await expect(bar.getByRole('link', { name: 'Day list' })).toBeVisible()
+    await expect(bar.getByRole('link', { name: 'All bills' })).toBeVisible()
+    await expect(page.locator('.content .subnav')).toHaveCount(0)
+    // The other modules are behind the button that names this one.
+    const button = bar.getByRole('button', { name: /Front Desk/ })
+    await expect(bar.getByRole('link', { name: 'Pharmacy', exact: true })).toHaveCount(0)
+    await button.click()
+    const tiles = page.getByRole('menu', { name: 'Modules' })
+    await expect(tiles.getByRole('menuitem', { name: 'Pharmacy' })).toBeVisible()
+    await expect(tiles.getByRole('menuitem', { name: 'Doctor' })).toBeVisible()
+    expect(await cutOff(page)).toEqual([])
+    await expect(page).toHaveScreenshot('module-menu-1280.png')
+
+    // Pinned, a module stays on the bar for one press; the tile goes to its screen and the bar shows that module's pages.
+    await tiles.getByRole('button', { name: 'Keep Pharmacy on the top bar' }).click()
+    await page.keyboard.press('Escape')
+    await expect(tiles).toBeHidden()
+    await bar.getByRole('link', { name: 'Pharmacy', exact: true }).click()
+    await expect(bar.getByRole('button', { name: /Pharmacy/ })).toBeVisible()
+    await expect(bar.getByRole('button', { name: /^Inventory/ })).toBeVisible()
+    // To do stays in sight on every screen.
+    await expect(bar.getByRole('link', { name: /^To do/ })).toBeVisible()
+  })
+
+  test('the page’s own bar under it holds the day, stepped with its arrows, and the tools by name', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await open(page, '/front-desk', 'Sample Lakshmi Devi')
+    const bar = page.locator('.page-bar')
+    // Each tool has a drawing and its name, not a drawing alone.
+    for (const tool of ['Refresh', 'Summary', 'Follow-ups', 'Patient queue']) await expect(bar.getByText(tool, { exact: true })).toBeVisible()
+    const day = bar.getByLabel('Day', { exact: true })
+    await expect(day).toHaveValue('2026-11-30')
+    await expect(bar.getByRole('button', { name: 'Today' })).toHaveCount(0)
+    await bar.getByRole('button', { name: 'The day after' }).click()
+    await expect(day).toHaveValue('2026-12-01')
+    await bar.getByRole('button', { name: 'The day before' }).click()
+    await bar.getByRole('button', { name: 'The day before' }).click()
+    await expect(day).toHaveValue('2026-11-29')
+    // Away from today, one press comes back.
+    await bar.getByRole('button', { name: 'Today' }).click()
+    await expect(day).toHaveValue('2026-11-30')
+    expect(await cutOff(page)).toEqual([])
+  })
+
+  test('on a phone nothing changes: the tabs stay under the bar and the foot bar leads everywhere', async ({ page }) => {
+    await page.setViewportSize({ width: 380, height: 760 })
+    await open(page, '/front-desk', 'Sample Lakshmi Devi')
+    await expect(page.locator('.content .subnav')).toHaveCount(1)
+    await expect(page.locator('.module-button')).toHaveCount(0)
+    await expect(page.locator('.bottom-bar')).toBeVisible()
+  })
+})
+
 test.describe('on laptops', () => {
-  for (const width of [1024, 1280, 1366, 1440]) {
+  for (const width of [1024, 1256, 1280, 1366, 1440]) {
     test(`at ${width}px nothing is cut off on the front desk, doctor, lab and inventory screens`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 })
       for (const [path, ready] of [

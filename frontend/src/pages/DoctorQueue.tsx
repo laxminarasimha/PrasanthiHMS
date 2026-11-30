@@ -1,3 +1,4 @@
+import { DayStepper } from '../components/DayStepper'
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, shownOnScreen } from '../api'
@@ -98,12 +99,7 @@ export function DoctorQueue() {
     <section className="card">
       <div className="toolbar">
         <h1>{isDoctor ? 'My patients' : 'Doctor queue'}</h1>
-        <input type="date" className="date" value={date} onChange={(e) => setDate(e.target.value || today())} aria-label="Day" />
-        {date !== today() && (
-          <button className="btn ghost" onClick={() => setDate(today())}>
-            Today
-          </button>
-        )}
+        <DayStepper value={date} onChange={setDate} />
         {!isDoctor && doctors.length > 1 && (
           <select className="narrow" value={doctorId} onChange={(e) => setDoctorId(e.target.value)} aria-label="Doctor">
             <option value="">All doctors</option>

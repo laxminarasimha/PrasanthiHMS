@@ -463,7 +463,66 @@ html.window-open { overflow: hidden; padding-right: var(--scroll-bar, 0px); }
 .desk-bar > .toolbar.desk-head { flex: 1 1 500px; margin: 0; gap: 8px; }
 .desk-bar > .desk-filters { flex: 0 1 auto; margin: 0; }
 .desk-head .search { flex: 1 1 150px; min-width: 130px; max-width: 340px; }
-.desk-bar > .toolbar.desk-head { flex-basis: 220px; }
+.desk-bar > .toolbar.desk-head { flex: 1 1 300px; flex-wrap: nowrap; }
+.desk-head .date { flex: none; width: auto; }
+.desk-head .search { min-width: 180px; }
+/* A laptop's width: the row is drawn a little tighter so the day, the search, the statuses, the dues and the tools stay on one line. */
+@media (min-width: 769px) and (max-width: 1439px) {
+  .desk-filters .tabs.flush button { padding-left: 7px; padding-right: 7px; font-size: 0.88rem; }
+  .desk-bar { gap: 8px 10px; }
+  .dues-toggle { padding-left: 10px; padding-right: 10px; }
+}
+
+/* ---- The top bar on a computer's screen: the module button and its tiles, the pinned modules, the open module's own
+   pages (drawn into .top-pages by that module's row of tabs), and To do. ---- */
+.module-menu { position: relative; flex: none; }
+.module-button { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 6px 10px 6px 12px; border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 10px; background: rgba(255, 255, 255, 0.14); color: #fff; font: inherit; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.module-button:hover, .module-button[aria-expanded="true"] { background: rgba(255, 255, 255, 0.24); }
+.module-button:focus-visible, .top-pin:focus-visible, .top-todo:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.module-button svg:not(.icon), .top-pin svg, .module-tile a svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.module-grid { position: absolute; left: 0; top: calc(100% + 8px); z-index: 50; display: grid; grid-template-columns: repeat(3, minmax(112px, 1fr)); gap: 6px; width: max-content; max-width: calc(100vw - 32px); padding: 10px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: 0 16px 40px var(--shadow); }
+.module-tile { position: relative; }
+.module-tile a { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 10px 10px; border-radius: 10px; color: var(--text); text-decoration: none; font-weight: 600; text-align: center; }
+.module-tile a svg { width: 24px; height: 24px; color: var(--brand); }
+.module-tile a:hover, .module-tile a:focus-visible { background: var(--brand-soft); }
+.module-tile.here a { background: var(--brand-soft); color: var(--brand-dark); box-shadow: inset 0 0 0 2px var(--brand); }
+.module-tile .nav-count { position: absolute; top: 8px; left: calc(50% + 10px); min-width: 1.45em; padding: 0 5px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 0.78rem; font-weight: 700; line-height: 1.45em; }
+.tile-pin { position: absolute; top: 4px; right: 4px; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); opacity: 0.55; cursor: pointer; }
+.tile-pin:hover, .tile-pin:focus-visible { opacity: 1; background: var(--hover); }
+.tile-pin.on { opacity: 1; color: #fff; background: var(--accent); }
+.module-hint { grid-column: 1 / -1; margin: 4px 4px 0; font-size: 0.82rem; color: var(--muted); }
+.top-pin, .top-todo { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 36px; height: 36px; padding: 0 8px; border-radius: 10px; color: #fff; opacity: 0.9; text-decoration: none; }
+.top-pin:hover, .top-todo:hover { opacity: 1; background: rgba(255, 255, 255, 0.14); }
+.top-todo.active { background: #fff; color: var(--bar-2); opacity: 1; }
+.top-todo .nav-count { min-width: 1.45em; padding: 0 5px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 0.78rem; font-weight: 700; line-height: 1.45em; text-align: center; }
+.top-pages { flex: 1 1 0; min-width: 0; display: flex; align-items: center; }
+.top-pages .subnav-strip { flex: 1; min-width: 0; margin: 0; }
+.top-pages .subnav { margin: 0; padding: 0; gap: 2px; background: none; border: 0; box-shadow: none; }
+.top-pages .subnav:not(.grouped) { background: none; }
+.topbar .top-pages .subnav a, .top-pages .subnav-menu > button { padding: 7px 11px; border: 0; border-radius: 8px; color: #fff; opacity: 0.86; font-weight: 500; }
+.topbar .top-pages .subnav a:hover, .top-pages .subnav-menu > button:hover { opacity: 1; background: rgba(255, 255, 255, 0.12); color: #fff; }
+.topbar .top-pages .subnav a.active, .top-pages .subnav-menu > button.active { background: #fff; color: var(--bar-2); opacity: 1; font-weight: 700; border: 0; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18); }
+.top-pages .subnav-menu > button small { color: inherit; opacity: 0.8; }
+.top-pages .subnav .look-only { background: rgba(255, 255, 255, 0.2); color: #fff; }
+.topbar .top-pages .subnav-drop a { display: block; padding: 9px 12px; border-radius: 8px; color: var(--text); opacity: 1; font-weight: 500; box-shadow: none; }
+.topbar .top-pages .subnav-drop a:hover { background: var(--hover); color: var(--text); }
+.topbar .top-pages .subnav-drop a.active { background: var(--brand-soft); color: var(--brand-dark); font-weight: 700; box-shadow: none; }
+.top-pages .subnav-drop { top: calc(100% + 8px); border-radius: 12px; }
+.top-pages .strip-arrow { top: 2px; bottom: 2px; }
+.top-pages .strip-arrow.after { background: linear-gradient(to right, rgba(0, 0, 0, 0), var(--bar) 45%); }
+.top-pages .strip-arrow.before { background: linear-gradient(to left, rgba(0, 0, 0, 0), var(--bar-2) 45%); }
+.top-pages .strip-arrow span { background: rgba(255, 255, 255, 0.9); }
+/* The page's own bar under the top bar (a second bar, kept at the owner's word): what the whole page is steered by,
+   such as its day and its tools, each tool with a drawing and its name. Full width, like the top bar above it. */
+.page-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: -22px -22px 18px; padding: 7px 20px; background: var(--surface); border-bottom: 1px solid var(--border); box-shadow: 0 2px 6px var(--shadow-soft); }
+.page-bar .page-tools { margin: 0; gap: 4px; flex-wrap: wrap; }
+.page-bar .page-tools .btn > .icon { margin-right: 6px; }
+/* The day a list is for, with an arrow each side and Today (components/DayStepper.tsx). */
+.day-stepper { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.day-stepper .date { width: auto; min-height: 34px; padding: 4px 8px; }
+.day-stepper .icon-btn { width: 32px; height: 34px; border-color: var(--border); color: var(--brand-dark); }
+.day-stepper .icon-btn:disabled { opacity: 0.4; cursor: default; }
+.day-stepper > .btn { margin-left: 6px; }
 /* "New" beside the top bar's search: a small round button, on every screen of someone who works the front desk. */
 .top-new { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; margin-left: -4px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 50%; background: rgba(255, 255, 255, 0.16); color: #fff; cursor: pointer; }
 .top-new:hover, .top-new:focus-visible { background: #fff; color: var(--brand-dark); }
@@ -495,6 +554,17 @@ html.window-open { overflow: hidden; padding-right: var(--scroll-bar, 0px); }
 .icon-btn.danger:hover, .icon-btn.danger:focus-visible { background: var(--danger-soft); border-color: var(--danger-line); }
 .day-lines .icon-btn { width: 28px; height: 28px; }
 .day-lines-none { margin: 4px 0 10px; }
+/* A billed line's discount: the amount, or "Add", opens a small window for just that line. */
+.day-lines .line-disc { font-variant-numeric: tabular-nums; }
+.day-lines .line-disc.none { font-weight: 500; font-size: 0.86rem; }
+.line-discount-sum { margin: 4px 0 10px; }
+.line-discount-sum > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 5px 0; }
+.line-discount-sum dt, .line-discount-sum dd { margin: 0; }
+.line-discount-sum dd { text-align: right; }
+.line-discount-sum .total { margin-top: 4px; padding-top: 8px; border-top: 2px solid var(--border); font-size: 1.05rem; font-weight: 700; }
+.line-discount-note { margin: 6px 0 0; font-size: 0.88rem; }
+.line-discount-refund { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 10px 0 0; }
+.line-discount-refund .refund-by { margin-top: 0; }
 .day-sum-bills { list-style: none; margin: 0 0 8px; padding: 0; }
 .day-sum-bills li { display: flex; align-items: center; gap: 8px; padding: 3px 0; border-bottom: 1px dashed var(--border); }
 .day-sum-bills li > span:first-child { flex: 1; min-width: 0; }
@@ -1139,31 +1209,14 @@ th.tick, td.tick { width: 34px; }
 td.wrap.wide { max-width: 640px; }
 .row.end { justify-content: flex-end; }
 
-/* Tablets and small laptops: the menu sits in its own row under the bar, always in view */
-/* On a tablet the menu takes a row of its own. From a small laptop up, the header is one row. */
+/* A small laptop or a tablet: the same one-row top bar, a little tighter (the modules fold into one button, so the
+   menu no longer needs a row of its own). */
 @media (min-width: 769px) and (max-width: 1199px) {
-  :root { --bar-h: 102px; }
-  .topbar { flex-wrap: wrap; height: auto; padding: 0 16px; row-gap: 0; }
-  .topbar .brand { line-height: 50px; }
-  .patient-search:not(.on-page) { width: min(300px, 34vw); margin-left: auto; }
-  .topbar nav { order: 9; flex: 0 0 calc(100% + 32px); margin: 0 -16px; padding: 5px 12px; gap: 4px; background: var(--bar-2); overflow-x: auto; scrollbar-width: none; }
-  .topbar nav::-webkit-scrollbar { display: none; }
-  .topbar nav a { padding: 8px 13px; opacity: 0.88; }
-  /* The menu row scrolls sideways when it is wider than the screen: a light glow at an edge shows there is more. */
-  .topbar nav {
-    background:
-      linear-gradient(to right, var(--bar-2) 40%, rgba(0, 0, 0, 0)) left center / 36px 100% no-repeat local,
-      linear-gradient(to left, var(--bar-2) 40%, rgba(0, 0, 0, 0)) right center / 36px 100% no-repeat local,
-      linear-gradient(to right, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0)) left center / 18px 100% no-repeat scroll,
-      linear-gradient(to left, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0)) right center / 18px 100% no-repeat scroll,
-      var(--bar-2);
-  }
-  /* And the last tab in view fades out at the right edge while more of the row is hidden that way. */
-  .topbar nav::after { content: ''; position: sticky; right: -12px; flex: none; width: 34px; margin-left: -22px; background: linear-gradient(to right, rgba(77, 31, 105, 0), var(--bar-2) 75%); pointer-events: none; }
-}
-@media (min-width: 769px) and (max-width: 860px) {
-  .topbar nav { gap: 2px; padding: 5px 8px; }
-  .topbar nav a { padding: 8px 9px; }
+  .topbar { padding: 0 14px; gap: 10px; }
+  .brand-name { display: none; }
+  .patient-search:not(.on-page) { width: 170px; }
+  .who-text, .signout span { display: none; }
+  .topbar .btn.signout { padding: 5px 9px; }
 }
 
 /* The full menu on phones and small tablets: a sheet over the screen, opened by "More" on the bar at the foot */

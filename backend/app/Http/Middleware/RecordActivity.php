@@ -25,6 +25,7 @@ class RecordActivity
         'POST doctor-blocks' => 'Marked a doctor as away',
         'DELETE doctor-blocks/{block}' => 'Removed a doctor’s time away',
         'PUT bills/{bill}' => 'Changed a bill’s discount',
+        'PUT bills/{bill}/items/{item}' => 'Changed the discount on a bill’s line',
         'POST bills/{bill}/use-deposit' => 'Used a deposit on a bill',
         'POST patients/{patient}/deposits' => 'Took or refunded a deposit',
         'POST patients/{patient}/attachments' => 'Added an attachment',

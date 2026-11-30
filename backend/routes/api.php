@@ -233,6 +233,7 @@ Route::middleware(['auth:sanctum', 'actor:staff', 'limits', 'activity', 'money']
     Route::post('/bills/{bill}/use-deposit', [BillController::class, 'useDeposit'])->middleware('ability:canWorkFrontDesk');
     Route::post('/patients/temporary', [PatientController::class, 'storeTemporary']);
     Route::post('/bills/{bill}/items', [BillController::class, 'addItem']);
+    Route::put('/bills/{bill}/items/{item}', [BillController::class, 'discountItem']);
     Route::delete('/bills/{bill}/items/{item}', [BillController::class, 'removeItem']);
     Route::post('/bills/{bill}/payments', [BillController::class, 'addPayment']);
     Route::post('/bills/{bill}/cancel', [BillController::class, 'cancel']);

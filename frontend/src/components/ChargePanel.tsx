@@ -149,18 +149,24 @@ export function ChargePanel({ patient, appointmentId, doctor, advised, date, ser
   const inPackage = new Set(packages.filter((p) => have.has(`package-${p.id}`)).flatMap((p) => p.tests.map((t) => t.id)))
   /** How many times a line is wanted: a whole number, at least once. */
   const times = (l: Line) => Math.max(1, Math.floor(Number(l.quantity) || 1))
-  // A test repeated in the day is charged each time; the one a package already has is not charged again.
-  const worth = (l: Line) =>
-    l.type === 'test'
-      ? Number(l.price || 0) * (times(l) - (inPackage.has(l.id ?? 0) ? 1 : 0))
-      : Math.max(0, Number(l.price || 0) * Number(l.quantity || 1) - Number(l.discount || 0))
+  // What a line is charged before any discount. A test repeated in the day is charged each time; the one a package
+  // already has is not charged again.
+  const charge = (l: Line) =>
+    l.type === 'test' ? Number(l.price || 0) * (times(l) - (inPackage.has(l.id ?? 0) ? 1 : 0)) : l.type === 'package' ? Number(l.price || 0) : Number(l.price || 0) * Number(l.quantity || 1)
+  // The rupees taken off a line: a service, a lab test or a package alike. A test that costs nothing here (it is in a
+  // package) has nothing to take off.
+  const off = (l: Line) => (charge(l) > 0 ? Math.max(0, Number(l.discount || 0)) : 0)
+  const tooMuch = (l: Line) => off(l) > charge(l) + 0.004
+  const worth = (l: Line) => Math.max(0, charge(l) - off(l))
   const newTotal = lines.reduce((sum, l) => sum + worth(l), 0)
+  const offTotal = Math.round(lines.reduce((sum, l) => sum + Math.min(off(l), charge(l)), 0) * 100) / 100
   const hasLab = lines.some((l) => l.type === 'test' || l.type === 'package')
   const dueTotal = due.reduce((sum, b) => sum + b.due, 0)
 
   // Any rupee taken off a line needs its reason and the name of who allowed it, once for the bill.
   const [why, setWhy] = useState(noWhy)
-  const discounted = lines.some((l) => l.type !== 'test' && l.type !== 'package' && Number(l.discount || 0) > 0)
+  const discounted = lines.some((l) => off(l) > 0)
+  const overCharge = lines.find(tooMuch)
 
   const save = async () => {
     setBusy(true)
@@ -176,6 +182,9 @@ export function ChargePanel({ patient, appointmentId, doctor, advised, date, ser
         // Only the tests wanted more than once need saying.
         test_counts: Object.fromEntries(lines.filter((l) => l.type === 'test' && times(l) > 1).map((l) => [l.id, times(l)])),
         package_ids: lines.filter((l) => l.type === 'package').map((l) => l.id),
+        // What is taken off each lab test and package, by its id; a service carries its own above.
+        test_discounts: Object.fromEntries(lines.filter((l) => l.type === 'test' && off(l) > 0).map((l) => [l.id, off(l)])),
+        package_discounts: Object.fromEntries(lines.filter((l) => l.type === 'package' && off(l) > 0).map((l) => [l.id, off(l)])),
         referred_by: hasLab ? referredBy.trim() || null : null,
         billed_on: earlier(day),
         ...(discounted ? whyFields(why) : {}),
@@ -304,7 +313,25 @@ export function ChargePanel({ patient, appointmentId, doctor, advised, date, ser
                         <input className="qty" type="number" min={0} step="0.01" value={l.price} disabled={l.type === 'service' && !user?.can_change_price} onChange={(e) => change(l.key, { price: e.target.value })} aria-label={`Price of ${l.name}`} />
                       )}
                     </td>
-                    <td className="num">{lab ? '' : <input className="qty" type="number" min={0} step="0.01" placeholder="0" value={l.discount} onChange={(e) => change(l.key, { discount: e.target.value })} aria-label={`Discount on ${l.name}`} />}</td>
+                    <td className="num">
+                      {/* Every line that is charged can have rupees taken off it: a service, a lab test, a package. */}
+                      {covered && times(l) === 1 ? (
+                        ''
+                      ) : (
+                        <input
+                          className="qty"
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          placeholder="0"
+                          value={l.discount}
+                          onChange={(e) => change(l.key, { discount: e.target.value })}
+                          aria-label={`Discount on ${l.name}`}
+                          aria-invalid={tooMuch(l)}
+                          title={`Rupees taken off ${l.name}`}
+                        />
+                      )}
+                    </td>
                     <td className="num">
                       {covered && times(l) === 1 ? (
                         <small className="muted">in package</small>
@@ -354,8 +381,10 @@ export function ChargePanel({ patient, appointmentId, doctor, advised, date, ser
         <div className="panel-foot between">
           <span>
             {lines.length} {lines.length === 1 ? 'item' : 'items'} · <strong>{rupees(newTotal)}</strong>
+            {offTotal > 0 && !overCharge && <small className="muted"> after {rupees(offTotal)} discount</small>}
+            {overCharge && <small className="due block">The discount on {overCharge.name} is more than its charge.</small>}
           </span>
-          <button type="button" className="btn primary" onClick={save} disabled={busy}>
+          <button type="button" className="btn primary" onClick={save} disabled={busy || !!overCharge}>
             {busy ? 'Saving…' : 'Save to the bill'}
           </button>
         </div>

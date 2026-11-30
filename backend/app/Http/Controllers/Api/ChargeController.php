@@ -37,6 +37,9 @@ class ChargeController extends Controller
             'test_ids' => ['sometimes', 'array', 'max:60'],
             'package_ids' => ['sometimes', 'array', 'max:20'],
             'test_counts' => ['sometimes', 'array'],
+            // Rupees taken off a lab test or a package, by its id; a service carries its own in `line_discount`.
+            'test_discounts' => ['sometimes', 'array'],
+            'package_discounts' => ['sometimes', 'array'],
             'referred_by' => ['nullable', 'string', 'max:255'],
             // The day these charges belong to, when a bill that was missed is being entered later.
             'billed_on' => EarlierDay::rule(),
@@ -56,10 +59,10 @@ class ChargeController extends Controller
         $visit = isset($data['appointment_id']) ? (int) $data['appointment_id'] : null;
 
         $made = [];
+        // Why any discount on these lines is given, and who allowed it: asked once, and written on each bill it touches.
+        $why = array_filter(['discount_reason' => $data['discount_reason'] ?? null, 'discount_allowed_by' => $data['discount_allowed_by'] ?? null]);
         if ($services) {
             $about = ['patient_id' => $data['patient_id'], 'appointment_id' => $data['appointment_id'] ?? null];
-            // Why any discount on these lines is given, and who allowed it: asked once for the whole bill.
-            $why = array_filter(['discount_reason' => $data['discount_reason'] ?? null, 'discount_allowed_by' => $data['discount_allowed_by'] ?? null]);
             $bills = app(BillController::class);
             $open = $this->billToAddTo((int) $data['patient_id'], $visit, ['appointment', 'other'], $day);
             $billId = $open?->id ?? $bills->store($this->ask($request, $about + $on + $services[0] + $why))->getData(true)['id'];
@@ -73,8 +76,9 @@ class ChargeController extends Controller
                 'patient_id' => $data['patient_id'], 'appointment_id' => $data['appointment_id'] ?? null,
                 'test_ids' => $data['test_ids'] ?? [], 'package_ids' => $data['package_ids'] ?? [], 'referred_by' => $data['referred_by'] ?? null,
                 'test_counts' => $data['test_counts'] ?? [],
+                'test_discounts' => $data['test_discounts'] ?? [], 'package_discounts' => $data['package_discounts'] ?? [],
                 'into_order_id' => $this->billToAddTo((int) $data['patient_id'], $visit, ['lab'], $day)?->labOrder?->id,
-            ] + $on))->getData(true);
+            ] + $on + $why))->getData(true);
             $made[] = $order['bill_id'];
         }
 
@@ -119,7 +123,9 @@ class ChargeController extends Controller
                 'subtotal' => (float) $b->subtotal, 'discount' => (float) $b->discount, 'tax' => (float) $b->tax,
                 'total' => (float) $b->total, 'paid' => (float) $b->paid, 'due' => (float) $b->due, 'moved_to_ipd' => (float) $b->moved_to_ipd,
                 'cancelled_at' => $b->cancelled_at?->format('Y-m-d H:i'), 'cancel_reason' => $b->cancel_reason,
-                'items' => $b->items->map(fn ($i) => ['id' => $i->id, 'description' => $i->description, 'quantity' => (float) $i->quantity, 'unit_price' => (float) $i->unit_price, 'discount' => (float) $i->discount, 'amount' => round((float) $i->amount + (float) $i->tax, 2)])->all(),
+                // Why a discount on this bill was given and who allowed it: asked once per bill, so the desk is not asked again.
+                'discount_reason' => $b->discount_reason, 'discount_allowed_by' => $b->discount_allowed_by,
+                'items' => $b->items->map(fn ($i) => ['id' => $i->id, 'description' => $i->description, 'quantity' => (float) $i->quantity, 'unit_price' => (float) $i->unit_price, 'discount' => (float) $i->discount, 'gst_percent' => (float) $i->gst_percent, 'amount' => round((float) $i->amount + (float) $i->tax, 2)])->all(),
                 'payments' => $b->payments->map(fn (Payment $p) => ['type' => $p->type, 'mode' => $p->mode, 'amount' => (float) $p->amount])->all(),
                 // A lab bill's tests and how far the lab has got with each, for the desk to tell the patient.
                 'lab_order_id' => $b->labOrder?->id,

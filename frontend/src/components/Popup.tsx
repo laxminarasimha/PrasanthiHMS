@@ -151,7 +151,8 @@ export function Popup({ title, sub, onClose, onSubmit, size, kind, children, foo
     tabIndex: -1,
     ref: box,
     onInput: (e: FormEvent) => {
-      if (isWork(e.target)) typed.current = true
+      // Typing in a smaller window opened from inside this one (a line's discount) belongs to that window, not this.
+      if (isWork(e.target) && (!(e.target instanceof Node) || !box.current || box.current.contains(e.target))) typed.current = true
     },
   } as const
   // Drawn at the end of the page, not inside whatever opened it: a pop-up opened from within a form (an invoice being

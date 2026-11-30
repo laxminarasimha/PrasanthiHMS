@@ -16,6 +16,7 @@ use App\Models\LabTest;
 use App\Models\Patient;
 use App\Models\Setting;
 use App\Support\BillOnIpd;
+use App\Support\DiscountWhy;
 use App\Support\EarlierDay;
 use App\Support\LabDepartments;
 use App\Support\LabRanges;
@@ -412,7 +413,12 @@ class LabController extends Controller
             'admission_id' => ['nullable', 'integer', 'exists:admissions,id'],
             // The front desk adding more tests later in the day: they join this order and its bill instead of a new one.
             'into_order_id' => ['nullable', 'integer'],
-        ], ['test_ids.required_without' => 'Choose at least one test or package.', 'test_counts.*.between' => 'A test can be done 1 to '.self::MOST_TIMES.' times on one order.'] + EarlierDay::messages('billed_on'));
+            // Rupees taken off a test or a package on this order, by its id. Why, and who allowed it, is asked once for the bill.
+            'test_discounts' => ['nullable', 'array'],
+            'test_discounts.*' => ['numeric', 'min:0', 'max:9999999'],
+            'package_discounts' => ['nullable', 'array'],
+            'package_discounts.*' => ['numeric', 'min:0', 'max:9999999'],
+        ] + DiscountWhy::RULES, ['test_ids.required_without' => 'Choose at least one test or package.', 'test_counts.*.between' => 'A test can be done 1 to '.self::MOST_TIMES.' times on one order.'] + EarlierDay::messages('billed_on'));
         $at = EarlierDay::at($data['billed_on'] ?? null);
 
         if (empty($data['test_ids']) && empty($data['package_ids'])) {
@@ -507,13 +513,30 @@ class LabController extends Controller
                 }
             };
 
+            // The rupees taken off one line of the bill: never more than the line is worth, and never without a reason.
+            $off = function (string $field, int $id, string $name, float $worth) use ($bill, $data, $admission): float {
+                $discount = round((float) ($data[$field][$id] ?? 0), 2);
+                if ($discount <= 0) {
+                    return 0.0;
+                }
+                if ($admission) {
+                    throw ValidationException::withMessages([$field => 'Tests ordered from an IPD case go on the IPD bill at their price. Give the discount on the IPD bill.']);
+                }
+                if ($discount > $worth + 0.004) {
+                    throw ValidationException::withMessages([$field => "The discount on {$name} cannot be more than its charge."]);
+                }
+                DiscountWhy::need($bill, $data);
+
+                return $discount;
+            };
+
             foreach (LabPackage::with('tests.parameters')->whereIn('id', $data['package_ids'] ?? [])->orderBy('name')->get() as $package) {
                 foreach ($package->tests as $test) {
                     if (! isset($added[$test->id])) { // once, even when two packages both have it
                         $addTest($test, $package->name, 0);
                     }
                 }
-                $bill->addLine($package->name.' (package)', $package->price);
+                $bill->addLine($package->name.' (package)', $package->price, 1, 0, null, $off('package_discounts', $package->id, $package->name, (float) $package->price));
             }
 
             foreach (LabTest::with('parameters')->whereIn('id', $data['test_ids'] ?? [])->orderBy('print_order')->orderBy('name')->get() as $test) {
@@ -523,7 +546,7 @@ class LabController extends Controller
                     $addTest($test, null, $test->price);
                 }
                 if ($more > 0) {
-                    $bill->addLine($test->name, $test->price, $more);
+                    $bill->addLine($test->name, $test->price, $more, 0, null, $off('test_discounts', $test->id, $test->name, (float) $test->price * $more));
                 }
             }
 
