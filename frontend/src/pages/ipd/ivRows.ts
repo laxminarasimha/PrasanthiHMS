@@ -115,12 +115,13 @@ export function startChoiceLabel(c: StartCell, nowMs: number, today: string, nou
   const on = c.day === today ? '' : ` of ${shortDate(c.day)}`
   const state = stateAt(c.cell, nowMs)
   const early = noun === 'bottle' ? 'started early' : 'given early'
-  if (state === 'upcoming') return `The ${time}${on} ${noun}, ${early} (${time} is then done)`
-  if (state === 'done') return noun === 'bottle' ? `Another bottle for the ${time}${on} time (a replacement, or a second line)` : `Another dose for the ${time}${on} time (a second dose)`
-  if (state === 'not_given') return `The ${time}${on} ${noun} (recorded as not given)`
-  if (state === 'overdue') return `The ${time}${on} ${noun} (overdue)`
-  if (state === 'covered') return `The ${time}${on} ${noun} (not asked: ${c.cell.running ? 'a bottle was running' : 'covered by a nearby dose'})`
-  return `The ${time}${on} ${noun}`
+  const the = `The ${time} ${noun}${on}`
+  if (state === 'upcoming') return `${the}, ${early} (${time} is then done)`
+  if (state === 'done') return noun === 'bottle' ? `Another bottle for the ${time} time${on} (a replacement, or a second line)` : `Another dose for the ${time} time${on} (a second dose)`
+  if (state === 'not_given') return `${the} (recorded as not given)`
+  if (state === 'overdue') return `${the} (overdue)`
+  if (state === 'covered') return `${the} (not asked: ${c.cell.running ? 'a bottle was running' : 'covered by a nearby dose'})`
+  return the
 }
 
 /** The order's dose, when it is plainly a volume ("500 ml"): offered as a chip at Finished, never filled in. */

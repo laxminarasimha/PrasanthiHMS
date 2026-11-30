@@ -201,10 +201,15 @@ export function findDose(mar: Mar | null | undefined, id: number): MarDose | nul
   return null
 }
 
-/** "The 6:05 AM bottle is still recorded as running: check it, …", for a later time of the order that is asked. */
+/**
+ * "The 6:05 AM bottle is still recorded as running: check it, …", for a later time of the order that is asked (A3); a
+ * bottle of another day is named by when it was started ("The bottle started yesterday 6:05 AM is …").
+ */
 export function openBottleLine(cell: MarCell, day: string): string | null {
   if (!cell.open_bottle) return null
-  return `The ${whenAt(cell.open_bottle.at, day)} bottle is still recorded as running: check it, record Finished, or record this bottle if a second line runs.`
+  const at = cell.open_bottle.at
+  const which = at.slice(0, 10) === day ? `The ${clock(at)} bottle` : `The bottle started ${whenAt(at, day)}`
+  return `${which} is still recorded as running: check it, record Finished, or record this bottle if a second line runs.`
 }
 
 /**
