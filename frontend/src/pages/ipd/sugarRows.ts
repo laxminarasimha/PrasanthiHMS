@@ -140,8 +140,14 @@ export const fromSummary = (changedAt: string | null | undefined, by: string | n
 export const NOT_NEEDED = 'Not needed (sugar in range)'
 
 /**
- * Whether an order's dose is decided at each time, or given as needed: the only ones "Not needed (sugar in range)" is
- * offered for. Never a fixed dose, whose hold for a low sugar is "Doctor said hold", with the reading in the note.
+ * Whether an order is an insulin whose dose is decided at each time, or one given as needed: the only ones "Not needed
+ * (sugar in range)" is offered for (T22). An older order decided at each time with the insulin mark left empty keeps it
+ * (the owner's answer 6); one the doctor marked not insulin (heparin by APTT) never has it, and an as-needed order only
+ * when marked insulin. Never a fixed dose, whose hold for a low sugar is "Doctor said hold", with the reading in the note.
  */
-export const mayBeNotNeeded = (o: Pick<MarOrder, 'dose_each_time' | 'timing'> | null | undefined, chart?: Pick<ChartOrder, 'dose_each_time' | 'prn' | 'stat'> | null) =>
-  Boolean(o ? o.dose_each_time || o.timing === 'prn' : chart && (chart.dose_each_time === true || (chart.prn === true && chart.stat !== true)))
+export const mayBeNotNeeded = (o: Pick<MarOrder, 'dose_each_time' | 'timing' | 'insulin'> | null | undefined, chart?: Pick<ChartOrder, 'dose_each_time' | 'prn' | 'stat' | 'insulin'> | null) =>
+  Boolean(
+    o
+      ? (o.dose_each_time && o.insulin !== false) || (o.timing === 'prn' && o.insulin === true)
+      : chart && ((chart.dose_each_time === true && chart.insulin !== false) || (chart.prn === true && chart.stat !== true && chart.insulin === true)),
+  )

@@ -197,11 +197,37 @@ class IpdSugarRoundTest extends TestCase
         $this->assertSame(['held', 'Not needed (sugar in range)'], [AdmissionDose::value('status'), AdmissionDose::value('remarks')]);
 
         $this->travelTo('2026-11-29 21:40');
-        $refused = 'Not needed (sugar in range) is for a dose decided at each time, or one given as needed. A fixed dose held for a low sugar is "Doctor said hold", with the reading in the note.';
+        $refused = 'Not needed (sugar in range) is for an insulin whose dose is decided at each time, or one given as needed. A fixed dose held for a low sugar is "Doctor said hold", with the reading in the note.';
         $this->round(['blood_sugar' => 92, 'insulin' => ['order_id' => $fixed, 'status' => 'held', 'remarks' => 'Not needed (sugar in range)', 'slot' => '22:00', 'slot_on' => '2026-11-29']])->assertStatus(422)->assertJsonValidationErrors(['insulin.remarks' => $refused]);
         // Nor on the medicine chart.
         $this->postJson("{$this->url}/orders/{$fixed}/doses", ['status' => 'held', 'remarks' => 'Not needed (sugar in range)', 'slot' => '22:00', 'slot_on' => '2026-11-29'])->assertStatus(422)->assertJsonPath('errors.remarks.0', $refused);
         $this->round(['blood_sugar' => 92, 'notes' => 'Sample: GRBS 92, held as the doctor said', 'insulin' => ['order_id' => $fixed, 'status' => 'held', 'remarks' => 'Doctor said hold', 'slot' => '22:00', 'slot_on' => '2026-11-29']])->assertCreated();
+    }
+
+    public function test_not_needed_is_never_for_a_medicine_the_doctor_marked_not_insulin_nor_an_as_needed_one_not_marked_insulin(): void
+    {
+        $this->travelTo('2026-11-28 20:00');
+        // Heparin by APTT: written as a dose decided at each time, the doctor marking it not insulin.
+        $heparin = $this->write(['title' => 'Inj Sample heparin', 'frequency' => 'BD', 'slots' => ['06:00', '18:00'], 'prn' => false, 'stat' => false, 'dose_each_time' => true, 'insulin' => false]);
+        // As needed: one marked not insulin, and one written before the mark at a fixed dose.
+        $ondansetron = $this->write(['title' => 'Inj Sample ondansetron', 'dose' => '4 mg', 'route' => 'IV', 'frequency' => 'SOS', 'prn' => true, 'slots' => [], 'insulin' => false]);
+        $olderSos = AdmissionOrder::create(['admission_id' => $this->case->id, 'kind' => 'medicine', 'title' => 'Inj Sample older actrapid', 'dose' => '6 units', 'route' => 'SC', 'frequency' => 'SOS', 'prn' => true, 'slots' => [], 'started_at' => '2026-11-28 09:00', 'ordered_by' => $this->doctor->id]);
+        // Kept: an older scale with the mark left empty (the owner's answer 6), and an as-needed insulin.
+        $olderScale = AdmissionOrder::create(['admission_id' => $this->case->id, 'kind' => 'medicine', 'title' => 'Inj Sample older scale', 'route' => 'SC', 'frequency' => 'BD', 'slots' => ['06:00', '18:00'], 'prn' => false, 'stat' => false, 'dose_each_time' => true, 'started_at' => '2026-11-28 09:00', 'ordered_by' => $this->doctor->id]);
+        $aspart = $this->write(['title' => 'Inj Sample aspart', 'dose' => '6 units', 'frequency' => 'SOS', 'prn' => true, 'slots' => [], 'insulin' => true]);
+
+        $this->travelTo('2026-11-29 06:10');
+        $notNeeded = ['status' => 'held', 'remarks' => 'Not needed (sugar in range)'];
+        $refused = 'Not needed (sugar in range) is for an insulin whose dose is decided at each time, or one given as needed. A fixed dose held for a low sugar is "Doctor said hold", with the reading in the note.';
+        $this->postJson("{$this->url}/orders/{$heparin}/doses", $notNeeded + ['slot' => '06:00', 'slot_on' => '2026-11-29'])->assertStatus(422)->assertJsonPath('errors.remarks.0', $refused);
+        $this->round(['blood_sugar' => 132, 'insulin' => ['order_id' => $heparin, 'slot' => '06:00', 'slot_on' => '2026-11-29'] + $notNeeded])->assertStatus(422)->assertJsonValidationErrors(['insulin.remarks' => $refused]);
+        $this->postJson("{$this->url}/orders/{$ondansetron}/doses", $notNeeded + ['slot' => 'PRN'])->assertStatus(422)->assertJsonPath('errors.remarks.0', $refused);
+        $this->postJson("{$this->url}/orders/{$olderSos->id}/doses", $notNeeded + ['slot' => 'PRN'])->assertStatus(422)->assertJsonPath('errors.remarks.0', $refused);
+        $this->assertSame([0, 0], [AdmissionDose::count(), AdmissionVital::count()]);
+
+        $this->postJson("{$this->url}/orders/{$olderScale->id}/doses", $notNeeded + ['slot' => '06:00', 'slot_on' => '2026-11-29'])->assertCreated();
+        $this->round(['blood_sugar' => 132, 'insulin' => ['order_id' => $aspart, 'slot' => 'PRN'] + $notNeeded])->assertCreated();
+        $this->assertSame([$olderScale->id, $aspart], AdmissionDose::orderBy('id')->pluck('admission_order_id')->all());
     }
 
     public function test_no_drip_is_started_from_a_sugar_round_and_the_system_never_fills_an_amount(): void

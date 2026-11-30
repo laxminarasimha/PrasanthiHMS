@@ -159,16 +159,26 @@ describe('the orders a sugar round offers (owner answer 6, A14, A15)', () => {
     expect([ids.indexOf(4), ids.indexOf(5), ids.indexOf(8)]).toEqual([-1, -1, -1])
   })
 
-  it('offers "Not needed (sugar in range)" only for a dose decided at each time, or one given as needed: never for a fixed dose', () => {
+  it('offers "Not needed (sugar in range)" only for an insulin whose dose is decided at each time, or one given as needed: never for a fixed dose (T22)', () => {
     expect(NOT_NEEDED).toBe('Not needed (sugar in range)')
+    expect(mayBeNotNeeded({ dose_each_time: true, timing: 'times', insulin: true })).toBe(true)
+    // An older order decided at each time, the insulin mark left empty, keeps it (the owner's answer 6).
+    expect(mayBeNotNeeded({ dose_each_time: true, timing: 'times', insulin: null })).toBe(true)
     expect(mayBeNotNeeded({ dose_each_time: true, timing: 'times' })).toBe(true)
-    expect(mayBeNotNeeded({ dose_each_time: false, timing: 'prn' })).toBe(true)
-    expect(mayBeNotNeeded({ dose_each_time: false, timing: 'times' })).toBe(false)
-    expect(mayBeNotNeeded({ dose_each_time: false, timing: 'stat' })).toBe(false)
+    // Heparin by APTT: decided at each time, and marked not insulin by the doctor.
+    expect(mayBeNotNeeded({ dose_each_time: true, timing: 'times', insulin: false })).toBe(false)
+    // As needed: only one marked insulin.
+    expect(mayBeNotNeeded({ dose_each_time: false, timing: 'prn', insulin: true })).toBe(true)
+    expect(mayBeNotNeeded({ dose_each_time: false, timing: 'prn', insulin: false })).toBe(false)
+    expect(mayBeNotNeeded({ dose_each_time: false, timing: 'prn', insulin: null })).toBe(false)
+    expect(mayBeNotNeeded({ dose_each_time: false, timing: 'times', insulin: true })).toBe(false)
+    expect(mayBeNotNeeded({ dose_each_time: false, timing: 'stat', insulin: true })).toBe(false)
     // With no medicine chart, from the order itself; a STAT written "as needed" is still a STAT.
-    expect(mayBeNotNeeded(null, { dose_each_time: true, prn: null, stat: null })).toBe(true)
-    expect(mayBeNotNeeded(null, { dose_each_time: false, prn: true, stat: null })).toBe(true)
-    expect(mayBeNotNeeded(null, { dose_each_time: false, prn: true, stat: true })).toBe(false)
+    expect(mayBeNotNeeded(null, { dose_each_time: true, prn: null, stat: null, insulin: null })).toBe(true)
+    expect(mayBeNotNeeded(null, { dose_each_time: true, prn: null, stat: null, insulin: false })).toBe(false)
+    expect(mayBeNotNeeded(null, { dose_each_time: false, prn: true, stat: null, insulin: true })).toBe(true)
+    expect(mayBeNotNeeded(null, { dose_each_time: false, prn: true, stat: null, insulin: null })).toBe(false)
+    expect(mayBeNotNeeded(null, { dose_each_time: false, prn: true, stat: true, insulin: true })).toBe(false)
     expect(mayBeNotNeeded(null, null)).toBe(false)
   })
 })
