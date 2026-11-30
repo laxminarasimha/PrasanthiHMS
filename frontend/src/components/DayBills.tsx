@@ -39,8 +39,15 @@ type Props = {
   onChange: () => void
   /** Opens one bill by itself: to discount it, refund it or change its lines. */
   onOpenBill: (billId: number) => void
-  /** Goes on to add services or lab tests for this patient. */
-  onAdd: () => void
+  /** Goes on to add services or lab tests for this patient. Not needed as a part: the adding is beside it. */
+  onAdd?: () => void
+  /**
+   * "part" draws the bills alone, with no window around them: in the patient's window they sit beside the box that
+   * adds services and tests, as the day's summary with its one payment.
+   */
+  as?: 'popup' | 'part'
+  /** A number that changes when something was added beside this, so the bills are read again. */
+  refresh?: number
 }
 
 const KIND: Record<BillKind, string> = { appointment: 'Consultation and services', lab: 'Lab tests', other: 'Other services' }
@@ -49,7 +56,7 @@ const KIND: Record<BillKind, string> = { appointment: 'Consultation and services
  * Everything billed to one patient on one day, in one window: the consultation, each lot of lab tests and any
  * other services, with what each came to and what is still owed. One payment settles all of it.
  */
-export function DayBills({ patient, date, onClose, onChange, onOpenBill, onAdd }: Props) {
+export function DayBills({ patient, date, onClose, onChange, onOpenBill, onAdd, as = 'popup', refresh = 0 }: Props) {
   const prefs = useBillingPreferences()
   const [day, setDay] = useState<Day | null>(null)
   const [error, setError] = useState('')
@@ -75,7 +82,7 @@ export function DayBills({ patient, date, onClose, onChange, onOpenBill, onAdd }
   )
   useEffect(() => {
     void load()
-  }, [load])
+  }, [load, refresh])
 
   const owing = day?.bills.filter((b) => b.due > 0) ?? []
   const live = day?.bills.filter((b) => !b.cancelled_at) ?? []
@@ -98,35 +105,13 @@ export function DayBills({ patient, date, onClose, onChange, onOpenBill, onAdd }
     }
   }
 
-  return (
-    // Read from the top: the payment box at the foot does not take the keyboard on opening.
-    <Popup
-      size="wide"
-      focus="window"
-      onClose={onClose}
-      title={
-        <>
-          Bills for{' '}
-          <PatientLink id={patient.id} bills>
-            {patient.name}
-          </PatientLink>
-        </>
-      }
-      sub={`${patient.uhid} · ${longDate(date)}${day ? ` · ${live.length} ${live.length === 1 ? 'bill' : 'bills'}` : ''}`}
-      actions={
-        <>
-          <button type="button" className="btn primary" onClick={onAdd}>
-            + Add services or lab tests
-          </button>
-          {live.length > 0 && (
-            <a className="btn" href={`/front-desk/patients/${patient.id}/bills/${date}/print`} target="_blank" rel="noreferrer" title="One sheet with all of today's bills for this patient">
-              {live.length === 1 ? 'Print this bill' : `Print all ${live.length} bills`}
-            </a>
-          )}
-        </>
-      }
-    >
-
+  const printAll = live.length > 0 && (
+    <a className="btn" href={`/front-desk/patients/${patient.id}/bills/${date}/print`} target="_blank" rel="noreferrer" title="One sheet with all of today's bills for this patient">
+      {live.length === 1 ? 'Print this bill' : `Print all ${live.length} bills`}
+    </a>
+  )
+  const body = (
+    <>
       {!day && !error && <p className="loading">Loading the bills…</p>}
       {day && (
         <>
@@ -223,6 +208,47 @@ export function DayBills({ patient, date, onClose, onChange, onOpenBill, onAdd }
         </>
       )}
       {!day && error && <div className="form-error">{error}</div>}
+    </>
+  )
+
+  if (as === 'part') {
+    return (
+      <div className="day-part">
+        <div className="day-part-head">
+          <h3>Bills of {longDate(date)}</h3>
+          {printAll}
+        </div>
+        {body}
+      </div>
+    )
+  }
+  return (
+    // Read from the top: the payment box at the foot does not take the keyboard on opening.
+    <Popup
+      size="wide"
+      focus="window"
+      onClose={onClose}
+      title={
+        <>
+          Bills for{' '}
+          <PatientLink id={patient.id} bills>
+            {patient.name}
+          </PatientLink>
+        </>
+      }
+      sub={`${patient.uhid} · ${longDate(date)}${day ? ` · ${live.length} ${live.length === 1 ? 'bill' : 'bills'}` : ''}`}
+      actions={
+        <>
+          {onAdd && (
+            <button type="button" className="btn primary" onClick={onAdd}>
+              + Add services or lab tests
+            </button>
+          )}
+          {printAll}
+        </>
+      }
+    >
+      {body}
     </Popup>
   )
 }

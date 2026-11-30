@@ -157,6 +157,66 @@ test.describe('at 660px wide', () => {
   }
 })
 
+test.describe('the patient’s window at the front desk', () => {
+  const tabOf = (page: Page, name: string) => page.getByRole('tab', { name, exact: true })
+
+  test('opens from the name on a laptop: the bill beside the day’s bills, and a tab for each of the patient’s lists', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await open(page, '/front-desk', 'Sample Lakshmi Devi')
+    await page.getByRole('button', { name: 'Sample Lakshmi Devi' }).click()
+    const box = page.getByRole('dialog', { name: 'Sample Lakshmi Devi' })
+    await expect(box.getByText('B000033', { exact: true })).toBeVisible()
+    await expect(box.getByRole('button', { name: 'Collect payment' })).toBeVisible()
+    // Adding to the bill and the day's bills sit side by side.
+    const [left, right] = [await box.locator('.work-part').boundingBox(), await box.locator('.day-part').boundingBox()]
+    expect((right?.x ?? 0) - (left?.x ?? 0)).toBeGreaterThan(300)
+    expect(await cutOff(page)).toEqual([])
+    await expect(page).toHaveScreenshot('patient-window-1280.png')
+
+    await tabOf(page, 'Bills').click()
+    await expect(box.getByText('B000020')).toBeVisible()
+    await tabOf(page, 'Payments').click()
+    await expect(box.getByText('UPI 1234')).toBeVisible()
+    await tabOf(page, 'Visits').click()
+    await expect(box.getByText('Sample viral fever')).toBeVisible()
+    await tabOf(page, 'Lab').click()
+    await expect(box.getByText('L000041')).toBeVisible()
+    await tabOf(page, 'Profile').click()
+    await expect(box.getByText('Penicillin')).toBeVisible()
+    expect(await cutOff(page)).toEqual([])
+    await page.keyboard.press('Escape')
+    await expect(box).toBeHidden()
+  })
+
+  test('fits a 660px window: the tabs stay in reach and the two parts stack', async ({ page }) => {
+    await page.setViewportSize(NARROW)
+    await open(page, '/front-desk', 'Sample Lakshmi Devi')
+    await page.getByRole('button', { name: 'Sample Lakshmi Devi' }).click()
+    const box = page.getByRole('dialog', { name: 'Sample Lakshmi Devi' })
+    await expect(box.getByText('B000033', { exact: true })).toBeVisible()
+    const [left, right] = [await box.locator('.work-part').boundingBox(), await box.locator('.day-part').boundingBox()]
+    expect(right?.y ?? 0).toBeGreaterThan((left?.y ?? 0) + 40)
+    expect(await cutOff(page)).toEqual([])
+    await tabOf(page, 'Profile').click()
+    await expect(box.getByText('Penicillin')).toBeVisible()
+    await expect(page).toHaveScreenshot('patient-window-660.png')
+  })
+
+  test('the lab tests link shows how far the lab has got, and the time opens the appointment', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await open(page, '/front-desk', 'Sample Lakshmi Devi')
+    await page.getByRole('button', { name: '3 lab tests' }).click()
+    const lab = page.getByRole('dialog', { name: 'Lab tests for Sample Lakshmi Devi' })
+    await expect(lab.getByText('Results to enter')).toBeVisible()
+    await expect(lab.getByText('1 of 3 ready')).toBeVisible()
+    expect(await cutOff(page)).toEqual([])
+    await expect(page).toHaveScreenshot('lab-tests-window-1280.png')
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '10:15 AM' }).click()
+    await expect(page.getByRole('dialog', { name: 'Edit appointment' })).toBeVisible()
+  })
+})
+
 test.describe('on laptops', () => {
   for (const width of [1024, 1280, 1366, 1440]) {
     test(`at ${width}px nothing is cut off on the front desk, doctor, lab and inventory screens`, async ({ page }) => {

@@ -5,12 +5,21 @@ const PHONE = '(max-width: 768px)'
 
 /** Whether the screen is as narrow as a phone or a small tablet right now. */
 export function usePhone(): boolean {
-  const [phone, setPhone] = useState(() => window.matchMedia(PHONE).matches)
+  return useScreen(PHONE)
+}
+
+/** The browser's own check of a media query; none where there is no screen to measure (the tests' pretend browser). */
+const watch = (media: string) => (typeof window.matchMedia === 'function' ? window.matchMedia(media) : null)
+
+/** Whether the screen matches a media query right now, e.g. '(min-width: 1100px)'. */
+export function useScreen(media: string): boolean {
+  const [matches, setMatches] = useState(() => watch(media)?.matches ?? false)
   useEffect(() => {
-    const query = window.matchMedia(PHONE)
-    const changed = () => setPhone(query.matches)
+    const query = watch(media)
+    if (!query) return
+    const changed = () => setMatches(query.matches)
     query.addEventListener('change', changed)
     return () => query.removeEventListener('change', changed)
-  }, [])
-  return phone
+  }, [media])
+  return matches
 }

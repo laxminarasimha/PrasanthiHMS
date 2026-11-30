@@ -6,8 +6,11 @@ type Props = {
   /**
    * "panel" beside a list the work is read from (all bills, the lab's day); "popup" over the page, where the work was
    * opened from a window and the person should stay in one (the front desk's bills of the day, the calendar).
+   *
+   * "part" draws the contents alone, with no heading or frame: the work is one part of a larger window that has its
+   * own heading (the patient's window, where adding to the bill sits beside the day's bills).
    */
-  as: 'panel' | 'popup'
+  as: 'panel' | 'popup' | 'part'
   title: ReactNode
   sub?: ReactNode
   /** Buttons beside Close in the heading, such as Print. */
@@ -20,6 +23,7 @@ type Props = {
 
 /** The frame around a longer piece of work, such as a bill: the same heading and contents, as a side panel or as a window. */
 export function WorkFrame({ as, title, sub, actions, focus, onClose, children }: Props) {
+  if (as === 'part') return <div className="work-part">{children}</div>
   if (as === 'popup') {
     return (
       <Popup size="wide" title={title} sub={sub} actions={actions} focus={focus} onClose={onClose}>

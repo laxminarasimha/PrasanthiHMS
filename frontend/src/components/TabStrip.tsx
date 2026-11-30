@@ -7,7 +7,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
  * off under a faint fade). The arrows are only for the eye and the pointer: every tab is a link the keyboard reaches,
  * and the row scrolls to it by itself.
  */
-export function TabStrip({ label, children }: { label?: string; children: ReactNode }) {
+export function TabStrip({ label, children, extra }: { label?: string; children: ReactNode; /** Small tools of the page, shown at the row's right end where a wide screen leaves it empty. */ extra?: ReactNode }) {
   const row = useRef<HTMLElement>(null)
   const [more, setMore] = useState({ before: false, after: false })
   useLayoutEffect(() => {
@@ -41,6 +41,7 @@ export function TabStrip({ label, children }: { label?: string; children: ReactN
       <nav ref={row} className="subnav" aria-label={label}>
         {children}
       </nav>
+      {extra && <div className="strip-extra">{extra}</div>}
       {more.before && (
         <button type="button" className="strip-arrow before" aria-hidden="true" tabIndex={-1} title="Earlier tabs" onClick={() => move(-1)}>
           <span>‹</span>

@@ -12,6 +12,8 @@ type Props = {
   onSubmit?: (e: FormEvent) => void
   /** "slim" for a short form (a reason, a date), "wide" for a long one or one with a list in it. */
   size?: 'slim' | 'wide'
+  /** A name for a window with a look of its own, such as the patient's window with its band of tabs ("patient-window"). */
+  kind?: string
   children: ReactNode
   /** The buttons along the foot. */
   foot?: ReactNode
@@ -58,7 +60,7 @@ type Props = {
  *
  * A longer piece of work done beside a list (a bill, a registration) stays in a side panel (sidePanel.ts).
  */
-export function Popup({ title, sub, onClose, onSubmit, size, children, foot, actions, focus, noClose, alert, describedBy, busy, unsaved }: Props) {
+export function Popup({ title, sub, onClose, onSubmit, size, kind, children, foot, actions, focus, noClose, alert, describedBy, busy, unsaved }: Props) {
   const box = useRef<HTMLDivElement & HTMLFormElement>(null)
   const titleId = useId()
   const typed = useRef(false)
@@ -133,7 +135,7 @@ export function Popup({ title, sub, onClose, onSubmit, size, children, foot, act
       {foot && <div className="panel-foot row end wrap">{foot}</div>}
     </>
   )
-  const cls = `modal popup ${size ?? ''}${nudge ? ' nudge' : ''}`
+  const cls = `modal popup ${size ?? ''}${kind ? ` ${kind}` : ''}${nudge ? ' nudge' : ''}`
   const common = {
     className: cls,
     role: alert ? 'alertdialog' : 'dialog',
