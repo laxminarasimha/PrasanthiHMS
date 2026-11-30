@@ -15,8 +15,13 @@ const put = vi.fn()
 const del = vi.fn()
 vi.mock('../../api', () => ({
   api: { get: (...args: unknown[]) => get(...args), post: (...args: unknown[]) => post(...args), delete: (...args: unknown[]) => del(...args), put: (...args: unknown[]) => put(...args) },
+  // As the real one: the first message of each field; for a write with no reply at all, its own words.
   fieldErrors: (err: { response?: { data?: { errors?: Record<string, string[]>; message?: string } } }) =>
-    err.response?.data?.errors ? Object.fromEntries(Object.entries(err.response.data.errors).map(([k, v]) => [k, v[0]])) : { _: err.response?.data?.message ?? 'Something went wrong. Please try again.' },
+    err.response?.data?.errors
+      ? Object.fromEntries(Object.entries(err.response.data.errors).map(([k, v]) => [k, v[0]]))
+      : !err.response
+        ? { _: 'No reply came back from the server, so this may or may not have been saved. Check the internet connection, then look whether it is there before entering it again.' }
+        : { _: err.response.data?.message ?? 'Something went wrong. Please try again.' },
   shownOnScreen: { shownOnScreen: true },
 }))
 
@@ -227,10 +232,56 @@ describe('the sugar round: the reading', () => {
     answer = sheet([saved])
     post.mockRejectedValue({ message: 'Network Error' })
     fireEvent.click(within(await form()).getByRole('button', { name: 'Save the reading' }))
-    expect(await screen.findByText(/ Check the list below before saving again\.$/)).toBeTruthy()
+    // One instruction, in place of the server's own "look whether it is there" (W11).
+    const said = await within(await form()).findByRole('alert')
+    expect(said.textContent).toBe('No reply came back, so this reading may or may not be saved: check the list below before saving again.')
     await waitFor(() => expect(looks()).toBe(2))
     expect(await within(screen.getByRole('table')).findByText('286')).toBeTruthy()
     expect((within(await form()).getByLabelText('GRBS (mg/dL)') as HTMLInputElement).value).toBe('286')
+  })
+
+  it('says the same once when the server failed on a reading', async () => {
+    show()
+    await typeGrbs('286')
+    post.mockRejectedValueOnce({ response: { status: 500, data: { message: 'Server Error' } } })
+    fireEvent.click(within(await form()).getByRole('button', { name: 'Save the reading' }))
+    expect((await within(await form()).findByRole('alert')).textContent).toBe('The server failed, so this reading may or may not be saved: check the list below before saving again.')
+  })
+
+  it('never offers the reading alone after an insulin sent with it got no reply: it says to check the list, read again once the window closes (W11)', async () => {
+    const saved: SugarRow = {
+      at: '2026-11-29 06:00',
+      vital_id: 9,
+      grbs: 286,
+      grbs_mark: null,
+      urine_sugar: null,
+      urine_ketones: null,
+      by: A,
+      insulin: [{ dose_id: 51, order_id: 1, title: 'Inj Sample actrapid', group: 'insulin', dose_given: '6 units', dose: null, route: 'SC', status: 'given', remarks: null, given_by: A, at: '2026-11-29 06:00', removable: true }],
+      removable: false,
+    }
+    let answer = sheet([])
+    show(chartOf(), () => Promise.resolve({ data: answer }))
+    const looks = () => get.mock.calls.filter((c) => c[0] === SUGAR).length
+    await waitFor(() => expect(looks()).toBe(1))
+    await typeGrbs('286')
+    fireEvent.click(within(await form()).getByRole('button', { name: 'Inj Sample actrapid' }))
+    fireEvent.click(inDialog('Given now'))
+    fireEvent.change(within(dialog()).getByLabelText(/Amount given/), { target: { value: '6' } })
+    fireEvent.click(inDialog('units'))
+    // The round went in; the reply was lost on the way back.
+    answer = sheet([saved])
+    post.mockRejectedValueOnce({ message: 'Network Error' })
+    fireEvent.click(inDialog('Record as given now'))
+    expect(await within(dialog()).findByText('No reply came back, so this dose and its reading may or may not be saved: check the Sugar part’s list before saving again.')).toBeTruthy()
+    expect(within(dialog()).queryByRole('button', { name: 'Save the reading only' })).toBeNull()
+    expect(looks()).toBe(1)
+    // Closed: the list, not read while the window was open, is read again, and says whether it went in.
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Close without saving?' })).getByRole('button', { name: 'Close without saving' }))
+    await waitFor(() => expect(looks()).toBe(2))
+    expect(await within(screen.getByRole('table')).findByText('286')).toBeTruthy()
+    expect(post).toHaveBeenCalledTimes(1)
   })
 
   it('asks before a typed reading is lost on leaving the part', async () => {
@@ -413,6 +464,29 @@ describe('the diabetic part around the round', () => {
     expect(screen.queryByText(/5 ml\/hr since yesterday/)).toBeNull()
   })
 
+  it('follows the chart its own rate change answered in the same minute as the log’s last look, also when the log cannot be read again (W2)', async () => {
+    let looks = 0
+    show(chartOf(), () => {
+      looks += 1
+      return looks === 1 ? Promise.resolve({ data: { ...sheet(), running: [running()] } }) : Promise.reject({ response: undefined })
+    })
+    expect(await screen.findByText('Insulin infusion running · 5 ml/hr since yesterday 10:00 PM, Sample Nurse A')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Change the drip’s rate…' }))
+    fireEvent.change(within(dialog()).getByLabelText(/New rate/), { target: { value: '3' } })
+    fireEvent.click(inDialog('ml/hr'))
+    // Answered at 6:00 too, the minute of the log's last look: the rate is now 3 ml/hr.
+    const changed = chartOf()
+    const rates = [{ id: 1, admission_dose_id: 80, changed_at: '2026-11-29 06:00', rate: '3 ml/hr', changed_by: 9, changer: A }]
+    changed.orders = changed.orders.map((o) => (o.id === 6 ? { ...o, doses: [{ ...dripDose, rates }] } : o))
+    post.mockResolvedValue({ data: changed })
+    fireEvent.click(inDialog('Record the new rate'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // The log is read again after the write, and that read fails: the older look of the same minute stays the log's.
+    await waitFor(() => expect(looks).toBe(2))
+    expect(await screen.findByText('Insulin infusion running · 3 ml/hr since 6:00 AM, Sample Nurse A')).toBeTruthy()
+    expect(screen.queryByText(/5 ml\/hr since yesterday/)).toBeNull()
+  })
+
   it('says a drip whose order was stopped is to be taken down, and offers Finished, never a rate change (W4, A4)', async () => {
     const chart = chartOf()
     chart.orders = chart.orders.map((o) => (o.id === 6 ? { ...o, stopped_at: '2026-11-29 03:10', stopper: DR } : o))
@@ -434,6 +508,27 @@ describe('the diabetic part around the round', () => {
     expect(await screen.findByText('Order stopped 6:01 AM by Dr Sample Rao: take it down, then record Finished')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Change the drip’s rate…' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Finished…' })).toBeTruthy()
+  })
+
+  it('reads the whole chart before Finished’s window of a drip stopped as only the log’s look knows: the window says so, and offers no next bottle (W4)', async () => {
+    let answer: SugarSheet = { ...sheet(), running: [running()] }
+    show(chartOf(), () => Promise.resolve({ data: answer }))
+    expect(await screen.findByRole('button', { name: 'Change the drip’s rate…' })).toBeTruthy()
+    answer = { ...sheet(), now: '2026-11-29 06:02', running: [running({ stopped_at: '2026-11-29 06:01', stopped_by: DR })] }
+    look()
+    const finished = await screen.findByRole('button', { name: 'Finished…' })
+    // The server now: the drip's order stopped at 6:01 on the doctor's phone; the chart on screen was read before.
+    const stop = { stopped_at: '2026-11-29 06:01', stopper: DR }
+    const now = chartOf(mar('2026-11-29 06:02', ORDERS.map((o) => (o.id === 6 ? { ...o, ...stop } : o))))
+    now.orders = now.orders.map((o) => (o.id === 6 ? { ...o, ...stop } : o))
+    serve(now, answer)
+    get.mockClear()
+    fireEvent.click(finished)
+    await waitFor(() => expect(get).toHaveBeenCalledWith(URL, { shownOnScreen: true }))
+    const window = await screen.findByRole('dialog')
+    expect(await within(window).findByText('Order stopped 6:01 AM by Dr Sample Rao')).toBeTruthy()
+    expect(within(window).queryByRole('checkbox', { name: /And start the next bottle now/ })).toBeNull()
+    expect(within(window).getByRole('button', { name: 'Record Finished' })).toBeTruthy()
   })
 
   it('reads the chart before opening a drip the log shows and the chart does not hold yet, so its window finds it (W2)', async () => {

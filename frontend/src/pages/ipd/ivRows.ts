@@ -244,7 +244,8 @@ export const rateEntryLine = (r: Pick<RateEntry, 'rate' | 'at'>, day: string) =>
  * A bottle as the window shows and ends it: from the medicine chart's entry when the chart holds its day, or from the
  * IV sheet's row (each says what this login may do with it, as the server worked it out), else from the chart's own
  * list of doses, which says nothing of that: its end is then not offered to be taken back, and it is offered to the
- * intake only while the stay is open (the server says no to anything else).
+ * intake only while the stay is open (the server says no to anything else). From the sheet's row first (`rowFirst`)
+ * when the IV part's list is the sheet's, newer than the chart.
  */
 export type Bottle = {
   id: number
@@ -276,8 +277,26 @@ export function takeBackQuestion(b: { volume_ml: number | null; end_takes_intake
   }
 }
 
-export function bottleFrom(orders: ChartOrder[], mar: Mar | null | undefined, doseId: number, rows: InfusionRow[] = [], open = true): Bottle | null {
+export function bottleFrom(orders: ChartOrder[], mar: Mar | null | undefined, doseId: number, rows: InfusionRow[] = [], open = true, rowFirst = false): Bottle | null {
   const order = orders.find((o) => o.doses.some((d) => d.id === doseId))
+  const row = rows.find((r) => r.dose_id === doseId)
+  const fromRow = (r: InfusionRow): Bottle => ({
+    id: r.dose_id,
+    orderId: r.order_id,
+    given_at: r.started_at,
+    giver: r.started_by,
+    rate: r.rate,
+    rates: r.rates.map((x) => ({ id: x.id, at: x.at, rate: x.rate, by: x.by, removable: x.removable })),
+    ended_at: r.ended_at,
+    ender: r.ended_by,
+    volume_ml: r.volume_ml,
+    intake_id: r.intake_id,
+    end_removable: r.end_removable,
+    end_takes_intake: Boolean(r.end_removable && r.end_takes_intake),
+    intake_addable: r.intake_addable,
+  })
+  // The IV sheet's look is newer than the chart (its running list is the log's): the bottle as its row has it (W5).
+  if (row && rowFirst) return fromRow(row)
   const entry = findDose(mar, doseId)
   if (entry && entry.ended_at !== undefined) {
     return {
@@ -296,24 +315,7 @@ export function bottleFrom(orders: ChartOrder[], mar: Mar | null | undefined, do
       intake_addable: Boolean(entry.intake_addable),
     }
   }
-  const row = rows.find((r) => r.dose_id === doseId)
-  if (row) {
-    return {
-      id: row.dose_id,
-      orderId: row.order_id,
-      given_at: row.started_at,
-      giver: row.started_by,
-      rate: row.rate,
-      rates: row.rates.map((r) => ({ id: r.id, at: r.at, rate: r.rate, by: r.by, removable: r.removable })),
-      ended_at: row.ended_at,
-      ender: row.ended_by,
-      volume_ml: row.volume_ml,
-      intake_id: row.intake_id,
-      end_removable: row.end_removable,
-      end_takes_intake: Boolean(row.end_removable && row.end_takes_intake),
-      intake_addable: row.intake_addable,
-    }
-  }
+  if (row) return fromRow(row)
   const d = order?.doses.find((x) => x.id === doseId)
   if (!order || !d) return null
   return {

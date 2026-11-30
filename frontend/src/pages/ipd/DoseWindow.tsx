@@ -9,7 +9,7 @@ import { bottleFrom, laterStartLine, notBefore, plainVolume, RATE_UNITS, rateOf,
 import { actionsFor, asNeededLine, cellOf, dayBox, entryLine, isBottle, lastGivenLine, orderLine, otherOrderLine, removeQuestion, serverDay, stateAt, timeBox, type BedsideChart, type DoseTarget, type Sent } from './marGrid'
 import type { DoseBody, Mar, MarAction, MarDose } from './marTypes'
 import { URINE_KETONES, URINE_SUGAR, type EndBody, type InfusionRow, type IntakeBody, type RateBody, type SugarMark, type UrineKetones, type UrineSugar } from './nursingTypes'
-import { BLANK_SUGAR, draftLine, hasSugarReading, mayBeNotNeeded, NOT_NEEDED, reasonFrom, sugarBody, sugarProblems, type SugarDraft } from './sugarRows'
+import { BLANK_SUGAR, draftLine, hasSugarReading, mayBeNotNeeded, mayBeSaved, NOT_NEEDED, reasonFrom, sugarBody, sugarProblems, type SugarDraft } from './sugarRows'
 
 /** The reasons a dose was not given, as the ward says them. Only "Patient refused" is a refusal; the rest are held. */
 const NOT_GIVEN = ['Patient refused', 'Nil by mouth', 'Not available on the ward', 'Away from the ward (scan or OT)', 'Doctor said hold', 'Vomiting', 'Other']
@@ -52,6 +52,8 @@ type Props = {
   bottle?: BottleStep | null
   /** The IV sheet's rows, when the window is opened from it: what this login may do with a bottle the chart's two days do not hold. */
   sheetRows?: InfusionRow[]
+  /** The IV sheet's look is newer than the chart (the IV part's list is the sheet's): a bottle is read from its row first (W5). */
+  sheetFirst?: boolean
   onClose: (wrote: boolean, day?: string) => void
 }
 
@@ -73,7 +75,7 @@ const openingStep = (opened: BottleStep | null | undefined): Step => {
  * One touch never records anything: every entry is a choice made in here, nothing is filled in for the nurse (no
  * amount, rate, volume or intake), and a choice between two times is asked with neither chosen.
  */
-export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, send, reading, bottle: opened, sheetRows, onClose }: Props) {
+export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, send, reading, bottle: opened, sheetRows, sheetFirst, onClose }: Props) {
   const today = serverDay(nowMs)
   const [step, setStepState] = useState<Step>(() => openingStep(opened))
   // A start whose time the window works out: the time picked (of two), or the one there is.
@@ -112,6 +114,9 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
   const [endStood, setEndStood] = useState(false)
   // An insulin sent with its reading was refused: the reading is never lost, "Save the reading only" is offered (A14).
   const [readingKept, setReadingKept] = useState(false)
+  // A send carrying the reading got no reply, or the server failed: the reading may be in, so from then on this window
+  // never offers it on its own, which could save it twice; the Sugar part's list says whether it went in (W11).
+  const [readingUnsure, setReadingUnsure] = useState(false)
 
   useEffect(() => {
     if (step.name !== 'repeat') return
@@ -134,6 +139,8 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
 
   const chartOrder = chart.orders.find((o) => o.id === target.orderId) ?? null
   const marOrder = mar?.orders.find((o) => o.id === target.orderId) ?? null
+  // An order the IV sheet's look names and neither chart holds yet (written on another device): named from its row.
+  const sheetOrder = !chartOrder && !marOrder ? (sheetRows?.find((r) => r.order_id === target.orderId) ?? null) : null
   // A start: the one time it can go in now, a time picked of two, or the as-needed lane, no set times or the STAT. A
   // window opened on a bottle's own step is about that bottle, not a time.
   const resolved: DoseTarget = (() => {
@@ -155,7 +162,7 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
   const dayRows = day ? mar?.days.find((d) => d.date === day) : undefined
   const row = dayRows?.rows.find((r) => r.order_id === target.orderId) ?? null
   const cell = t.kind === 'cell' ? cellOf(dayRows, target.orderId, t.slot) : null
-  const title = order?.title ?? chartOrder?.title ?? 'Medicine'
+  const title = order?.title ?? chartOrder?.title ?? sheetOrder?.title ?? 'Medicine'
   const infusion = order?.infusion ?? chartOrder?.infusion ?? null
   const eachTime = Boolean(order ? order.dose_each_time : chartOrder?.dose_each_time)
   const insulin = (order?.insulin ?? chartOrder?.insulin) === true
@@ -197,10 +204,15 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
   const asksWhich = choices.length === 2 && (t.kind === 'start' || (t.kind === 'cell' && choices.some((c) => c.day === t.day && c.slot === t.slot)))
   if (asksWhich) offered = { ...offered, actions: offered.actions.filter((a) => a === 'not_given' || a === 'give_at' || a === 'remove'), enter: null }
   const late = Boolean(cell && (state === 'missed' || state === 'stopped' || nowMs > serverMs(cell.window_to)))
-  // The reading goes with a dose only when the dose is recorded as happening now: given now, or not given at its time
-  // now. One recorded with a time of its own never carries it (nothing here asks when the reading was taken), and the
-  // window says where such a reading is recorded instead (W1). A second dose asked after a refusal goes as the first.
-  const readingNow = offersReading && ((step.name === 'given' && step.now && !slotless) || (step.name === 'not_given' && !late && !slotless && t.kind !== 'prn'))
+  // A time of today that is not yet overdue: due or upcoming, or one whose dose was recorded meanwhile (a Given now
+  // refused as already given) while the time is still not late. Not given there is not given now; overdue, or of an
+  // earlier day, it may be charted hours later.
+  const notOverdueToday = Boolean(cell && day === today && !late && state !== 'overdue' && nowMs < serverMs(cell.late_from))
+  // The reading goes with a dose only when the dose is recorded as happening now: given now (its time is then the
+  // server's now, overdue or not), or not given at a time of today not yet overdue. One recorded with a time of its own,
+  // or not given for a time gone by, never carries it (nothing here asks when the reading was taken), and the window
+  // says where such a reading is recorded instead (W1). A second dose asked after a refusal goes as the first.
+  const readingNow = offersReading && ((step.name === 'given' && step.now && !slotless) || (step.name === 'not_given' && notOverdueToday))
   const resentNow = offersReading && step.name === 'repeat' && step.body !== null && !step.body.given_at
   const withReading = sugarRound || ((readingNow || resentNow) && hasSugarReading(sugar))
   const entries: MarDose[] = cell ? cell.doses : t.kind === 'prn' ? (row?.prn ?? []) : t.kind === 'free' ? (row?.other ?? []) : []
@@ -211,9 +223,10 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
   // The bottle this cell is about when it is not one of its own entries: the one that holds this time off, or an earlier
   // one still recorded as running when this time is asked.
   const heldBy = cell?.running && cell.covered_by ? cell.covered_by.dose_id : (cell?.open_bottle?.dose_id ?? null)
-  const bottleOf = (doseId: number) => bottleFrom(chart.orders, mar, doseId, sheetRows, chart.open)
+  const bottleOf = (doseId: number) => bottleFrom(chart.orders, mar, doseId, sheetRows, chart.open, sheetFirst)
   const outside = heldBy !== null && !entries.some((d) => d.id === heldBy) ? bottleOf(heldBy) : null
-  const stopLine = chartOrder ? stoppedLine(chartOrder, today) : null
+  // The order's stop, from the chart or from the medicine chart's own answer, whose look may have brought it first.
+  const stopLine = chartOrder?.stopped_at ? stoppedLine(chartOrder, today) : marOrder?.stopped_at ? stoppedLine(marOrder, today) : null
   // Finished on a closed case: the chart can be read but a bottle running at discharge can still be ended.
   const mayEnd = write || Boolean(canChart && !chart.open)
 
@@ -265,8 +278,15 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
     })
     if (!sent) return
     if (sent.ok) return onClose(true, day ?? undefined)
-    // Nothing of the round was kept: the reading waits here, and may be saved on its own.
-    if (withReading) setReadingKept(true)
+    if (withReading && (sent.status === null || sent.status >= 500)) {
+      // No reply, or the server failing: the dose and its reading may both be in (they are saved together or not at all).
+      setReadingUnsure(true)
+      setReadingKept(false)
+      return setErrors({ _: mayBeSaved(sent.status, 'this dose and its reading', 'the Sugar part’s list') })
+    }
+    // Refused: nothing of the round was kept, so the reading waits here and may be saved on its own, unless an earlier
+    // send of it got no reply.
+    if (withReading && !readingUnsure) setReadingKept(true)
     const errs = plainErrors(sent.errors)
     if (t.kind === 'plain' && body.status === 'given' && errs.remarks) {
       setWhyAsked(true)
@@ -288,6 +308,11 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
     })
     if (!sent) return
     if (sent.ok) return onClose(true, day ?? undefined)
+    if (sent.status === null || sent.status >= 500) {
+      setReadingUnsure(true)
+      setReadingKept(false)
+      return setErrors({ _: mayBeSaved(sent.status, 'the reading', 'the Sugar part’s list') })
+    }
     setErrors(plainErrors(sent.errors))
   }
 
@@ -381,10 +406,17 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
   // ---- A bottle's own steps ----
 
   const stepBottle: Bottle | null = step.name === 'finish' || step.name === 'rate' || step.name === 'intake' ? bottleOf(step.doseId) : null
-  /** "Order stopped 3:10 AM by Dr Sample" for a bottle whose order was stopped: from the chart, or from the IV sheet's row, which may have heard of it first. */
+  /**
+   * "Order stopped 3:10 AM by Dr Sample" for a bottle whose order was stopped: from the chart, from the medicine chart's
+   * answer this window was given (its look may have brought the stop first), or from the IV sheet's row, which may
+   * have too. A bottle the chart does not hold yet is the order this window is about.
+   */
   const stopOf = (b: Bottle): string | null => {
-    const o = chart.orders.find((x) => x.id === b.orderId)
+    const orderId = b.orderId || target.orderId
+    const o = chart.orders.find((x) => x.id === orderId)
     if (o?.stopped_at) return stoppedLine(o, today)
+    const m = mar?.orders.find((x) => x.id === orderId)
+    if (m?.stopped_at) return stoppedLine(m, today)
     const stop = sheetRows?.find((r) => r.dose_id === b.id)?.order_stopped
     return stop ? stoppedLine({ stopped_at: stop.at, stopper: stop.by }, today) : null
   }
@@ -521,7 +553,13 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
               ? 'A bottle now'
               : 'A dose now'
             : 'Recorded by hand'
-  const orderWords = order ? orderLine(order) : chartOrder ? orderLine({ dose: chartOrder.dose, route: chartOrder.route, frequency: chartOrder.frequency, dose_each_time: Boolean(chartOrder.dose_each_time) }) : ''
+  const orderWords = order
+    ? orderLine(order)
+    : chartOrder
+      ? orderLine({ dose: chartOrder.dose, route: chartOrder.route, frequency: chartOrder.frequency, dose_each_time: Boolean(chartOrder.dose_each_time) })
+      : sheetOrder
+        ? orderLine({ dose: sheetOrder.dose, route: sheetOrder.route, frequency: null, dose_each_time: false })
+        : ''
   const sub = [orderWords, day && !stepBottle ? `${what}, ${day === today ? 'today' : day === addDays(today, -1) ? 'yesterday' : shortDate(day)}` : what].filter(Boolean).join(' · ')
   const other = cell && mar ? otherOrderLine(cell, mar.orders) : null
   // A start resolved to the plain list (no medicine chart) is written by hand, as the plain list is: never "gone".
@@ -869,7 +907,7 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
                   Close
                 </button>
               )}
-              {step.message && withReading && readingOnlyButton}
+              {step.message && readingKept && withReading && readingOnlyButton}
               <button type="button" className={`btn ${step.message ? 'ghost' : 'primary'}`} disabled={!ready || saving} onClick={secondDose}>
                 {saving && pressed !== 'reading' ? 'Saving…' : infusion ? 'Yes, record this bottle' : 'Yes, a second dose was given'}
               </button>

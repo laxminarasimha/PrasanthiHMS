@@ -105,12 +105,18 @@ const chartOf = (mar: Mar | null, orders: MarOrder[] = mar?.orders ?? []): Bedsi
   mar,
 })
 
-/** As the chart host sends a write: the chart it answered with, or the server's words. */
+/** The api's own words for a write that got no reply at all. */
+const NO_REPLY = 'No reply came back from the server, so this may or may not have been saved. Check the internet connection, then look whether it is there before entering it again.'
+
+/** As the chart host sends a write: the chart it answered with, or the server's words and its status (null: no reply). */
 const send = async (request: () => Promise<{ data: BedsideChart }>): Promise<Sent> => {
   try {
     return { ok: true, chart: (await request()).data }
-  } catch {
-    return { ok: false, errors: { _: 'Not saved' }, status: 422 }
+  } catch (err) {
+    const response = (err as { response?: { status: number; data?: { errors?: Record<string, string[]>; message?: string } } }).response
+    if (!response) return { ok: false, errors: { _: NO_REPLY }, status: null }
+    const errors = response.data?.errors ? Object.fromEntries(Object.entries(response.data.errors).map(([k, v]) => [k, v[0]])) : { _: response.data?.message ?? 'Not saved' }
+    return { ok: false, errors, status: response.status }
   }
 }
 
@@ -166,6 +172,57 @@ describe('the sugar reading in the dose window goes only with a dose recorded no
     await waitFor(() => expect(post).toHaveBeenLastCalledWith(SUGAR, { blood_sugar_mark: 'LO', insulin: { order_id: 1, status: 'held', remarks: 'Doctor said hold', slot: '10:00', slot_on: '2026-11-29' } }))
   })
 
+  it('takes no reading with an overdue dose not given, of an earlier day or of today: it says where a reading is recorded, and sends the dose alone', async () => {
+    open(LAST_NIGHT, lastNight(), '2026-11-29 07:30')
+    fireEvent.click(inDialog('Not given…'))
+    // No time box (its window is still open), and still no reading: the bedtime reading would be filed at 7:30 AM.
+    expect(within(dialog()).queryByLabelText(/^Time/)).toBeNull()
+    expect(within(dialog()).queryByLabelText('GRBS (mg/dL)')).toBeNull()
+    expect(within(dialog()).getByText(ELSEWHERE)).toBeTruthy()
+    fireEvent.click(inDialog('Doctor said hold'))
+    post.mockResolvedValue({ data: chartOf(lastNight()) })
+    fireEvent.click(inDialog('Record as not given'))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0]).toEqual([DOSES, { status: 'held', remarks: 'Doctor said hold', slot: '22:00', slot_on: '2026-11-28' }])
+    cleanup()
+
+    // This morning's 10 AM dose at 11:30 AM: overdue, its window open until 9 PM.
+    open(TEN, marOf('2026-11-29 11:30', glargine(), { '2026-11-29': { '10:00': cell('2026-11-29 10:00', { state: 'overdue' }) } }), '2026-11-29 11:30')
+    fireEvent.click(inDialog('Not given…'))
+    expect(within(dialog()).queryByLabelText('GRBS (mg/dL)')).toBeNull()
+    expect(within(dialog()).getByText(ELSEWHERE)).toBeTruthy()
+  })
+
+  it('still takes the reading with "Not given…" after a refused Given now, while the time is not yet overdue (A14)', async () => {
+    const already = 'The 10 AM dose of 29 Nov was already recorded as given at 9:20 AM by Sample Nurse B. Record another only if a second dose really was given.'
+    post.mockRejectedValueOnce({ response: { status: 422, data: { errors: { confirm_repeat: [already] } } } })
+    const view = render(
+      <>
+        <DoseWindow target={TEN} mar={dueNow()} chart={chartOf(dueNow())} nowMs={serverMs('2026-11-29 09:30')} write url={URL} send={send} onClose={vi.fn()} />
+        <AskHost />
+      </>,
+    )
+    fireEvent.click(inDialog('Given now'))
+    fireEvent.change(within(dialog()).getByLabelText('GRBS (mg/dL)'), { target: { value: '286' } })
+    fireEvent.click(inDialog('Record as given now'))
+    expect(await within(dialog()).findByText(already)).toBeTruthy()
+    // The chart read again after the refusal: the 10 AM time now holds that dose.
+    const done = marOf('2026-11-29 09:31', glargine(), { '2026-11-29': { '10:00': cell('2026-11-29 10:00', { state: 'done', chase_until: null }) } })
+    view.rerender(
+      <>
+        <DoseWindow target={TEN} mar={done} chart={chartOf(done)} nowMs={serverMs('2026-11-29 09:31')} write url={URL} send={send} onClose={vi.fn()} />
+        <AskHost />
+      </>,
+    )
+    fireEvent.click(inDialog('Not given…'))
+    expect((within(dialog()).getByLabelText('GRBS (mg/dL)') as HTMLInputElement).value).toBe('286')
+    fireEvent.click(inDialog('Doctor said hold'))
+    post.mockResolvedValueOnce({ data: chartOf(done) })
+    fireEvent.click(inDialog('Record as not given'))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    expect(post.mock.calls[1]).toEqual([SUGAR, { blood_sugar: 286, insulin: { order_id: 1, status: 'held', remarks: 'Doctor said hold', slot: '10:00', slot_on: '2026-11-29' } }])
+  })
+
   it('takes no reading with a dose not given that is written with its own time, past its time', async () => {
     const missed = marOf('2026-11-29 09:30', glargine(), { '2026-11-28': { '22:00': cell('2026-11-28 22:00', { state: 'missed', window_to: '2026-11-29 05:00', chase_until: '2026-11-29 05:00' }) } })
     open(LAST_NIGHT, missed, '2026-11-29 09:30')
@@ -207,6 +264,51 @@ describe('the sugar reading in the dose window goes only with a dose recorded no
     expect(within(dialog()).getByLabelText(/Time/)).toBeTruthy()
     expect(within(dialog()).queryByLabelText('GRBS (mg/dL)')).toBeNull()
     expect(within(dialog()).getByText(ELSEWHERE)).toBeTruthy()
+  })
+})
+
+describe('a reading that may already be in is never offered on its own (W11)', () => {
+  const PAST = 'The 10 AM dose of 29 Nov is past. If it was given, enter the time it was given.'
+  const refused = { response: { status: 422, data: { errors: { 'insulin.given_at': [PAST] } } } }
+  const givenNowWith286 = () => {
+    open(TEN, dueNow(), '2026-11-29 09:30')
+    fireEvent.click(inDialog('Given now'))
+    fireEvent.change(within(dialog()).getByLabelText('GRBS (mg/dL)'), { target: { value: '286' } })
+  }
+
+  it('after no reply says once to check the Sugar part’s list, and offers no "Save the reading only", even after a later refusal', async () => {
+    givenNowWith286()
+    post.mockRejectedValueOnce({ message: 'Network Error' })
+    fireEvent.click(inDialog('Record as given now'))
+    expect(await within(dialog()).findByText('No reply came back, so this dose and its reading may or may not be saved: check the Sugar part’s list before saving again.')).toBeTruthy()
+    expect(within(dialog()).queryByText(NO_REPLY)).toBeNull()
+    expect(within(dialog()).queryByRole('button', { name: 'Save the reading only' })).toBeNull()
+    // Sent again and refused: the first may have gone in with its reading, so the reading is still not offered alone.
+    post.mockRejectedValueOnce(refused)
+    fireEvent.click(inDialog('Record as given now'))
+    expect(await within(dialog()).findByText(PAST)).toBeTruthy()
+    expect(within(dialog()).queryByRole('button', { name: 'Save the reading only' })).toBeNull()
+    expect(post).toHaveBeenCalledTimes(2)
+  })
+
+  it('says the same after the server failed, and after "Save the reading only" itself got no reply', async () => {
+    givenNowWith286()
+    post.mockRejectedValueOnce({ response: { status: 500, data: { message: 'Server Error' } } })
+    fireEvent.click(inDialog('Record as given now'))
+    expect(await within(dialog()).findByText('The server failed, so this dose and its reading may or may not be saved: check the Sugar part’s list before saving again.')).toBeTruthy()
+    expect(within(dialog()).queryByRole('button', { name: 'Save the reading only' })).toBeNull()
+    cleanup()
+
+    // Refused: offered; sent, and no reply: no longer offered.
+    givenNowWith286()
+    post.mockRejectedValueOnce(refused)
+    fireEvent.click(inDialog('Record as given now'))
+    expect(await within(dialog()).findByText(PAST)).toBeTruthy()
+    post.mockRejectedValueOnce({ message: 'Network Error' })
+    fireEvent.click(inDialog('Save the reading only'))
+    expect(await within(dialog()).findByText('No reply came back, so the reading may or may not be saved: check the Sugar part’s list before saving again.')).toBeTruthy()
+    expect(within(dialog()).queryByRole('button', { name: 'Save the reading only' })).toBeNull()
+    expect(post.mock.calls.map((c) => c[0])).toEqual([SUGAR, SUGAR, SUGAR])
   })
 })
 

@@ -1601,6 +1601,40 @@ describe('a bottle on the medicine chart (the IV chart’s orders)', () => {
     expect(within(dialog()).queryByRole('button', { name: 'Change rate…' })).toBeNull()
   })
 
+  /** The medicine chart's look answers with the saline stopped at 9:10 on the doctor's phone; the whole chart is not read again. */
+  const stopComesWithTheLook = (whole: BedsideChart) => {
+    const stopped = ivMar('2026-11-29 09:12', { '06:00': six() }, { stopped_at: '2026-11-29 09:10', stopper: { id: 2, name: 'Dr Sample Rao' } })
+    get.mockImplementation((url: string) => Promise.resolve({ data: url.endsWith('/chart/mar') ? stopped : whole }))
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+
+  it('names a stop the look brought in the bottle’s window, though the whole chart has none: Finished, never a rate change (W4)', async () => {
+    const whole = ivBedside(ivMar('2026-11-29 09:00', { '06:00': six() }))
+    showChart(whole)
+    await cellButton(/^6 AM: Running/)
+    stopComesWithTheLook(whole)
+    expect(await screen.findByText(/stopped 9:10 AM by Dr Sample Rao/)).toBeTruthy()
+    fireEvent.click(await cellButton(/^6 AM: Running/))
+    expect(within(dialog()).getByText('Order stopped 9:10 AM by Dr Sample Rao')).toBeTruthy()
+    expect(inDialog('Finished…')).toBeTruthy()
+    expect(within(dialog()).queryByRole('button', { name: 'Change rate…' })).toBeNull()
+    fireEvent.click(inDialog('Finished…'))
+    expect(within(dialog()).getByText('Order stopped 9:10 AM by Dr Sample Rao')).toBeTruthy()
+    // The order's own volume is not offered for a bottle taken down.
+    expect(within(dialog()).queryByRole('button', { name: /the whole bottle/ })).toBeNull()
+  })
+
+  it('does the same for a bottle the whole chart does not hold yet, started and stopped since it was read (W4)', async () => {
+    const whole = ivBedside(ivMar('2026-11-29 06:00', { '06:00': cell('2026-11-29 06:00', null, { state: 'due', window_to: '2026-11-29 13:00' }) }), [])
+    showChart(whole)
+    await cellButton(/^6 AM: Due/)
+    stopComesWithTheLook(whole)
+    fireEvent.click(await cellButton(/^6 AM: Running/))
+    expect(within(dialog()).getByText('Order stopped 9:10 AM by Dr Sample Rao')).toBeTruthy()
+    expect(inDialog('Finished…')).toBeTruthy()
+    expect(within(dialog()).queryByRole('button', { name: 'Change rate…' })).toBeNull()
+  })
+
   it('takes back an end with the intake entry its maker made that day only once asked, from the bottle’s window (R2)', async () => {
     const ended = bottle({ ended_at: '2026-11-29 08:00', ender: NURSE, volume_ml: 1500, intake_id: 31, end_removable: true, end_takes_intake: true })
     showChart(ivBedside(ivMar('2026-11-29 09:00', { '06:00': six({ doses: [ended] }) }), [chartBottle({ ended_at: '2026-11-29 08:00' })]))

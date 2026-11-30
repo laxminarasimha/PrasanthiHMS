@@ -244,6 +244,30 @@ describe('the IV part: each order given as an infusion, with its running bottle'
     expect(within(rlItem).getAllByRole('button').map((b) => b.textContent)).toEqual(['Change rate…', 'Finished…', 'Start another bottle…'])
   })
 
+  it('opens a bottle’s window as the log’s look brought it: its rate since 10:30, and no time before then (W5, B3)', async () => {
+    show(running(), looks([row({ rates: [{ id: 3, at: '2026-11-29 10:30', rate: '60 ml/hr', by: B, removable: false }] })]))
+    const list = await infusions()
+    await lookAgain()
+    const line = 'Running · 60 ml/hr since 10:30 AM · started 6:05 AM at 100 ml/hr · Sample Nurse A'
+    expect(await within(list).findByText(line)).toBeTruthy()
+    fireEvent.click(within(list).getByRole('button', { name: 'Finished…' }))
+    expect(within(dialog()).getByText(line)).toBeTruthy()
+    fireEvent.click(inDialog('At another time…'))
+    expect((within(dialog()).getByLabelText(/Time it finished/) as HTMLInputElement).min).toBe('2026-11-29T10:30')
+  })
+
+  it('names an order the chart does not hold yet in its bottle’s window from the log’s row, never "Medicine" (W5)', async () => {
+    const dns = row({ dose_id: 76, order_id: 3, title: 'IVF Sample DNS 500 ml', started_at: '2026-11-29 10:50', started_by: B, rate: '80 ml/hr' })
+    show(running(), looks([row(), dns]))
+    const list = await infusions()
+    await lookAgain()
+    expect(await within(list).findByText('Running since 10:50 AM · 80 ml/hr · Sample Nurse B')).toBeTruthy()
+    fireEvent.click(within(within(list).getAllByRole('listitem')[2]).getByRole('button', { name: 'Finished…' }))
+    expect(within(dialog()).getByRole('heading', { name: 'IVF Sample DNS 500 ml' })).toBeTruthy()
+    expect(within(dialog()).getByText('500 ml · IV · Bottle started 10:50 AM')).toBeTruthy()
+    expect(within(dialog()).getByText('Running since 10:50 AM · 80 ml/hr · Sample Nurse B')).toBeTruthy()
+  })
+
   it('follows the chart its own Finished answered until the log is read again, so the bottle never shows as running meanwhile (W5)', async () => {
     let asked = 0
     let answer: (a: { data: IvSheet }) => void = () => undefined

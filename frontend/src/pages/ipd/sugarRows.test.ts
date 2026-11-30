@@ -13,6 +13,7 @@ import {
   insulinLine,
   latestSugar,
   mayBeNotNeeded,
+  mayBeSaved,
   newestSugar,
   NOT_NEEDED,
   offeredInsulin,
@@ -112,6 +113,11 @@ describe('the sugar round as it is typed', () => {
     expect(draftLine(BLANK_SUGAR)).toBe('')
   })
 
+  it('says once, after no reply or a server failing, that a reading may be in and where to look before saving it again (W11)', () => {
+    expect(mayBeSaved(null, 'this reading', 'the list below')).toBe('No reply came back, so this reading may or may not be saved: check the list below before saving again.')
+    expect(mayBeSaved(502, 'the reading', 'the Sugar part’s list')).toBe('The server failed, so the reading may or may not be saved: check the Sugar part’s list before saving again.')
+  })
+
   it('offers the reading as an as-needed insulin’s reason, to tap, never filled in', () => {
     expect(reasonFrom({ ...BLANK_SUGAR, grbs: '286' })).toBe('GRBS 286 mg/dL')
     expect(reasonFrom({ ...BLANK_SUGAR, mark: 'HI' })).toBe('GRBS HI')
@@ -206,7 +212,7 @@ describe('the diabetic log', () => {
     expect(insulinLine(insulin({ status: 'refused', remarks: 'Patient refused', given_by: null, at: '2026-11-28 22:00' }), '2026-11-29')).toBe('Inj Sample insulin · Refused: Patient refused · yesterday 10:00 PM')
   })
 
-  it('draws the drips running from the log once its answer is as new as the chart’s, else from the chart (W2)', () => {
+  it('draws the drips running from the log once its answer is newer than the chart’s, or of the same minute with no chart come since; else from the chart (W2)', () => {
     const B = { id: 10, name: 'Sample Nurse B' }
     const bottle = { id: 80, given_at: '2026-11-28 22:00', status: 'given' as const, remarks: null, giver: A, given_by: 9, created_at: '2026-11-28T16:30:00Z', rate: '5 ml/hr', ended_at: null }
     const drip = order({ id: 6, title: 'Inj Sample insulin drip', infusion: 'drug', insulin: true, doses: [bottle, { ...bottle, id: 79, ended_at: '2026-11-28 21:50' }] })
@@ -219,14 +225,18 @@ describe('the diabetic log', () => {
 
     const logs = [{ ...fromChart, rate: '2 ml/hr', since: '2026-11-29 05:50', by: B }]
     const chart = { orders: [drip], now: '2026-11-29 06:00', mar: null }
-    expect(dripsNow(chart, { now: '2026-11-29 06:00', running: logs })).toEqual(logs)
-    expect(dripsNow(chart, { now: '2026-11-29 06:02', running: [] })).toEqual([])
+    // `over`: the chart on screen when the log's answer came.
+    expect(dripsNow(chart, { sheet: { now: '2026-11-29 06:02', running: logs }, over: { ...chart } })).toEqual(logs)
+    expect(dripsNow(chart, { sheet: { now: '2026-11-29 06:02', running: [] }, over: chart })).toEqual([])
+    // The same minute: the log only while no chart has come since it; a chart a write answered since then leads.
+    expect(dripsNow(chart, { sheet: { now: '2026-11-29 06:00', running: logs }, over: chart })).toEqual(logs)
+    expect(dripsNow(chart, { sheet: { now: '2026-11-29 06:00', running: logs }, over: { ...chart } })).toEqual([fromChart])
     // The chart answered a write since the log was read; a server a release behind sends none; no log yet.
-    expect(dripsNow(chart, { now: '2026-11-29 05:58', running: logs })).toEqual([fromChart])
-    expect(dripsNow(chart, { now: '2026-11-29 06:02' })).toEqual([fromChart])
+    expect(dripsNow(chart, { sheet: { now: '2026-11-29 05:58', running: logs }, over: chart })).toEqual([fromChart])
+    expect(dripsNow(chart, { sheet: { now: '2026-11-29 06:02' }, over: chart })).toEqual([fromChart])
     expect(dripsNow(chart, null)).toEqual([fromChart])
     // With no time on the chart's answer but the medicine chart's.
-    expect(dripsNow({ orders: [drip], mar: { now: '2026-11-29 06:05' } as BedsideChart['mar'] }, { now: '2026-11-29 06:02', running: logs })).toEqual([fromChart])
+    expect(dripsNow({ orders: [drip], mar: { now: '2026-11-29 06:05' } as BedsideChart['mar'] }, { sheet: { now: '2026-11-29 06:02', running: logs }, over: null })).toEqual([fromChart])
   })
 
   it('reads a drip running at a reading from the bottle, its rate never turned into units (A14)', () => {

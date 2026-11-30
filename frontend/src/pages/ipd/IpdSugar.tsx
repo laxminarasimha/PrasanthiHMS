@@ -23,6 +23,7 @@ import {
   fromSummary,
   GROUP_WORDS,
   insulinLine,
+  mayBeSaved,
   newestSugar,
   offeredInsulin,
   readingLine,
@@ -67,7 +68,15 @@ export function IpdSugar({ chart, url, offset, write, canChart, send, reload, qu
   const [at, setAt] = useState('')
   const [errors, setErrors] = useState<FieldErrors>({})
   const [opened, setOpened] = useState<Opened | null>(null)
-  const [sheet, setSheet] = useState<SugarSheet | null>(null)
+  // The log as last read, with the chart that was on screen when it came: of the two, answered in the same minute, the
+  // one that came last is the newer (as the IV part keeps its own).
+  const [log, setLog] = useState<{ sheet: SugarSheet; over: BedsideChart } | null>(null)
+  const sheet = log?.sheet ?? null
+  const shownChart = useRef(chart)
+  useEffect(() => {
+    shownChart.current = chart
+  })
+  const keep = useCallback((answer: SugarSheet) => setLog({ sheet: answer, over: shownChart.current }), [])
   const [failure, setFailure] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
@@ -97,11 +106,11 @@ export function IpdSugar({ chart, url, offset, write, canChart, send, reload, qu
   const readLog = useCallback(async () => {
     await quiet()
     try {
-      await track(inOrder.read(() => api.get<SugarSheet>(`${url}/sugar`, shownOnScreen).then((res) => res.data), setSheet))
+      await track(inOrder.read(() => api.get<SugarSheet>(`${url}/sugar`, shownOnScreen).then((res) => res.data), keep))
     } catch {
       // Said by the freshness note; what is shown stays.
     }
-  }, [quiet, track, inOrder, url])
+  }, [quiet, track, inOrder, url, keep])
   const sendHere = useCallback((request: () => Promise<{ data: BedsideChart }>): Promise<Sent> => inOrder.write(() => send(request)), [inOrder, send])
 
   const held = useRef(false)
@@ -154,9 +163,8 @@ export function IpdSugar({ chart, url, offset, write, canChart, send, reload, qu
     if (!sent.ok) {
       if (sent.status !== null && sent.status < 500) return setErrors(sent.errors)
       // No reply, or the server failing: the reading may be in. The list is read again and what was typed stays, so
-      // the nurse looks there before saving it a second time.
-      const said = (sent.errors._ ?? 'No reply came back from the server.').trim()
-      setErrors({ ...sent.errors, _: `${said}${/[.!?]$/.test(said) ? '' : '.'} Check the list below before saving again.` })
+      // the nurse looks there before saving it a second time: said once, in place of the server's own words (W11).
+      setErrors({ _: mayBeSaved(sent.status, 'this reading', 'the list below') })
       void readLog()
       return
     }
@@ -177,11 +185,12 @@ export function IpdSugar({ chart, url, offset, write, canChart, send, reload, qu
   }
   const closed = (from: Opened, wrote: boolean) => {
     setOpened((now) => (now === from ? null : now))
-    if (!wrote) return
-    if (from.withReading) {
+    if (wrote && from.withReading) {
       clear()
       setNotice('Sugar round saved.')
     }
+    // Read again whether it wrote or not: the look was held while the window was open, and a send that got no reply
+    // may be in, which the window told the nurse to look for here (W11).
     void readLog()
   }
 
@@ -206,7 +215,7 @@ export function IpdSugar({ chart, url, offset, write, canChart, send, reload, qu
     setFailure('')
     setBusy(`dm-${itemId ?? 'none'}`)
     try {
-      await inOrder.write(() => api.put<SugarSheet>(`${url}/sugar/dm`, { item_id: itemId }).then((res) => res.data), setSheet)
+      await inOrder.write(() => api.put<SugarSheet>(`${url}/sugar/dm`, { item_id: itemId }).then((res) => res.data), keep)
     } catch (err) {
       const answer = (err as { response?: { data?: { errors?: Record<string, string[]>; message?: string } } }).response?.data
       setFailure(answer?.errors?.item_id?.[0] ?? answer?.message ?? 'Could not save. Check the internet connection.')
@@ -217,12 +226,15 @@ export function IpdSugar({ chart, url, offset, write, canChart, send, reload, qu
   }
 
   /**
-   * A drip's own step (its rate, or Finished). A bottle the log shows and the chart does not hold yet (started on another
-   * screen since the chart was read) is first read with the whole chart, so the window finds it.
+   * A drip's own step (its rate, or Finished). What the log shows and the chart does not hold yet is first read with the
+   * whole chart (the host's read, in order with any write on its way): a bottle started on another screen since the
+   * chart was read, so the window finds it; or its order's stop, so the window says "Order stopped" and offers no next
+   * bottle (W4).
    */
   const openDrip = async (d: SugarRunning, step: 'rate' | 'finish') => {
     if (busy !== null) return
-    if (!chart.orders.some((o) => o.id === d.order_id && openBottles(o).some((b) => b.id === d.dose_id))) {
+    const held = chart.orders.find((o) => o.id === d.order_id)
+    if (!held || !openBottles(held).some((b) => b.id === d.dose_id) || (Boolean(d.stopped_at) && !held.stopped_at)) {
       setBusy(`drip-${d.dose_id}`)
       try {
         await reload()
@@ -238,7 +250,7 @@ export function IpdSugar({ chart, url, offset, write, canChart, send, reload, qu
   // The latest sugar and the drips, from the chart and the log's look together: whichever is newer (A13).
   const latest = newestSugar(chart.vitals, sheet?.rows ?? null)
   // The insulin drips running (orders marked insulin and given as an infusion), at the rate the nurse last set.
-  const drips = dripsNow(chart, sheet)
+  const drips = dripsNow(chart, log)
   // Finished: while the chart is open, or after discharge for a bottle still running then (A6), by a charting login.
   const mayEnd = write || (canChart && !chart.open)
   const offered = offeredInsulin(chart.orders)

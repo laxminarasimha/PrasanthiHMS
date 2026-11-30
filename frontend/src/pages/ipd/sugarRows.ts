@@ -52,6 +52,13 @@ export function sugarBody(d: SugarDraft): Omit<SugarBody, 'insulin' | 'confirm_r
   return body
 }
 
+/**
+ * Said once, in place of the server's own words, when a reading was sent and no reply came back (status null) or the
+ * server failed: it may be in, so the list is looked at before it is saved again, and it is never offered to be saved
+ * on its own meanwhile, which could save it twice (W11).
+ */
+export const mayBeSaved = (status: number | null, what: string, where: string) => `${status === null ? 'No reply came back' : 'The server failed'}, so ${what} may or may not be saved: check ${where} before saving again.`
+
 /** "GRBS 286 mg/dL · urine sugar ++ · ketones Trace", or "GRBS HI": a reading in words. */
 export function readingLine(r: { grbs?: number | null; grbs_mark?: SugarMark | null; urine_sugar?: string | null; urine_ketones?: string | null }): string {
   const parts: string[] = []
@@ -104,13 +111,16 @@ export function runningFromChart(orders: ChartOrder[]): SugarRunning[] {
 }
 
 /**
- * The insulin drips the Diabetic part shows: the log's, once its answer is at least as new as the chart's (by the
- * server's clock each carries), so a rate changed or an order stopped on another screen shows with the log's look; the
- * chart's until then, and with a server that does not send them.
+ * The insulin drips the Diabetic part shows: the log's, once its answer is newer than the chart's by the server's clock
+ * each carries, or of the same minute with no chart come since it (`over`, the chart on screen when the log came, as
+ * the IV part decides): so a rate changed or an order stopped on another screen shows with the log's look, and a look
+ * of the same minute never puts back what a write here answered since. The chart's until then, and with a server that
+ * does not send them.
  */
-export function dripsNow(chart: Pick<BedsideChart, 'orders' | 'now' | 'mar'>, sheet: Pick<SugarSheet, 'running' | 'now'> | null): SugarRunning[] {
+export function dripsNow(chart: Pick<BedsideChart, 'orders' | 'now' | 'mar'>, log: { sheet: Pick<SugarSheet, 'running' | 'now'>; over: unknown } | null): SugarRunning[] {
   const chartAt = chart.now ?? chart.mar?.now ?? null
-  if (sheet && sheet.running && (chartAt === null || sheet.now >= chartAt)) return sheet.running
+  const running = log?.sheet.running
+  if (log && running && (chartAt === null || log.sheet.now > chartAt || (log.sheet.now === chartAt && log.over === chart))) return running
   return runningFromChart(chart.orders)
 }
 
