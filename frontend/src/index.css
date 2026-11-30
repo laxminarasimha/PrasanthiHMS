@@ -2808,6 +2808,81 @@ span.soon { color: var(--warn); font-weight: 600; }
 /* end of Part A */
 
 /* Stage 3 · Part B: the IV fluid and diabetic charts */
+/* A bottle in the dose window: its line, a later start or a stop, and what may be done with it. */
+.bottle-box { margin: 8px 0 0; padding: 6px 0 0 10px; border-left: 3px solid var(--info-line); }
+.bottle-box > p { margin: 0 0 4px; }
+.bottle-line { margin: 0 0 6px; font-weight: 600; word-break: break-word; overflow-wrap: break-word; }
+/* The doctor's note of a dose decided at each time or an insulin, in full as written: never read for a number. */
+.dose-note { margin: 10px 0 0; padding: 8px 10px; border: 1px solid var(--border); border-left: 4px solid var(--info); border-radius: 8px; background: var(--surface-2); }
+.dose-note p { margin: 2px 0 0; white-space: pre-wrap; word-break: break-word; overflow-wrap: break-word; }
+/* A value offered to tap (the order's volume, the reading as a reason), never filled in. */
+.dose-use { display: block; margin: 6px 0 0; }
+.dose-reading { margin: 10px 0 0; }
+.dose-which { flex-basis: 100%; margin: 0 8px 8px 0; }
+/* The reading an insulin given from the medicine chart may carry (optional). */
+.dose-sugar { margin: 12px 0 0; padding: 4px 10px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.dose-sugar legend { padding: 0 4px; font-size: 0.84rem; font-weight: 600; color: var(--muted); }
+/* A running bottle under its order's row on the medicine chart, and in a plain list, with Finished. */
+.mar-lane.bottle-lane { display: block; margin-top: 8px; }
+.bottle-item { display: flex; flex-wrap: wrap; align-items: center; margin: 0 0 6px; }
+.bottle-item > .bottle-running { margin: 0 12px 4px 0; min-width: 0; word-break: break-word; overflow-wrap: break-word; }
+.bottle-item > .btn { margin: 0 0 4px; }
+/* The IV part: each infusion order with its running bottle, then every bottle of the stay. */
+.infusion-orders { list-style: none; margin: 0 0 14px; padding: 0; }
+.infusion-order { margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.infusion-order.stopped { border-left: 4px solid var(--warn); }
+.infusion-head { word-break: break-word; overflow-wrap: break-word; }
+.infusion-order > p { margin: 8px 0 0; }
+.infusion-bottle { margin: 8px 0 0; padding: 8px 0 0; border-top: 1px dashed var(--border); }
+.infusion-bottle > p { margin: 0 0 4px; }
+.infusion-log-head, .sugar-log-head { margin: 18px 0 8px; }
+.infusion-log td.act .btn, .infusion-log td.act .link, .sugar-log td.act .link { margin: 0 6px 6px 0; }
+.as-cards .infusion-log tbody tr { grid-template-areas: "what what" "start start" "rate rate" "end end" "act act"; }
+.as-cards .infusion-log td.what { grid-area: what; min-width: 0; }
+.as-cards .infusion-log td.start { grid-area: start; }
+.as-cards .infusion-log td.rate { grid-area: rate; min-width: 0; }
+.as-cards .infusion-log td.end { grid-area: end; min-width: 0; }
+.as-cards .infusion-log td.act { grid-area: act; }
+/* The diabetic part: the latest sugar and a drip running, the sugar round, the health summary's block, the log. */
+.sugar-now { margin: 0 0 12px; }
+.sugar-latest { margin: 0 0 8px; }
+.sugar-drip { margin: 0 0 10px; padding: 8px 12px; border: 1px solid var(--info-line); border-left: 4px solid var(--info); border-radius: 8px; background: var(--info-soft); }
+.sugar-drip p { margin: 0; word-break: break-word; overflow-wrap: break-word; }
+.sugar-form { margin: 0 0 14px; padding: 10px 12px; border-radius: 8px; background: var(--bg); }
+.sugar-form > .field, .sugar-form > small { margin-top: 10px; }
+.sugar-form .choice-chips { margin-top: 4px; }
+.sugar-reading > .field { margin: 10px 0 0; max-width: 220px; }
+.sugar-insulin { margin: 14px 0 0; padding: 10px 0 0; border-top: 1px solid var(--border); }
+.sugar-insulin > p { margin: 0 0 6px; }
+.sugar-group { margin: 8px 0 0; }
+.sugar-group-head { margin: 0 0 4px; font-weight: 700; color: var(--muted); }
+.sugar-offered { list-style: none; margin: 0; padding: 0; }
+.sugar-offered > li { margin: 0 0 8px; word-break: break-word; overflow-wrap: break-word; }
+.sugar-offered .btn { white-space: normal; text-align: left; }
+.sugar-order-note { margin: 2px 0 0; white-space: pre-wrap; }
+.sugar-dm { margin: 0 0 14px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; }
+.sugar-dm > summary { cursor: pointer; font-weight: 600; }
+.sugar-dm-body > p { margin: 10px 0 4px; }
+.sugar-conditions, .sugar-home { list-style: none; margin: 0; padding: 0; }
+.sugar-conditions > li { display: flex; flex-wrap: wrap; align-items: center; padding: 6px 0; border-top: 1px dashed var(--border); }
+.sugar-conditions > li > .grow { margin: 0 10px 0 0; min-width: 0; }
+.sugar-home > li { padding: 6px 0; border-top: 1px dashed var(--border); word-break: break-word; overflow-wrap: break-word; }
+.as-cards .sugar-log tbody tr { grid-template-areas: "time grbs" "urine ketones" "insulin insulin" "by act"; }
+.as-cards .sugar-log td.time { grid-area: time; }
+.as-cards .sugar-log td.grbs { grid-area: grbs; text-align: right; }
+.as-cards .sugar-log td.urine { grid-area: urine; }
+.as-cards .sugar-log td.ketones { grid-area: ketones; text-align: right; }
+.as-cards .sugar-log td.insulin { grid-area: insulin; min-width: 0; }
+.as-cards .sugar-log td.by { grid-area: by; }
+.as-cards .sugar-log td.act { grid-area: act; text-align: right; }
+@media screen and (max-width: 700px) {
+  /* A finger's height for every button and chip the two parts add. */
+  .mar-window .dose-use .chip, .sugar-form .choice-chips .chip { min-height: 44px; }
+  .bottle-lane .btn, .infusion-order .btn, .sugar-form .btn, .sugar-drip .btn, .sugar-conditions .btn { min-height: 44px; }
+  .infusion-log td .link, .sugar-log td .link, .sugar-dm-body .link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
+  .sugar-dm > summary { display: flex; align-items: center; min-height: 44px; }
+  .sugar-reading > .field { max-width: none; }
+}
 /* end of Part B */
 
 /* Stage 3 · Part C: print (the sheets' own rules live in printSheets.css; only a screen rule around them here) */

@@ -823,7 +823,8 @@ describe('writing an order', () => {
     post.mockResolvedValue({ data: savedWith('2026-11-29 22:00', 'upcoming') })
     fireEvent.click(inDialog('Save order'))
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
-    expect(post.mock.calls[0]).toEqual([ORDERS, { kind: 'medicine', title: 'Inj New Sample', instructions: null, dose: null, route: null, frequency: 'BD', slots: ['10:00', '22:00'], prn: false, stat: false, dose_each_time: false }])
+    // The two marks the form asks are sent either way: unticked is "not an infusion" and "not insulin", never "not said".
+    expect(post.mock.calls[0]).toEqual([ORDERS, { kind: 'medicine', title: 'Inj New Sample', instructions: null, dose: null, route: null, frequency: 'BD', slots: ['10:00', '22:00'], prn: false, stat: false, dose_each_time: false, infusion: null, insulin: false }])
     expect(await screen.findByText('First dose: 10 PM today. If a dose is needed sooner, also write it as a STAT.')).toBeTruthy()
   })
 
@@ -1098,7 +1099,7 @@ describe('writing an order', () => {
     post.mockResolvedValue({ data: bedside(bdMar('2026-11-29 09:31')) })
     fireEvent.click(inDialog('Save telephone order'))
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
-    expect(post.mock.calls[0][1]).toEqual({ kind: 'medicine', title: 'Inj Stat Sample', instructions: null, dose: null, route: null, frequency: 'STAT', slots: [], prn: false, stat: true, dose_each_time: false, telephone_doctor_id: 2 })
+    expect(post.mock.calls[0][1]).toEqual({ kind: 'medicine', title: 'Inj Stat Sample', instructions: null, dose: null, route: null, frequency: 'STAT', slots: [], prn: false, stat: true, dose_each_time: false, infusion: null, insulin: false, telephone_doctor_id: 2 })
   })
 })
 
