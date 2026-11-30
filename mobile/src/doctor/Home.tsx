@@ -1,7 +1,7 @@
 import { MyRecord } from '../staff/MyRecord'
 import { useCallback, useEffect, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
-import { addDays, api, ApiError, niceDate, niceTime, todayIso, type Inpatient, type QueueEntry, type StaffUser } from '../api'
+import { addDays, api, ApiError, niceDate, niceTime, onWard, todayIso, type Inpatient, type QueueEntry, type StaffUser } from '../api'
 import { colors, space } from '../theme'
 import { Button, Card, Empty, Loading, Notice, Pill, Screen, Switch, TabBar, text } from '../ui'
 import { AbnormalResults } from './Alerts'
@@ -19,14 +19,32 @@ const TITLES: Record<Tab, string> = { appointments: 'My appointments', inpatient
 /** The owner's side of the app: the day, the wards, the pharmacy and the money. */
 type Section = 'day' | 'ipd' | 'pharmacy' | 'reports'
 
+/** Every patient in a bed, as the bed board lists them: ward by name, then bed number (2 before 10); no bed yet last. */
+export function wardOrder(list: Inpatient[]): Inpatient[] {
+  const key = (a: Inpatient): [number, string, number, string] => (a.bed ? [0, a.bed.ward.toLowerCase(), a.bed.bed_no.length, a.bed.bed_no] : [1, '', 0, ''])
+  return [...list].sort((x, y) => {
+    const a = key(x)
+    const b = key(y)
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] < b[i]) return -1
+      if (a[i] > b[i]) return 1
+    }
+    return 0
+  })
+}
+
 /** The doctor's appointments for a day, refreshed on its own while the screen is open. */
 export function DoctorHome({ user, onSignOut }: { user: StaffUser; onSignOut: () => void }) {
   const [date, setDate] = useState(todayIso())
   const [queue, setQueue] = useState<QueueEntry[] | null>(null)
   const [error, setError] = useState('')
+  // A nurse on the ward (charts, does not approve IPD work) has every patient in a bed under Inpatients, and starts there.
+  const ward = onWard(user)
   // A doctor starts on their appointments; an owner or manager who does not consult starts on the hospital's day.
   const tabs: { key: Tab; label: string }[] = [
-    ...(user.can_consult ? [{ key: 'appointments' as const, label: 'Today' }, { key: 'inpatients' as const, label: 'Inpatients' }, { key: 'alerts' as const, label: 'Results' }, { key: 'find' as const, label: 'Find' }] : []),
+    ...(user.can_consult ? [{ key: 'appointments' as const, label: 'Today' }] : []),
+    ...(user.can_consult || ward ? [{ key: 'inpatients' as const, label: 'Inpatients' }] : []),
+    ...(user.can_consult ? [{ key: 'alerts' as const, label: 'Results' }, { key: 'find' as const, label: 'Find' }] : []),
     // The front desk, the lab and the pharmacy each get their working screens; a person who does several gets them all.
     ...(workSections(user).length > 0 ? [{ key: 'work' as const, label: 'Work' }] : []),
     // The wards are open to those who work in IPD; the day's figures and the reports to those who see reports.
@@ -34,7 +52,7 @@ export function DoctorHome({ user, onSignOut }: { user: StaffUser; onSignOut: ()
     // Every member of staff with a staff record: duties, attendance, leave and payslips.
     ...(user.abilities?.['wf:self:view'] ? [{ key: 'me' as const, label: 'Me' }] : []),
   ]
-  const [tab, setTab] = useState<Tab>(tabs[0]?.key ?? 'hospital')
+  const [tab, setTab] = useState<Tab>(ward ? 'inpatients' : (tabs[0]?.key ?? 'hospital'))
   const [refreshKey, setRefreshKey] = useState(0)
   // What the Hospital tab offers this person. The choice is kept while a patient is opened from it and closed again.
   const sections: { value: Section; label: string }[] = [
@@ -64,12 +82,15 @@ export function DoctorHome({ user, onSignOut }: { user: StaffUser; onSignOut: ()
     return () => clearInterval(timer)
   }, [load])
 
-  // Patients in a bed under this doctor's name.
+  // Patients in a bed under this doctor's name; for a nurse on the ward, every patient in a bed, in bed order.
   useEffect(() => {
     if (tab !== 'inpatients') return
     setInpatients(null)
-    api.get<Inpatient[]>('/ipd/admissions', { status: 'admitted' }).then((list) => setInpatients(list.filter((a) => a.doctor.id === user.id))).catch((e: ApiError) => setError(e.message))
-  }, [tab, user.id, refreshKey])
+    api
+      .get<Inpatient[]>('/ipd/admissions', { status: 'admitted' })
+      .then((list) => setInpatients(ward ? wardOrder(list) : list.filter((a) => a.doctor.id === user.id)))
+      .catch((e: ApiError) => setError(e.message))
+  }, [tab, user.id, refreshKey, ward])
 
   if (viewing) {
     return (
@@ -112,7 +133,7 @@ export function DoctorHome({ user, onSignOut }: { user: StaffUser; onSignOut: ()
 
   return (
     <Screen
-      title={TITLES[tab]}
+      title={tab === 'inpatients' && ward ? 'Inpatients' : TITLES[tab]}
       subtitle={user.name}
       onRefresh={async () => {
         setRefreshKey((k) => k + 1)
@@ -142,7 +163,7 @@ export function DoctorHome({ user, onSignOut }: { user: StaffUser; onSignOut: ()
         <>
           <Notice text={error} />
           {!inpatients && !error && <Loading />}
-          {inpatients?.length === 0 && <Empty text="You have no patient admitted right now." />}
+          {inpatients?.length === 0 && <Empty text={ward ? 'No patient is admitted right now.' : 'You have no patient admitted right now.'} />}
           {inpatients?.map((a) => (
             <Pressable key={a.id} onPress={() => setViewing({ patient: a.patient, admissionId: a.id, subtitle: a.ipd_no })} accessibilityRole="button">
               <Card>
@@ -154,6 +175,7 @@ export function DoctorHome({ user, onSignOut }: { user: StaffUser; onSignOut: ()
                     </Text>
                     <Text style={text.muted}>
                       {a.patient.age_label} / {a.patient.gender.charAt(0).toUpperCase()} · {a.ipd_no}
+                      {ward ? ` · ${a.doctor.name}` : ''}
                     </Text>
                   </View>
                   <Text style={text.strong}>{stay(a.admitted_at)}</Text>
