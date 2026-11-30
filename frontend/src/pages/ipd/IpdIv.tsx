@@ -8,7 +8,7 @@ import { ask } from '../../questions'
 import { useLandOn } from '../../rangeInAddress'
 import { serverMs, whenAt } from './chartClock'
 import { DoseWindow, type BottleStep } from './DoseWindow'
-import { endLine, infusionLine, infusionOrders, laterStartLine, logTime, openBottles, ratesLine, runningLine, stoppedLine } from './ivRows'
+import { endLine, infusionLine, infusionOrders, laterStartLine, logTime, openBottles, ordersFromSheet, ratesLine, runningLine, stoppedLine } from './ivRows'
 import { orderLine, serverDay, type BedsideChart, type ChartOrder, type DoseTarget, type Sent } from './marGrid'
 import type { ChartPartProps, InfusionRow, IvSheet } from './nursingTypes'
 
@@ -27,7 +27,14 @@ type Opened = { target: DoseTarget; bottle?: BottleStep }
  */
 export function IpdIv({ chart, url, offset, write, canChart, send, quiet, fromLink }: ChartPartProps) {
   const [deviceNow, setDeviceNow] = useState(0)
-  const [sheet, setSheet] = useState<IvSheet | null>(null)
+  // The log as last read, with the chart that was on screen when it came: of the two, answered in the same minute, the
+  // one that came last is the newer.
+  const [log, setLog] = useState<{ sheet: IvSheet; over: BedsideChart } | null>(null)
+  const sheet = log?.sheet ?? null
+  const shownChart = useRef(chart)
+  useEffect(() => {
+    shownChart.current = chart
+  })
   const [opened, setOpened] = useState<Opened | null>(null)
   // A removal or an end taken back from the log that was refused, in the server's words.
   const [failure, setFailure] = useState('')
@@ -54,7 +61,12 @@ export function IpdIv({ chart, url, offset, write, canChart, send, quiet, fromLi
   const readLog = useCallback(async () => {
     await quiet()
     try {
-      await track(inOrder.read(() => api.get<IvSheet>(`${url}/iv`, shownOnScreen).then((res) => res.data), setSheet))
+      await track(
+        inOrder.read(
+          () => api.get<IvSheet>(`${url}/iv`, shownOnScreen).then((res) => res.data),
+          (answer) => setLog({ sheet: answer, over: shownChart.current }),
+        ),
+      )
     } catch {
       // Said by the freshness note; what is shown stays.
     }
@@ -110,8 +122,15 @@ export function IpdIv({ chart, url, offset, write, canChart, send, quiet, fromLi
     }
   }
 
+  // The running list is the log's once it is at least as new as the chart (by the server's clock each answered with):
+  // the look keeps it current, where the chart is read on opening and after a write (W5). Until the log has come, and
+  // while the chart is newer, the chart's.
+  const chartAt = chart.now ?? chart.mar?.now ?? ''
+  const fromLog = log !== null && (log.sheet.now > chartAt || (log.sheet.now === chartAt && log.over === chart)) ? log.sheet.rows : null
   // The orders of the IV chart: those running, and those stopped while a bottle of theirs still runs.
-  const orders = infusionOrders(chart.orders).filter((o) => !o.stopped_at || openBottles(o).length > 0)
+  const orders = (fromLog ? ordersFromSheet(chart.orders, fromLog) : infusionOrders(chart.orders)).filter((o) => !o.stopped_at || openBottles(o).length > 0)
+  // An order the log names that the chart does not hold yet: its bottles are offered, a new one only once the chart has it.
+  const inChart = (id: number) => chart.orders.some((o) => o.id === id)
   const rows = sheet ? [...sheet.rows].sort((a, b) => (a.started_at > b.started_at ? -1 : a.started_at < b.started_at ? 1 : b.dose_id - a.dose_id)) : []
 
   const runningOrder = (o: ChartOrder) => {
@@ -150,7 +169,7 @@ export function IpdIv({ chart, url, offset, write, canChart, send, quiet, fromLi
             </div>
           )
         })}
-        {write && !o.stopped_at && (
+        {write && !o.stopped_at && inChart(o.id) && (
           <div className="mar-actions">
             <button type="button" className={`btn${bottles.length === 0 ? ' primary' : ''}`} onClick={() => openOn({ kind: 'start', orderId: o.id })}>
               {bottles.length === 0 ? 'Start a bottle…' : 'Start another bottle…'}

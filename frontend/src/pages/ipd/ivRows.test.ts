@@ -11,6 +11,7 @@ import {
   logTime,
   notBefore,
   openBottles,
+  ordersFromSheet,
   plainVolume,
   rateEntryLine,
   rateNow,
@@ -170,6 +171,39 @@ describe('which orders and bottles are on the IV chart', () => {
     expect(openBottles({ ...order, infusion: null })).toEqual([])
     // A server a release behind sends no end at all: nothing reads as running.
     expect(openBottles(chartOrder({ doses: [{ ...chartDose(), ended_at: undefined }] }))).toEqual([])
+  })
+})
+
+describe('the running list as the IV sheet last read it (W5)', () => {
+  const DR = { id: 2, name: 'Dr Sample Rao' }
+  const orders = [chartOrder({ doses: [chartDose()] }), chartOrder({ id: 2, title: 'IVF Sample RL 500 ml', frequency: 'continuous', doses: [chartDose({ id: 75 })] }), chartOrder({ id: 3, infusion: null, title: 'Inj Sample 1 g' })]
+
+  it('takes each infusion order’s bottles from the sheet’s rows, its words from the chart; an order with no row has none', () => {
+    const rows = [row({ ended_at: '2026-11-29 10:30', ended_by: B, volume_ml: 300, intake_id: 12 }), row({ dose_id: 71, started_at: '2026-11-29 10:35', started_by: B, rate: '80 ml/hr', rates: [{ id: 4, at: '2026-11-29 10:50', rate: '60 ml/hr', by: B, removable: true }] })]
+    const listed = ordersFromSheet(orders, rows)
+    expect(listed.map((o) => [o.id, o.frequency, openBottles(o).map((d) => d.id)])).toEqual([
+      [1, 'TDS', [71]],
+      [2, 'continuous', []],
+    ])
+    const [running] = openBottles(listed[0])
+    expect(runningLine(running, '2026-11-29')).toBe('Running · 60 ml/hr since 10:50 AM · started 10:35 AM at 80 ml/hr · Sample Nurse B')
+    expect(laterStartLine(listed[0], { id: 70, given_at: '2026-11-29 06:05' }, '2026-11-29')).toBe('No end recorded · a later bottle started 10:35 AM')
+  })
+
+  it('takes a stop from the sheet when the chart has not heard of it, and never undoes the chart’s own', () => {
+    const stopped = ordersFromSheet(orders, [row({ order_stopped: { at: '2026-11-29 10:40', by: DR } })])
+    expect(stoppedLine(stopped[0], '2026-11-29')).toBe('Order stopped 10:40 AM by Dr Sample Rao')
+    const chartStop = [chartOrder({ stopped_at: '2026-11-29 09:00', stopper: DR, doses: [chartDose()] })]
+    expect(stoppedLine(ordersFromSheet(chartStop, [row()])[0], '2026-11-29')).toBe('Order stopped 9:00 AM by Dr Sample Rao')
+  })
+
+  it('adds an order the chart does not hold yet from its rows, once one of them runs', () => {
+    const fresh = row({ dose_id: 90, order_id: 9, title: 'Inj Sample insulin drip', dose: '50 units in 50 ml', side: 'drug', insulin: true, started_at: '2026-11-29 10:45', rate: '5 ml/hr' })
+    const listed = ordersFromSheet(orders, [row(), fresh])
+    expect(listed.map((o) => o.id)).toEqual([1, 2, 9])
+    expect(listed[2]).toMatchObject({ kind: 'medicine', title: 'Inj Sample insulin drip', dose: '50 units in 50 ml', infusion: 'drug', insulin: true, stopped_at: null })
+    expect(openBottles(listed[2]).map((d) => d.id)).toEqual([90])
+    expect(ordersFromSheet(orders, [row(), { ...fresh, ended_at: '2026-11-29 10:55' }]).map((o) => o.id)).toEqual([1, 2])
   })
 })
 

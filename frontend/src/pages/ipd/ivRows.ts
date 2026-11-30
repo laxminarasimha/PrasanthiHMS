@@ -100,6 +100,63 @@ export const stoppedLine = (order: Pick<ChartOrder, 'stopped_at' | 'stopper'>, d
 /** The infusion orders of the chart: those the doctor marked as given as an infusion (an IV fluid, or a medicine run in). */
 export const infusionOrders = (orders: ChartOrder[]) => orders.filter((o) => o.kind === 'medicine' && isInfusion(o))
 
+/**
+ * The infusion orders with their bottles as the IV sheet last read them (W5): its look keeps them current, where the
+ * chart is read on opening and after a write. Each infusion order of the chart takes its bottles, and a stop, from the
+ * sheet's rows (an order with none has no bottle); an order the chart does not hold yet (written since it was read) is
+ * taken from its rows alone, once one of them runs. The doses carry what the running list reads; the sheet does not say
+ * when a start was entered, so its start time stands for that.
+ */
+export function ordersFromSheet(orders: ChartOrder[], rows: InfusionRow[]): ChartOrder[] {
+  const rowsOf = (orderId: number) => rows.filter((r) => r.order_id === orderId)
+  const stopOf = (mine: InfusionRow[]) => mine.find((r) => r.order_stopped)?.order_stopped ?? null
+  const asDose = (r: InfusionRow): ChartDose => ({
+    id: r.dose_id,
+    given_at: r.started_at,
+    status: 'given',
+    remarks: r.remarks,
+    giver: r.started_by,
+    given_by: r.started_by?.id ?? null,
+    created_at: r.started_at,
+    rate: r.rate,
+    ended_at: r.ended_at,
+    ender: r.ended_by,
+    volume_ml: r.volume_ml,
+    intake: r.intake_id !== null ? { id: r.intake_id, admission_dose_id: r.dose_id } : null,
+    rates: r.rates.map((x) => ({ id: x.id, admission_dose_id: r.dose_id, changed_at: x.at, rate: x.rate, changed_by: x.by?.id ?? null, changer: x.by })),
+  })
+  const listed: ChartOrder[] = infusionOrders(orders).map((o) => {
+    const mine = rowsOf(o.id)
+    // A stop is never taken back: the chart's stands; else the sheet's, when it has heard of one first.
+    const stop = o.stopped_at ? null : stopOf(mine)
+    return { ...o, doses: mine.map(asDose), ...(stop ? { stopped_at: stop.at, stopper: stop.by } : {}) }
+  })
+  const held = new Set(orders.map((o) => o.id))
+  for (const r of rows) {
+    if (r.ended_at !== null || held.has(r.order_id)) continue
+    held.add(r.order_id)
+    const mine = rowsOf(r.order_id)
+    const stop = stopOf(mine)
+    listed.push({
+      id: r.order_id,
+      kind: 'medicine',
+      title: r.title,
+      dose: r.dose,
+      route: r.route,
+      frequency: null,
+      instructions: r.instructions,
+      started_at: mine[0].started_at,
+      stopped_at: stop?.at ?? null,
+      orderer: null,
+      stopper: stop?.by ?? null,
+      doses: mine.map(asDose),
+      infusion: r.side,
+      insulin: r.insulin ?? null,
+    })
+  }
+  return listed
+}
+
 /** A cell a bottle of this order may be started in at this moment: within the cell's reach and window, and not one stopped before. */
 export type StartCell = { day: string; slot: string; cell: MarCell }
 

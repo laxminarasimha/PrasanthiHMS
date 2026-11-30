@@ -197,6 +197,75 @@ describe('the IV part: each order given as an infusion, with its running bottle'
     expect(within(dialog()).getByText('Order stopped 8:30 AM by Dr Sample Rao')).toBeTruthy()
   })
 
+  /** The first look answers as the chart does; each later look, at 11 AM, with what was written since on another device. */
+  const looks = (later: InfusionRow[]) => {
+    let asked = 0
+    return () => {
+      asked += 1
+      return Promise.resolve({ data: asked === 1 ? sheet([row()]) : { rows: later, open: true, now: '2026-11-29 11:00' } })
+    }
+  }
+  const lookAgain = async () => {
+    await screen.findByRole('table')
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+
+  it('keeps its running list as current as the log: an end recorded on another device takes the bottle off at the next look (W5)', async () => {
+    show(running(), looks([row({ ended_at: '2026-11-29 10:30', ended_by: B })]))
+    const list = await infusions()
+    expect(within(list).getByText('Running since 6:05 AM · 100 ml/hr · Sample Nurse A')).toBeTruthy()
+    await lookAgain()
+    await waitFor(() => expect(within(screen.getByRole('table')).getByText('Ended 10:30 AM by Sample Nurse B · volume not recorded')).toBeTruthy())
+    const ns = within(list).getAllByRole('listitem')[0]
+    expect(within(ns).queryByText(/Running since 6:05 AM/)).toBeNull()
+    expect(within(ns).getByText('No bottle running.')).toBeTruthy()
+    expect(within(ns).getAllByRole('button').map((b) => b.textContent)).toEqual(['Start a bottle…'])
+  })
+
+  it('says a stop written on another device at the next look: take it down, with Finished only, in the list and its window (W5, A4)', async () => {
+    show(running(), looks([row({ order_stopped: { at: '2026-11-29 10:40', by: DR } })]))
+    const list = await infusions()
+    await lookAgain()
+    expect(await within(list).findByText('Order stopped 10:40 AM by Dr Sample Rao')).toBeTruthy()
+    const ns = within(list).getAllByRole('listitem')[0]
+    expect(within(ns).getByText('Take it down, then record Finished.')).toBeTruthy()
+    expect(within(ns).getAllByRole('button').map((b) => b.textContent)).toEqual(['Finished…'])
+    fireEvent.click(within(ns).getByRole('button', { name: 'Finished…' }))
+    expect(within(dialog()).getByText('Order stopped 10:40 AM by Dr Sample Rao')).toBeTruthy()
+    expect(within(dialog()).queryByRole('button', { name: /the whole bottle/ })).toBeNull()
+  })
+
+  it('lists a bottle started on another device at the next look, with its rate and who started it (W5)', async () => {
+    show(running(), looks([row(), row({ dose_id: 75, order_id: 2, title: 'IVF Sample RL 500 ml', started_at: '2026-11-29 10:45', started_by: B, rate: '80 ml/hr' })]))
+    const list = await infusions()
+    await lookAgain()
+    expect(await within(list).findByText('Running since 10:45 AM · 80 ml/hr · Sample Nurse B')).toBeTruthy()
+    const rlItem = within(list).getAllByRole('listitem')[1]
+    expect(within(rlItem).getAllByRole('button').map((b) => b.textContent)).toEqual(['Change rate…', 'Finished…', 'Start another bottle…'])
+  })
+
+  it('follows the chart its own Finished answered until the log is read again, so the bottle never shows as running meanwhile (W5)', async () => {
+    let asked = 0
+    let answer: (a: { data: IvSheet }) => void = () => undefined
+    show(running(), () => {
+      asked += 1
+      return asked === 1 ? Promise.resolve({ data: sheet([row()]) }) : new Promise<{ data: IvSheet }>((done) => (answer = done))
+    })
+    await screen.findByRole('table')
+    const list = await infusions()
+    fireEvent.click(within(list).getByRole('button', { name: 'Finished…' }))
+    // Answered in the same minute as the look: the bottle ended.
+    const six = cell('2026-11-29 06:00', { state: 'done', chase_until: null, window_to: '2026-11-29 13:00', doses: [entry({ ended_at: '2026-11-29 09:00', ender: A })] })
+    post.mockResolvedValue({ data: chartOf(mar('2026-11-29 09:00', { '06:00': six }), [chartOrder(tds, [chartDose({ ended_at: '2026-11-29 09:00' })]), chartOrder(rl, [])]) })
+    fireEvent.click(inDialog('Record Finished'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(asked).toBe(2))
+    expect(within(within(list).getAllByRole('listitem')[0]).getByText('No bottle running.')).toBeTruthy()
+    answer({ data: sheet([row({ ended_at: '2026-11-29 09:00', ended_by: A })]) })
+    await waitFor(() => expect(within(screen.getByRole('table')).getByText('Ended 9:00 AM by Sample Nurse A · volume not recorded')).toBeTruthy())
+    expect(within(within(list).getAllByRole('listitem')[0]).getByText('No bottle running.')).toBeTruthy()
+  })
+
   it('names an older bottle left open when a later one was started, with Finished still offered for it (A3)', async () => {
     const chart = running('2026-11-29 15:00')
     chart.orders[0].doses = [chartDose({ id: 71, given_at: '2026-11-29 14:10' }), chartDose()]
