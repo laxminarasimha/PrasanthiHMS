@@ -90,8 +90,10 @@ const dayBills = {
   bills: [
     { id: 31, bill_no: 'B000031', kind: 'appointment', order_no: null, lab_order_id: null, created_at: `${TODAY} 09:55`, appointment_id: 11, doctor: 'Dr Sample Rao', subtotal: 500, discount: 0, tax: 0, total: 500, paid: 500, due: 0, moved_to_ipd: 0, cancelled_at: null, cancel_reason: null, items: [{ id: 1, description: 'Consultation', quantity: 1, unit_price: 500, discount: 0, amount: 500 }], payments: [{ type: 'payment', mode: 'cash', amount: 500 }], tests: [] },
     {
+      // One test carries a discount of its own, so the Disc. column shows both an amount and the way to give one.
       id: 33, bill_no: 'B000033', kind: 'lab', order_no: 'L000041', lab_order_id: 41, created_at: `${TODAY} 10:10`, appointment_id: 11, doctor: 'Dr Sample Rao', subtotal: 900, discount: 0, tax: 0, total: 900, paid: 0, due: 900, moved_to_ipd: 0, cancelled_at: null, cancel_reason: null,
-      items: [{ id: 2, description: 'Complete Blood Picture', quantity: 1, unit_price: 300, discount: 0, amount: 300 }, { id: 3, description: 'Fasting Blood Sugar', quantity: 1, unit_price: 300, discount: 0, amount: 300 }, { id: 4, description: 'Thyroid Profile (T3, T4, TSH)', quantity: 1, unit_price: 300, discount: 0, amount: 300 }],
+      discount_reason: 'Staff or staff family', discount_allowed_by: 'Dr Sample Rao',
+      items: [{ id: 2, description: 'Complete Blood Picture', quantity: 1, unit_price: 300, discount: 0, gst_percent: 0, amount: 300 }, { id: 3, description: 'Fasting Blood Sugar', quantity: 1, unit_price: 300, discount: 0, gst_percent: 0, amount: 300 }, { id: 4, description: 'Thyroid Profile (T3, T4, TSH)', quantity: 1, unit_price: 350, discount: 50, gst_percent: 0, amount: 300 }],
       payments: [],
       tests: [{ id: 51, name: 'Complete Blood Picture', stage: 'approved', price: 300 }, { id: 52, name: 'Fasting Blood Sugar', stage: 'collected', price: 300 }, { id: 53, name: 'Thyroid Profile (T3, T4, TSH)', stage: 'booked', price: 300 }],
     },
@@ -117,8 +119,19 @@ const received = [
   { id: 60, at: '2026-11-02 11:16', bill_id: 20, bill_no: 'B000020', kind: 'appointment', type: 'payment', mode: 'upi', amount: 500, reference: 'UPI 1234', received_by: 'Sample Desk' },
 ]
 
+// What the desk can add to a bill: a service, two lab tests and a package, from the price list and the lab's list.
+const priceList = [{ id: 9, code: null, name: 'ECG', type: 'other', price: 300, gst_percent: 0, priority: 0, doctor_id: null, is_active: true }]
+const labTests = [
+  { id: 61, code: 'LIP', name: 'Lipid Profile', kind: 'values', default_comment: null, department: 'Biochemistry', sample_type: 'Blood', price: 450, print_order: 1, is_active: true, version: 1 },
+  { id: 62, code: 'HBA', name: 'HbA1c', kind: 'values', default_comment: null, department: 'Biochemistry', sample_type: 'Blood', price: 400, print_order: 2, is_active: true, version: 1 },
+]
+const labPackages = [{ id: 5, name: 'Sample Diabetes Check', price: 700, is_active: true, tests: [{ id: 62, name: 'HbA1c', price: 400 }] }]
+
 const answers: Record<string, unknown> = {
   '/api/front-desk/day-bills': dayBills,
+  '/api/services': priceList,
+  '/api/lab/tests': labTests,
+  '/api/lab/packages': labPackages,
   '/api/front-desk/payments': received,
   '/api/patients/1/overview': overview,
   '/api/me': user,

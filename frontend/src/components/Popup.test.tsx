@@ -103,6 +103,32 @@ describe('a window over the page', () => {
     expect(under).not.toHaveBeenCalled()
   })
 
+  it('does not count typing in a smaller window opened from inside it as its own', () => {
+    const close = vi.fn()
+    function Two() {
+      const [inner, setInner] = useState(true)
+      return (
+        <Popup title="The patient’s bills" onClose={close}>
+          <p>Lines</p>
+          {inner && (
+            <Popup title="Discount on ECG" onClose={() => undefined} foot={<button type="button" onClick={() => setInner(false)}>Save discount</button>}>
+              <input aria-label="Discount" />
+            </Popup>
+          )}
+        </Popup>
+      )
+    }
+    render(<Two />)
+    // Typed in the small window, which then saves and goes.
+    fireEvent.input(screen.getByLabelText('Discount'), { target: { value: '50' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save discount' }))
+    expect(screen.queryByLabelText('Discount')).toBeNull()
+    // Nothing was typed in the window behind: a click outside closes it at once, with no nudge and no question.
+    fireEvent.mouseDown(back())
+    fireEvent.click(back())
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+
   it('opens at its top when asked to, not at a box to type in at its foot', async () => {
     render(
       <Popup title="Bills for Ramesh" focus="window" onClose={() => {}} actions={<button type="button">Print all</button>}>

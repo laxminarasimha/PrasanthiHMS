@@ -8,6 +8,7 @@ import type { BillKind } from '../types'
 import type { Day, DayBill } from './dayBillsData'
 import { SelectField, TextField } from './Field'
 import { Icon } from './Icon'
+import { LineDiscount } from './LineDiscount'
 import { useBillingPreferences } from './useBillingPreferences'
 import { EarlierDate } from './EarlierDate'
 import { earlier } from '../earlierDay'
@@ -16,13 +17,17 @@ const KIND: Record<BillKind, string> = { appointment: 'Consultation and services
 
 /**
  * The bills given to the patient on the day, line by line under each bill's number: what the desk reads back to the
- * patient. A bill made by mistake is cancelled here by someone allowed to; "Open" is for a discount, a refund or a
- * change to its lines.
+ * patient. A line's discount is given, changed or taken off from its Disc. cell; a bill made by mistake is cancelled
+ * here by someone allowed to; "Open" is for a discount on the whole bill, a refund or a change to its lines.
  */
 export function DayLines({ day, patientName, onOpenBill, onChange }: { day: Day; patientName: string; onOpenBill: (billId: number) => void; onChange: () => void }) {
   const { user } = useAuth()
   const [busy, once] = useSendOnce()
   const [error, setError] = useState('')
+  // The line whose discount is being given or changed, in a small window of its own.
+  const [discounting, setDiscounting] = useState<{ bill: number; line: number } | null>(null)
+  const discountBill = discounting && day.bills.find((b) => b.id === discounting.bill)
+  const discountLine = discountBill && discountBill.items.find((i) => i.id === discounting.line)
 
   const cancel = async (b: DayBill) => {
     // The money already paid goes back the way it came, said in the question; another way is chosen on the bill itself.
@@ -101,7 +106,7 @@ export function DayLines({ day, patientName, onOpenBill, onChange }: { day: Day;
                     <a className="icon-btn" href={`/bills/${b.id}/print`} target="_blank" rel="noreferrer" title={`Print bill ${b.bill_no}`} aria-label={`Print bill ${b.bill_no}`}>
                       <Icon name="print" />
                     </a>
-                    <button type="button" className="link" onClick={() => onOpenBill(b.id)} title="Open this bill by itself: a discount, a refund, or a change to its lines">
+                    <button type="button" className="link" onClick={() => onOpenBill(b.id)} title="Open this bill by itself: a discount on the whole bill, a refund, or a change to its lines">
                       Open
                     </button>
                     {!b.cancelled_at && user?.can_delete_bills && (
@@ -121,7 +126,25 @@ export function DayLines({ day, patientName, onOpenBill, onChange }: { day: Day;
                   <td className="wrap">{i.description}</td>
                   <td className="num">{i.quantity}</td>
                   <td className="num">{rupees(i.unit_price)}</td>
-                  <td className="num">{i.discount > 0 ? rupees(i.discount) : ''}</td>
+                  <td className="num">
+                    {/* A bill that has gone onto an IPD bill is discounted there. */}
+                    {b.moved_to_ipd <= 0 && user?.can_front_desk ? (
+                      <button
+                        type="button"
+                        className={`link line-disc${i.discount > 0 ? '' : ' none'}`}
+                        disabled={busy}
+                        onClick={() => setDiscounting({ bill: b.id, line: i.id })}
+                        title={i.discount > 0 ? `Change the discount on ${i.description}` : `Give a discount on ${i.description}`}
+                        aria-label={i.discount > 0 ? `Discount on ${i.description}: ${rupees(i.discount)}. Change it` : `Give a discount on ${i.description}`}
+                      >
+                        {i.discount > 0 ? rupees(i.discount) : 'Add'}
+                      </button>
+                    ) : i.discount > 0 ? (
+                      rupees(i.discount)
+                    ) : (
+                      ''
+                    )}
+                  </td>
                   <td className="num">{rupees(i.amount)}</td>
                   <td className="line-act">
                     {/* The only line of a bill is not removed: the bill itself is cancelled. */}
@@ -136,6 +159,7 @@ export function DayLines({ day, patientName, onOpenBill, onChange }: { day: Day;
           </tbody>
         ))}
       </table>
+      {discountBill && discountLine && <LineDiscount bill={discountBill} line={discountLine} patientName={patientName} onClose={() => setDiscounting(null)} onSaved={onChange} />}
     </div>
   )
 }
@@ -169,6 +193,8 @@ export function DaySummary({ day, patient, onChange }: SummaryProps) {
   const sum = (pick: (b: DayBill) => number) => Math.round(live.reduce((s, b) => s + pick(b), 0) * 100) / 100
   const refunded = sum((b) => b.payments.filter((p) => p.type === 'refund').reduce((s, p) => s + p.amount, 0))
   const fromAdvance = Math.min(day.deposit_balance, day.due)
+  // All that was taken off these bills: off the whole bill, and off single lines.
+  const discounts = sum((b) => b.discount + b.items.reduce((s, i) => s + i.discount, 0))
 
   const done = (words: string) => {
     setNotice(words)
@@ -242,10 +268,10 @@ export function DaySummary({ day, patient, onChange }: SummaryProps) {
           <dt>Billed</dt>
           <dd>{rupees(sum((b) => b.total))}</dd>
         </div>
-        {sum((b) => b.discount) > 0 && (
+        {discounts > 0 && (
           <div>
             <dt>Discount in it</dt>
-            <dd>− {rupees(sum((b) => b.discount))}</dd>
+            <dd>− {rupees(discounts)}</dd>
           </div>
         )}
         <div>

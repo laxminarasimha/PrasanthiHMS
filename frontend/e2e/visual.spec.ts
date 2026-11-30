@@ -195,6 +195,59 @@ test.describe('the patient’s window at the front desk', () => {
     await expect(box).toBeHidden()
   })
 
+  test('a discount is typed on each line being added, a lab test too, and given on a line already billed from its own cell', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await open(page, '/front-desk', 'Sample Lakshmi Devi')
+    await page.getByRole('button', { name: 'Sample Lakshmi Devi', exact: true }).click()
+    const box = page.getByRole('dialog', { name: 'Sample Lakshmi Devi' })
+    await expect(box.getByText('B000033', { exact: true }).first()).toBeVisible()
+
+    // Adding: a lab test and a package have a box for rupees off, like a service; the reason is asked once below them.
+    const find = box.getByLabel('Find a service or lab test to add')
+    for (const words of ['Lipid', 'Diabetes', 'ECG']) {
+      await find.fill(words)
+      await find.press('Enter')
+    }
+    await box.getByLabel('Discount on Lipid Profile').fill('50')
+    await box.getByLabel('Discount on Sample Diabetes Check').fill('100')
+    await expect(box.getByLabel('Discount on ECG')).toBeVisible()
+    await expect(box.getByText('after ₹150 discount')).toBeVisible()
+    await expect(box.getByPlaceholder('Why it is given')).toBeVisible()
+    expect(await cutOff(page)).toEqual([])
+    await box.getByRole('button', { name: 'Save to the bill' }).scrollIntoViewIfNeeded()
+    await expect(page).toHaveScreenshot('patient-window-add-discount-1280.png')
+
+    // Billed already: the discount on a line shows as its amount, a line with none says Add; either opens a small window.
+    await expect(box.getByRole('button', { name: 'Discount on Thyroid Profile (T3, T4, TSH): ₹50. Change it' })).toBeVisible()
+    await box.getByRole('button', { name: 'Give a discount on Fasting Blood Sugar' }).click()
+    const small = page.getByRole('dialog', { name: 'Discount on Fasting Blood Sugar' })
+    await small.getByRole('button', { name: '%' }).click()
+    await small.getByLabel('Discount on Fasting Blood Sugar in percent').fill('10')
+    await expect(small.getByText('= ₹30')).toBeVisible()
+    // The bill already says why it is discounted, so that is shown and not asked again.
+    await expect(small.getByText('Discount on this bill: Staff or staff family · allowed by Dr Sample Rao')).toBeVisible()
+    await expect(small.getByRole('button', { name: 'Save discount' })).toBeEnabled()
+    expect(await cutOff(page)).toEqual([])
+    await expect(page).toHaveScreenshot('line-discount-1280.png')
+    // Escape asks before the typed discount is lost; the small window goes, the patient's window stays.
+    await small.getByRole('button', { name: 'Cancel' }).click()
+    await expect(small).toBeHidden()
+    await expect(box).toBeVisible()
+  })
+
+  test('the discount window fits a 660px window', async ({ page }) => {
+    await page.setViewportSize(NARROW)
+    await open(page, '/front-desk', 'Sample Lakshmi Devi')
+    await page.getByRole('button', { name: 'Sample Lakshmi Devi', exact: true }).click()
+    const box = page.getByRole('dialog', { name: 'Sample Lakshmi Devi' })
+    await box.getByRole('button', { name: 'Give a discount on Complete Blood Picture' }).click()
+    const small = page.getByRole('dialog', { name: 'Discount on Complete Blood Picture' })
+    await small.getByLabel('Discount on Complete Blood Picture in rupees').fill('40')
+    await expect(small.getByText('₹260')).toBeVisible()
+    expect(await cutOff(page)).toEqual([])
+    await expect(page).toHaveScreenshot('line-discount-660.png')
+  })
+
   test('fits a 660px window: the tabs stay in reach and the two parts stack', async ({ page }) => {
     await page.setViewportSize(NARROW)
     await open(page, '/front-desk', 'Sample Lakshmi Devi')

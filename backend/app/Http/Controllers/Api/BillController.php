@@ -231,6 +231,71 @@ class BillController extends Controller
         );
     }
 
+    /**
+     * Gives, changes or takes off the rupee discount on one line already on the bill: a service or a lab test alike.
+     * Why it is given and who allowed it is kept on the bill, as for every discount. If the bill then comes to less
+     * than was paid, `refund_excess` hands the difference back in the same step, as the bill discount does.
+     */
+    public function discountItem(Request $request, Bill $bill, BillItem $item): JsonResponse
+    {
+        abort_unless($item->bill_id === $bill->id, 404);
+        $bill = $this->forChange($request, $bill);
+        $data = $request->validate([
+            'line_discount' => ['required', 'numeric', 'min:0', 'max:9999999'],
+            'refund_excess' => ['sometimes', 'boolean'],
+            'refund_mode' => ['nullable', 'required_if:refund_excess,true', Rule::in(Payment::MODES)],
+        ] + DiscountWhy::RULES);
+
+        // The line as it stands now that the bill is held.
+        $item = $bill->items()->whereKey($item->id)->firstOrFail();
+        $before = round((float) $item->discount, 2);
+        $after = round((float) $data['line_discount'], 2);
+        // Saving the same discount again changes nothing, so it leaves no line in the log.
+        if (abs($after - $before) <= 0.004) {
+            AuditLog::$written = true;
+
+            return response()->json($this->present($bill));
+        }
+        BillOnIpd::refuseChange($bill, 'line_discount', 'the discount is given on the IPD bill');
+
+        $charge = round((float) $item->unit_price * (float) $item->quantity, 2);
+        if ($after > $charge + 0.004) {
+            throw ValidationException::withMessages(['line_discount' => 'The discount cannot be more than the charge.']);
+        }
+        // GST is worked out on what is left after the discount, as when the line was added.
+        $amount = round(max(0, $charge - $after), 2);
+        $tax = round($amount * (float) $item->gst_percent / 100, 2);
+        $worth = round($bill->subtotal + $bill->tax - $item->amount - $item->tax + $amount + $tax - $bill->discount, 2);
+        if ($worth < 0) {
+            throw ValidationException::withMessages(['line_discount' => 'With the discount already on the whole bill, this would take the bill below zero. Reduce the bill discount first.']);
+        }
+        $excess = round($bill->paid - $worth, 2);
+        if ($excess > 0 && ! ($data['refund_excess'] ?? false)) {
+            throw ValidationException::withMessages(['line_discount' => "This discount would bring the bill below what is already paid. Refund ₹{$excess} as well, or refund first."]);
+        }
+
+        $wasWorth = round((float) $bill->total, 2);
+        DB::transaction(function () use ($bill, $item, $data, $after, $amount, $tax, $excess, $request) {
+            if ($after > 0) {
+                DiscountWhy::need($bill, $data);
+            } elseif ((float) $bill->discount <= 0 && ! $bill->items()->whereKeyNot($item->id)->where('discount', '>', 0)->exists()) {
+                // The last discount on the bill is gone, and its reason with it.
+                $bill->forceFill(['discount_reason' => null, 'discount_allowed_by' => null]);
+            }
+            if ($excess > 0) {
+                $bill->payments()->create(['type' => 'refund', 'amount' => $excess, 'mode' => $data['refund_mode'], 'reference' => 'Discount given after payment', 'received_by' => $request->user()->id]);
+            }
+            $item->update(['discount' => $after, 'amount' => $amount, 'tax' => $tax]);
+            $bill->recalculate();
+        });
+
+        $money = fn (float $rupees) => '₹'.number_format($rupees, 2);
+        AuditLog::record('bill.discount', $bill->patient_id, $bill, "{$bill->bill_no} · discount on {$item->description} {$money($before)} → {$money($after)} · bill {$money($wasWorth)} → {$money((float) $bill->total)}"
+            .($excess > 0 ? " · {$money($excess)} refunded" : '').($after > 0 ? DiscountWhy::note($bill) : ''));
+
+        return response()->json($this->present($bill));
+    }
+
     public function removeItem(Request $request, Bill $bill, BillItem $item): JsonResponse
     {
         abort_unless($item->bill_id === $bill->id, 404);
