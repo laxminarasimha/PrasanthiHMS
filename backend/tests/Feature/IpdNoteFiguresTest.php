@@ -377,6 +377,29 @@ class IpdNoteFiguresTest extends TestCase
         $this->assertSame('2026-11-30 09:55', $note->fresh()->fell_at->format('Y-m-d H:i'));
     }
 
+    public function test_when_a_fall_was_put_on_record_stays_through_a_correction_of_its_time_and_goes_with_it(): void
+    {
+        // Recorded with the note, at the server's time.
+        $this->note(['body' => 'Sample: found on the floor.', 'fell' => true, 'fell_at' => '2026-11-30 02:40'])->assertCreated();
+        $note = $this->latest();
+        $noted = fn () => $note->fresh()->fell_noted_at?->format('Y-m-d H:i:s');
+        $this->assertSame('2026-11-30 10:00:40', $noted());
+        // Its time corrected later, or its words changed from an older page: still on record since then.
+        $this->travelTo('2026-11-30 10:30');
+        Sanctum::actingAs($this->nurse);
+        $this->putJson("{$this->url}/{$note->id}", ['noted_at' => '2026-11-30 10:00', 'body' => 'Sample: found on the floor.', 'fell' => true, 'fell_at' => '2026-11-30 02:30'])->assertOk();
+        $this->putJson("{$this->url}/{$note->id}", ['noted_at' => '2026-11-30 10:00', 'body' => 'Sample: found on the floor, helped up.'])->assertOk();
+        $this->assertSame('2026-11-30 10:00:40', $noted());
+        // Cleared, it goes; ticked again, it is on record from then.
+        $this->putJson("{$this->url}/{$note->id}", ['noted_at' => '2026-11-30 10:00', 'body' => 'Sample: did not fall.', 'fell' => false])->assertOk();
+        $this->assertNull($noted());
+        $this->travelTo('2026-11-30 11:00');
+        $this->putJson("{$this->url}/{$note->id}", ['noted_at' => '2026-11-30 10:00', 'body' => 'Sample: fell after all.', 'fell' => true, 'fell_at' => '2026-11-30 02:30'])->assertOk();
+        $this->assertSame('2026-11-30 11:00:00', $noted());
+        // Read on the server only, never sent with the notes.
+        $this->assertArrayNotHasKey('fell_noted_at', $this->getJson($this->url)->assertOk()->json('0'));
+    }
+
     // ---- A database one release behind ----
 
     public function test_the_notes_still_answer_and_save_on_a_database_not_yet_given_the_nursing_chart(): void

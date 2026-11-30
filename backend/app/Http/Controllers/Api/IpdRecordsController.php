@@ -28,6 +28,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -35,6 +36,13 @@ use Illuminate\Validation\ValidationException;
 class IpdRecordsController extends Controller
 {
     // ---- Clinical, nursing and operation notes ----
+
+    /** The columns a note's figures, fall and handover are kept in: a database without them cannot keep that part. */
+    private const NOTE_PARTS = [
+        'round' => ['admission_vital_id'],
+        'fell' => ['fell_at', 'fell_noted_at'],
+        'handover' => ['handover_for', 'handover_kind', 'handover_at'],
+    ];
 
     /**
      * GET …/notes: every note of the stay, newest first, a bare list as every older screen and the phone app read it
@@ -66,7 +74,8 @@ class IpdRecordsController extends Controller
      * record that the patient fell and when (`fell`, `fell_at`, asked of the nurse, never filled in), and, from a login
      * that charts while the patient is admitted, may chart a round of readings taken now (`round`: T, P, BP, RR, SpO₂
      * and pain; intake and output stay on the chart's form), written in the same step as the note, all or nothing.
-     * A note that gives a handover, records a fall or charts a round writes its own audit line, never its text.
+     * A note that gives a handover, records a fall or charts a round writes its own audit line, never its text. On a
+     * database not yet given the columns of those, such a note waits for them, with words; a plain note saves.
      */
     public function storeNote(Request $request, Admission $admission): JsonResponse
     {
@@ -85,7 +94,8 @@ class IpdRecordsController extends Controller
                 $marks['admission_vital_id'] = $vital->id;
             }
             if ($new['fell_at'] !== null) {
-                $marks['fell_at'] = $new['fell_at'];
+                // The fall, and when it was put on record: now.
+                $marks += ['fell_at' => $new['fell_at'], 'fell_noted_at' => $now];
             }
             if ($new['filing'] !== null) {
                 $marks += ['handover_for' => $new['filing']['for'], 'handover_kind' => $new['filing']['kind'], 'handover_at' => $now];
@@ -130,6 +140,11 @@ class IpdRecordsController extends Controller
         $details = $this->boxes($data, $kind);
         $body = $data['body'] ?? null;
         $fallSent = $request->has('fell') && $request->input('fell') !== null;
+        // A fall set, moved or cleared on a database not yet given the fall's columns waits for them.
+        $waiting = $fallSent ? self::waiting(['fell' => true]) : [];
+        if ($waiting !== []) {
+            throw ValidationException::withMessages($waiting);
+        }
 
         [$saved, $before, $after] = DB::transaction(function () use ($note, $data, $kind, $details, $body, $fallSent, $admission, $now, $user) {
             // First the note's row is held and read again, so the round it charted is the one it charts now: a round
@@ -151,6 +166,11 @@ class IpdRecordsController extends Controller
             $held->fill(['noted_at' => $data['noted_at'], 'body' => $body, 'details' => $details ?: null, 'updated_by' => $user->id]);
             if ($fallSent) {
                 $held->forceFill(['fell_at' => $after]);
+                // When the fall was put on record: now, for a fall this change records; kept when only its time is
+                // corrected; gone with the fall.
+                if ($after === null || $before === null) {
+                    $held->forceFill(['fell_noted_at' => $after === null ? null : $now]);
+                }
             }
             $held->save();
 
@@ -222,7 +242,8 @@ class IpdRecordsController extends Controller
 
     /**
      * A new note's fields, checked: its kind, time, text and boxes as before, and on a nursing note the handover tick,
-     * the fall with its time and the round of figures. Every refusal is keyed as the form shows it, all at once.
+     * the fall with its time and the round of figures. Every refusal is keyed as the form shows it, all at once; a part
+     * the database cannot keep yet among them, under its own key.
      *
      * @return array{kind: string, at: CarbonImmutable, body: string|null, details: array<string, string>|null, round: array<string, mixed>|null, fell_at: CarbonImmutable|null, filing: array{kind: string, for: CarbonImmutable}|null}
      */
@@ -278,14 +299,16 @@ class IpdRecordsController extends Controller
         } elseif ($giving && $admission->status !== 'admitted') {
             $problems['handover'] = 'This patient is no longer admitted: a handover is given only while the patient is in.';
         }
+        $falling = filter_var($data['fell'] ?? false, FILTER_VALIDATE_BOOLEAN);
         $fellAt = null;
-        if (filter_var($data['fell'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+        if ($falling) {
             try {
                 $fellAt = $this->fallTime($data, $admission, $kind, $now);
             } catch (ValidationException $e) {
                 $problems += array_map(fn ($messages) => $messages[0], $e->errors());
             }
         }
+        $problems += self::waiting(['round' => $withRound, 'fell' => $falling, 'handover' => $giving]);
         if ($problems !== []) {
             throw ValidationException::withMessages($problems);
         }
@@ -301,6 +324,26 @@ class IpdRecordsController extends Controller
             'fell_at' => $fellAt,
             'filing' => $filing,
         ];
+    }
+
+    /**
+     * The parts sent with a note (`round`, `fell`, `handover`) that the database cannot keep yet (code uploaded before
+     * the sync, or a sync stopped halfway), each refused under its own key: the note waits, never saved without them,
+     * while a plain note saves as always. The notes' columns are read once, and only when such a part is sent.
+     *
+     * @param  array<string, bool>  $sent
+     * @return array<string, string>
+     */
+    private static function waiting(array $sent): array
+    {
+        $parts = array_keys(array_filter($sent));
+        if ($parts === []) {
+            return [];
+        }
+        $columns = array_map('strtolower', Schema::getColumnListing('admission_notes'));
+        $missing = array_filter($parts, fn (string $part) => array_diff(self::NOTE_PARTS[$part], $columns) !== []);
+
+        return array_fill_keys($missing, 'The chart is being updated: save this note again in a few minutes.');
     }
 
     /**

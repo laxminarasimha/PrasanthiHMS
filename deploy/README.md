@@ -41,6 +41,10 @@ deploy/ftp-deploy.sh https://hms.yourdomain.com
 
 It builds the package, puts the public files in the web folder and the rest of the app in `app/` beside them (blocked from the web by `app/.htaccess`), uploads one archive and unpacks it on the server. It stops if `app/` turns out not to be blocked. FTP settings are read from `backend/.env`: `DEPLOY_FTP_HOST`, `DEPLOY_FTP_USER`, `DEPLOY_FTP_PASSWORD` and, if the server's certificate carries the hosting company's name, `DEPLOY_FTP_TLS_NAME`.
 
+Before anything is built, it reads the live database's migrations (`php artisan db:sync-remote --status`, with the `REMOTE_DB_*` settings in `backend/.env`). It stops while a migration of this release has not run there, or when they cannot be read, because code uploaded before its tables and columns are there fails on them: run `cd backend && php artisan db:sync-remote`, then deploy again. It also stops when the checkout has no `backend/vendor` (a fresh git worktree, for example), which that reading needs: deploy from the main checkout, or link its `backend/vendor` into this one, then deploy again.
+
+`SKIP_SYNC_CHECK=1 deploy/ftp-deploy.sh https://hms.yourdomain.com` leaves that check out, the `backend/vendor` stop with it. Use it only when the live database cannot be reached and the release adds no migration; the deploy then ends by saying the migrations were not checked.
+
 ## Before real patients go in (once)
 
 The server database was first filled from sample data, including logins ending in `@prasanthi.test` whose password is public. Create your own admin login and switch those off. Run this on your computer; it asks for the password in the terminal and does not store it anywhere:

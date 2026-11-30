@@ -8,8 +8,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /*
  * The handover marks (handover_for, handover_kind, handover_at, taken_by, taken_at, taken_mark), the fall a nursing
- * note records (fell_at) and the round it charted (admission_vital_id) are not fillable: each is set only by its own
- * code, never by a note's save, so a change of the text from a page opened before them can neither set nor clear one.
+ * note records (fell_at, and fell_noted_at, when it was put on record) and the round it charted (admission_vital_id)
+ * are not fillable: each is set only by its own code, never by a note's save, so a change of the text from a page
+ * opened before them can neither set nor clear one.
  */
 
 /**
@@ -37,8 +38,8 @@ class AdmissionNote extends Model
      */
     public const HANDOVER_KINDS = ['shift', 'other', 'move'];
 
-    /** What the note said when it was taken is compared on the server only. */
-    protected $hidden = ['taken_mark'];
+    /** What the note said when it was taken, and when its fall was put on record, are read on the server only. */
+    protected $hidden = ['taken_mark', 'fell_noted_at'];
 
     /**
      * @return array<string, string>
@@ -48,7 +49,7 @@ class AdmissionNote extends Model
         return [
             'noted_at' => 'datetime:Y-m-d H:i', 'details' => 'array',
             'handover_for' => 'datetime:Y-m-d H:i', 'handover_at' => 'datetime:Y-m-d H:i', 'taken_at' => 'datetime:Y-m-d H:i', 'fell_at' => 'datetime:Y-m-d H:i',
-            'taken_by' => 'integer', 'admission_vital_id' => 'integer',
+            'fell_noted_at' => 'datetime', 'taken_by' => 'integer', 'admission_vital_id' => 'integer',
         ];
     }
 

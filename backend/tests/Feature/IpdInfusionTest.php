@@ -547,6 +547,37 @@ class IpdInfusionTest extends TestCase
         $this->assertSame('2026-11-29 11:00', $bottle->fresh()->ended_at->format('Y-m-d H:i'));
     }
 
+    public function test_a_closed_cases_bottle_whose_rate_was_changed_after_the_discharge_time_says_the_way_to_finish_it(): void
+    {
+        $order = $this->write(['frequency' => 'continuous', 'slots' => [], 'prn' => false, 'stat' => false, 'infusion' => 'fluid']);
+        $this->travelTo('2026-11-29 09:00');
+        $this->start($order, ['rate' => '100 ml/hr'])->assertCreated();
+        $bottle = $this->bottleOf($order);
+        // The rate was changed at 2:30 PM while the patient was in; the discharge, entered at 3 PM, was timed 2:00 PM.
+        $this->travelTo('2026-11-29 14:30');
+        $this->postJson("{$this->url}/doses/{$bottle->id}/rate", ['rate' => '60 ml/hr'])->assertOk();
+        $this->travelTo('2026-11-29 15:00');
+        Sanctum::actingAs($this->doctor);
+        $this->postJson("/api/ipd/admissions/{$this->case->id}/discharge", ['status' => 'discharged', 'discharged_at' => '2026-11-29 14:00'])->assertOk();
+        Sanctum::actingAs($this->nurse);
+
+        // Whatever time is entered, before the discharge time or after it, the nurse is told the way out.
+        $words = 'The rate was changed at 2:30 PM, after the discharge time (2:00 PM): a doctor corrects the discharge time first, then record Finished.';
+        foreach ([[], ['ended_at' => '2026-11-29 13:50'], ['ended_at' => '2026-11-29 14:00'], ['ended_at' => '2026-11-29 14:45']] as $sent) {
+            $this->postJson("{$this->url}/doses/{$bottle->id}/end", $sent)->assertStatus(422)->assertJsonPath('errors.ended_at.0', $words);
+        }
+        $this->assertNull($bottle->fresh()->ended_at);
+
+        // Once a doctor has put the discharge time right, Finished is recorded, up to it.
+        Sanctum::actingAs($this->doctor);
+        $this->postJson("/api/ipd/admissions/{$this->case->id}/discharge-time", ['discharged_at' => '2026-11-29 14:50', 'reason' => 'Sample: left at 2:50 PM'])->assertOk();
+        Sanctum::actingAs($this->nurse);
+        $this->postJson("{$this->url}/doses/{$bottle->id}/end", ['ended_at' => '2026-11-29 14:55'])->assertStatus(422)
+            ->assertJsonPath('errors.ended_at.0', 'The patient went home at 29 Nov 2:50 PM: enter the time the bottle finished, up to then.');
+        $this->postJson("{$this->url}/doses/{$bottle->id}/end", ['ended_at' => '2026-11-29 14:45'])->assertOk();
+        $this->assertSame('2026-11-29 14:45', $bottle->fresh()->ended_at->format('Y-m-d H:i'));
+    }
+
     // ---- Removals ----
 
     public function test_a_bottle_on_the_intake_and_a_reading_an_insulin_dose_was_decided_on_are_not_removed_first_and_nothing_once_the_stay_is_closed(): void

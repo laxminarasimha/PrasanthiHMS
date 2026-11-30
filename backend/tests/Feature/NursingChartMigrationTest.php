@@ -6,6 +6,7 @@ use App\Models\Admission;
 use App\Models\AdmissionBed;
 use App\Models\AdmissionDose;
 use App\Models\AdmissionFluid;
+use App\Models\AdmissionNote;
 use App\Models\AdmissionOrder;
 use App\Models\AdmissionVital;
 use App\Models\Bed;
@@ -31,8 +32,9 @@ use Tests\TestCase;
  * patients and medicines throughout.
  *
  * Today's writes save on such a database too, as an older page's did: an order from the new form with no mark set,
- * a round with intake, output and a 0-10 pain score, a case reopened. What it cannot keep (an insulin or infusion
- * mark, a FLACC score) is refused with words, never dropped; on a database given the nursing chart each is kept.
+ * a round with intake, output and a 0-10 pain score, a case reopened, a plain note. What it cannot keep (an insulin or
+ * infusion mark, a FLACC score, a note's figures, fall or handover) is refused with words, never dropped; on a
+ * database given the nursing chart each is kept.
  */
 class NursingChartMigrationTest extends TestCase
 {
@@ -49,7 +51,7 @@ class NursingChartMigrationTest extends TestCase
         'admission_fluids' => ['admission_vital_id', 'admission_dose_id'],
         'admission_orders' => ['infusion', 'insulin'],
         'admission_doses' => ['rate', 'ended_at', 'ended_by', 'ended_entered_at', 'volume_ml', 'admission_vital_id'],
-        'admission_notes' => ['handover_for', 'handover_kind', 'handover_at', 'taken_by', 'taken_at', 'taken_mark', 'admission_vital_id', 'fell_at'],
+        'admission_notes' => ['handover_for', 'handover_kind', 'handover_at', 'taken_by', 'taken_at', 'taken_mark', 'admission_vital_id', 'fell_at', 'fell_noted_at'],
         'admissions' => ['reopened_at', 'dm_item_id'],
     ];
 
@@ -292,6 +294,40 @@ class NursingChartMigrationTest extends TestCase
         $this->travelTo('2026-11-29 10:10');
         $this->postJson("{$case}/reopen", ['reason' => 'Closed by mistake again'])->assertOk()->assertJsonPath('status', 'admitted');
         $this->assertSame(['admitted', null, $stay->bed_id, $stay->bed_id], [$stay->fresh()->status, $stay->fresh()->discharged_at, $stay->fresh()->bed_id, $heldBed()]);
+    }
+
+    public function test_a_notes_figures_fall_or_handover_waits_for_their_columns_and_a_plain_note_saves(): void
+    {
+        [, $nurse, $stay] = $this->ward();
+        $notes = "/api/ipd/admissions/{$stay->id}/notes";
+        $note = fn (array $more = []) => $more + ['kind' => 'nursing', 'noted_at' => '2026-11-29 09:30', 'body' => 'Sample: settled.'];
+        $waits = 'The chart is being updated: save this note again in a few minutes.';
+        $saved = fn () => [AdmissionNote::count(), AdmissionVital::count()];
+        Exceptions::fake();
+        Sanctum::actingAs($nurse);
+
+        // A sync stopped among the handover's columns: a handover waits, and nothing of it is saved; a fall and figures
+        // are kept, as their columns are there.
+        Schema::table('admission_notes', fn (Blueprint $t) => $t->dropColumn('handover_at'));
+        $this->postJson($notes, $note(['handover' => true]))->assertStatus(422)->assertJsonPath('errors.handover.0', $waits)->assertJsonMissingValidationErrors(['round', 'fell']);
+        $this->assertSame([0, 0], $saved());
+        $this->postJson($notes, $note(['fell' => true, 'fell_at' => '2026-11-29 02:40', 'round' => ['pulse' => 96]]))->assertCreated();
+        $this->assertSame(['2026-11-29 02:40', AdmissionVital::sole()->id], [AdmissionNote::sole()->fell_at?->format('Y-m-d H:i'), AdmissionNote::sole()->admission_vital_id]);
+
+        // Not given the nursing chart at all: figures, a fall and a handover each wait, and nothing of the note is saved.
+        $this->migration()->down();
+        $this->postJson($notes, $note(['round' => ['pulse' => 84, 'pain_scale' => 'nrs', 'pain_score' => 2]]))->assertStatus(422)->assertJsonPath('errors.round.0', $waits);
+        $this->postJson($notes, $note(['fell' => true, 'fell_at' => '2026-11-29 02:40']))->assertStatus(422)->assertJsonPath('errors.fell.0', $waits);
+        $this->postJson($notes, $note(['handover' => true]))->assertStatus(422)->assertJsonPath('errors.handover.0', $waits);
+        $this->assertSame([1, 1], $saved());
+
+        // A plain note saves as an older page's, and its words change as before; a change that records a fall waits.
+        $this->postJson($notes, $note(['body' => 'Sample: plain note.']))->assertCreated();
+        $plain = AdmissionNote::query()->latest('id')->firstOrFail();
+        $this->putJson("{$notes}/{$plain->id}", ['noted_at' => '2026-11-29 09:30', 'body' => 'Sample: plain note.', 'fell' => true, 'fell_at' => '2026-11-29 02:40'])
+            ->assertStatus(422)->assertJsonPath('errors.fell.0', $waits);
+        $this->putJson("{$notes}/{$plain->id}", ['noted_at' => '2026-11-29 09:30', 'body' => 'Sample: plain note, changed.'])->assertOk();
+        $this->assertSame([2, 1, 'Sample: plain note, changed.'], [...$saved(), $plain->fresh()->body]);
     }
 
     /**
