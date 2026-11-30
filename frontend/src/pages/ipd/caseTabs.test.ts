@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CASE_TABS, caseTabsFor, usualCaseTab, usualChartPart } from './caseTabs'
+import { CASE_TABS, CHART_PARTS, caseTabsFor, caseViewOf, shownPart, usualCaseTab, usualChartPart } from './caseTabs'
 import type { User } from '../../types'
 
 const person = (can: Partial<User>) => ({ id: 1, name: 'Sample Person', role: 'nurse', ...can }) as User
@@ -36,5 +36,30 @@ describe('which tab an IPD case opens at', () => {
     expect(usualCaseTab(person({ can_consult: true }))).toBe('charts')
     expect(usualCaseTab(person({ can_consult: false }))).toBe('bill')
     expect(usualCaseTab(null)).toBe('bill')
+  })
+})
+
+describe('the parts of the chart an address names', () => {
+  const nurse = person({ can_chart_ipd: true, can_consult: true, can_ipd: true })
+  const doctor = person({ role: 'doctor', can_chart_ipd: true, can_consult: true, can_approve_ipd: true })
+  const view = (who: User, search: string) => caseViewOf(who, new URLSearchParams(search))
+
+  it('knows the nursing chart’s parts, the older names kept so that old links still land', () => {
+    expect(CHART_PARTS).toEqual(['vitals', 'medicines', 'fluids', 'iv', 'sugar', 'morse'])
+    expect(['tab=charts&part=iv', 'tab=charts&part=sugar', 'tab=charts&part=morse'].map((s) => view(nurse, s))).toEqual(['charts/iv', 'charts/sugar', 'charts/morse'])
+  })
+
+  it('reads intake and output as the TPR and intake / output chart, the one screen that shows it now', () => {
+    expect(shownPart('fluids')).toBe('vitals')
+    expect(CHART_PARTS.map(shownPart)).toEqual(['vitals', 'medicines', 'vitals', 'iv', 'sugar', 'morse'])
+    expect(view(nurse, 'tab=charts&part=fluids')).toBe('charts/vitals')
+    expect(view(nurse, 'tab=charts&part=fluids')).toBe(view(nurse, 'tab=charts&part=vitals'))
+    // A doctor's usual part is that chart too, by either name.
+    expect([view(doctor, 'tab=charts'), view(doctor, 'tab=charts&part=fluids')]).toEqual(['charts/vitals', 'charts/vitals'])
+  })
+
+  it('takes anything else as the usual part, and keeps the medicines first for a nurse', () => {
+    expect(['tab=charts&part=pain', 'tab=charts&part=IV', 'tab=charts&part='].map((s) => view(nurse, s))).toEqual(Array(3).fill('charts/medicines'))
+    expect(usualChartPart(nurse)).toBe('medicines')
   })
 })

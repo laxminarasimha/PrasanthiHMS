@@ -23,7 +23,20 @@ type Draft = { id: number | null; kind: NoteKind; noted_at: string; body: string
 const blank = (kind: NoteKind): Draft => ({ id: null, kind, noted_at: nowLocal(), body: '', details: {} })
 
 /** Clinical, nursing and operation notes of one stay: together as one story, or one kind at a time. Newest first. */
-export function IpdNotes({ admissionId, canEdit }: { admissionId: number; canEdit: boolean }) {
+export function IpdNotes({
+  admissionId,
+  canEdit,
+}: {
+  admissionId: number
+  canEdit: boolean
+  /** The stay is admitted: handovers are given and taken, and a note's figures charted, only then. */
+  open?: boolean
+  /** This login writes the bedside chart: a new nursing note may carry its figures. */
+  charts?: boolean
+  userId?: number
+  /** This login works on the ward (charts, does not approve IPD work): it gives and takes handovers. */
+  onWard?: boolean
+}) {
   const [notes, setNotes] = useState<AdmissionNote[] | null>(null)
   const [kind, setKind] = useState<NoteKind | 'all'>('all')
   const [draft, setDraft] = useState<Draft | null>(null)

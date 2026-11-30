@@ -1,14 +1,20 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import type { AxiosError } from 'axios'
 import { api, fieldErrors, shownOnScreen } from '../../api'
 import { ObservationGraphs } from '../../components/ObservationGraphs'
 import { clock, longDate, nowLocal, today } from '../../format'
 import { useChoiceInAddress } from '../../rangeInAddress'
+import { leaveThen } from '../../unsaved'
 import { addDays, at, clockOffset, mine, stamp } from './chartClock'
-import { CHART_PARTS, type ChartPart } from './caseTabs'
+import { CHART_PARTS, shownPart, type ChartPart } from './caseTabs'
+import { IpdIv } from './IpdIv'
 import { IpdMar } from './IpdMar'
+import { IpdMorse } from './IpdMorse'
+import { IpdSugar } from './IpdSugar'
 import { serverDay, type BedsideChart, type Sent } from './marGrid'
 import type { Mar } from './marTypes'
+import type { ChartPartProps, FallRisk, Look } from './nursingTypes'
 import { ask } from '../../questions'
 
 const blankVitals = () => ({ recorded_at: nowLocal(), temperature_f: '', pulse: '', bp_systolic: '', bp_diastolic: '', resp_rate: '', spo2: '', blood_sugar: '', pain_score: '', notes: '' })
@@ -34,15 +40,26 @@ const LATEST: { key: Reading; label: string; unit: string }[] = [
 ]
 const QUICK_ML = [50, 100, 200, 250, 500]
 
+/**
+ * The chart's parts as its sub-tabs show them, in the booklet's order of work, and the sheets of the case sheet each
+ * part's own print link opens ticked (on a phone the print links leave the bar, and each part ends with its own).
+ */
+const PARTS: { part: Exclude<ChartPart, 'fluids'>; label: string; prints: string; printTitle: string }[] = [
+  { part: 'vitals', label: 'TPR and I/O', prints: 'tpr,pain', printTitle: 'The TPR and intake / output sheet and the pain sheet, in the case sheet' },
+  { part: 'medicines', label: 'Medicines', prints: 'mar', printTitle: 'The medication administration record, in the case sheet' },
+  { part: 'iv', label: 'IV fluids', prints: 'iv', printTitle: 'The IV fluid infusion chart, in the case sheet' },
+  { part: 'sugar', label: 'Sugar', prints: 'diabetic', printTitle: 'The diabetic chart, in the case sheet' },
+  { part: 'morse', label: 'Fall risk', prints: 'morse,pain', printTitle: 'The fall-risk (Morse) and pain sheets, in the case sheet' },
+]
+/** The nursing pages of the case sheet, all ticked. */
+const NURSING_SHEETS = 'pain,morse,diabetic,tpr,iv,nursing'
+
 const statusOf = (err: unknown) => (err as AxiosError).response?.status ?? null
 /** The server answered and turned the write down: the line is up, and what it said is about the chart as it stands. */
 const turnedDown = (err: unknown) => {
   const status = statusOf(err)
   return status !== null && status < 500
 }
-
-/** How a read of the chart went: shown, refused to this login, or not reached. */
-type Look = 'ok' | 'denied' | 'failed'
 
 type Props = {
   admissionId: number
@@ -55,19 +72,31 @@ type Props = {
   usualPart: ChartPart
   /** The case's own doctor, listed first when a telephone order is taken. */
   caseDoctor?: { id: number; name: string } | null
+  /** The case header's fall risk, told by the fall-risk part after every read and write of the scores. */
+  onFallRisk?: (risk: FallRisk | null) => void
 }
 
-/** The bedside chart: observations, the medicines with every dose given or not given, and fluids in and out. */
-export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephone, usualPart, caseDoctor }: Props) {
+/**
+ * The bedside chart: the TPR and intake / output chart, the medicines with every dose given or not given, the IV
+ * fluids, the sugar (diabetic) chart and the fall risk. The host reads and writes the chart for every part, in order.
+ */
+export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephone, usualPart, caseDoctor, onFallRisk }: Props) {
   const [chart, setChart] = useState<BedsideChart | null>(null)
   // The part shown is kept in the address, so a link from the Ward view, To do or a notice opens the medicines.
   const [section, setSection] = useChoiceInAddress<ChartPart>('part', usualPart, CHART_PARTS)
+  const shown = shownPart(section)
+  // The part the address named when the chart was opened: it brings its form into view once. A sub-tab tapped never does.
+  const [params] = useSearchParams()
+  const [linked, setLinked] = useState<string | null>(() => {
+    const named = params.get('part')
+    return named && (CHART_PARTS as readonly string[]).indexOf(named) !== -1 ? shownPart(named as ChartPart) : null
+  })
   const [vitals, setVitals] = useState(blankVitals)
   const [fluid, setFluid] = useState({ recorded_at: nowLocal(), direction: 'in' as 'in' | 'out', kind: 'Oral', amount_ml: '', notes: '' })
   const [error, setError] = useState('')
   // Why the chart is not shown: refused (this login may not read it), or not reached (the connection).
   const [failed, setFailed] = useState<'denied' | 'lost' | null>(null)
-  // How far the server's clock is from this device's, from the latest medicine chart: what is due goes by the server.
+  // How far the server's clock is from this device's, from the latest answer: what is due goes by the server.
   const [offset, setOffset] = useState(0)
   const url = `/ipd/admissions/${admissionId}/chart`
 
@@ -84,16 +113,20 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
   // look, the page shown again, a STAT notice) is noted, and done once when the last write has answered, gone or not.
   const writing = useRef(0)
   const wanted = useRef<{ whole: boolean; done: ((result: Look) => void)[] } | null>(null)
-  const shown = useRef<BedsideChart | null>(null)
+  // The parts' own reads waiting for no write to be on its way (quiet()).
+  const calm = useRef<(() => void)[]>([])
+  const shownChart = useRef<BedsideChart | null>(null)
   const offsetNow = useRef(0)
   useEffect(() => {
-    shown.current = chart
+    shownChart.current = chart
     offsetNow.current = offset
   })
 
   const take = useCallback((next: BedsideChart) => {
     setChart(next)
-    if (next.mar) setOffset(clockOffset(next.mar.now, Date.now()))
+    // The medicine chart's clock, or the chart's own when the medicine chart could not be worked out.
+    const serverNow = next.mar?.now ?? next.now
+    if (serverNow) setOffset(clockOffset(serverNow, Date.now()))
   }, [])
 
   /** Reads the whole chart again. A refusal means the chart is no longer this login's; a lost connection keeps what is shown. */
@@ -110,7 +143,7 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
         setFailed('denied')
         return 'denied'
       }
-      if (!shown.current) setFailed('lost')
+      if (!shownChart.current) setFailed('lost')
       return 'failed'
     }
   }, [url, take])
@@ -139,7 +172,7 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
    * look never takes them off the screen.
    */
   const readMar = useCallback(async (): Promise<Look> => {
-    const held = shown.current?.mar
+    const held = shownChart.current?.mar
     const day = serverDay(Date.now() + offsetNow.current)
     const days = held && !held.open ? { from: held.from, to: held.to } : { from: addDays(day, -1), to: day }
     const ticket = ++asked.current
@@ -182,6 +215,11 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
   )
   const reload = useCallback((): Promise<Look> => (writing.current > 0 ? later(true) : readChart()), [later, readChart])
   const refreshMar = useCallback((): Promise<Look> => (writing.current > 0 ? later(false) : readMar()), [later, readMar])
+  // The TPR part's look at …/chart/rounds, on these same tickets and through later() and readWanted() as refreshMar is.
+  // Nothing calls it yet: the TPR part that reads it comes with its own part of the nursing chart.
+  const refreshRounds = useCallback((): Promise<Look> => Promise.resolve('ok'), [])
+  /** Resolves once no chart write is on its way: a part's own read (the IV and sugar logs) waits for it. */
+  const quiet = useCallback((): Promise<void> => (writing.current === 0 ? Promise.resolve() : new Promise<void>((done) => calm.current.push(done))), [])
 
   /**
    * Sends one write and takes the whole chart it answers with. After a refusal, a server failure or no answer at all
@@ -198,6 +236,11 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
       const arrived = () => {
         if (going) writing.current -= 1
         going = false
+        if (writing.current === 0) {
+          const waiting = calm.current
+          calm.current = []
+          waiting.forEach((done) => done())
+        }
       }
       try {
         const res = await request()
@@ -242,6 +285,34 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
     return sent.ok
   }
   const write = canChart && chart.open
+  /** Another part, from its sub-tab: asked first if something typed would be lost. The part already shown is left as it is. */
+  const choose = (next: ChartPart) => {
+    if (shownPart(next) === shown) return
+    leaveThen(() => {
+      setLinked(null)
+      setSection(next)
+    })
+  }
+  const fromLink = linked === shown
+  const parts: ChartPartProps = {
+    admissionId,
+    chart,
+    url,
+    offset,
+    write,
+    canChart,
+    userId,
+    canOrder,
+    canTelephone,
+    caseDoctor: caseDoctor ?? null,
+    send,
+    reload,
+    refreshMar,
+    refreshRounds,
+    quiet,
+    fromLink,
+    onFallRisk,
+  }
 
   const saveVitals = async (e: FormEvent) => {
     e.preventDefault()
@@ -256,19 +327,17 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
   const latestOf = (key: Reading) => chart.vitals.find((v) => v[key] !== null)
   const medicines = chart.orders.filter((o) => o.kind === 'medicine' && !o.stopped_at).length
   const num = (v: number | null, unit = '') => (v === null ? '—' : `${v}${unit}`)
+  const printing = PARTS.find((p) => p.part === shown)
 
   return (
     <div className="chart">
       <div className="tabs sub">
-        <button className={`square ${section === 'vitals' ? 'active' : ''}`} onClick={() => setSection('vitals')}>
-          Observations <span>{chart.vitals.length}</span>
-        </button>
-        <button className={`square ${section === 'medicines' ? 'active' : ''}`} onClick={() => setSection('medicines')}>
-          Medicines <span>{medicines}</span>
-        </button>
-        <button className={`square ${section === 'fluids' ? 'active' : ''}`} onClick={() => setSection('fluids')}>
-          Intake and output <span>{chart.fluids.length}</span>
-        </button>
+        {PARTS.map(({ part, label }) => (
+          <button key={part} className={`square ${shown === part ? 'active' : ''}`} onClick={() => choose(part)}>
+            {label}
+            {part === 'medicines' && <span>{medicines}</span>}
+          </button>
+        ))}
         <span className="push chart-prints">
           <a className="btn ghost small-btn" href={`/ipd/${admissionId}/chart/print`} target="_blank" rel="noreferrer">
             Print chart
@@ -276,12 +345,15 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
           <a className="btn ghost small-btn" href={`/ipd/${admissionId}/booklet?parts=mar`} target="_blank" rel="noreferrer" title="The medication administration record, in the case sheet">
             Print medicine chart
           </a>
+          <a className="btn ghost small-btn" href={`/ipd/${admissionId}/booklet?parts=${NURSING_SHEETS}`} target="_blank" rel="noreferrer" title="The nursing pages of the case sheet: pain, fall risk, diabetic, TPR and intake / output, IV fluids, nurse notes">
+            Print nursing charts
+          </a>
         </span>
       </div>
       {!chart.open && <p className="notice">This patient is no longer admitted, so the chart is closed. It can be read but not added to.</p>}
-      {section !== 'medicines' && error && <p className="form-error">{error}</p>}
+      {shown === 'vitals' && error && <p className="form-error">{error}</p>}
 
-      {section === 'vitals' && (
+      {shown === 'vitals' && (
         <>
           {chart.vitals.length > 0 && (
             <div className="obs-latest" aria-label="Latest readings">
@@ -368,26 +440,8 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
             </table>
           </div>
           <p className="muted small">Readings shown in red are outside the usual range (fever from 100.4°F, pulse below 50 or above 110, systolic BP below 90 or from 160, SpO₂ below 94%, sugar below 70 or above 250).</p>
-        </>
-      )}
 
-      {section === 'medicines' && (
-        <IpdMar
-          chart={chart}
-          url={url}
-          offset={offset}
-          write={write}
-          canOrder={canOrder}
-          canTelephone={canTelephone}
-          userId={userId}
-          caseDoctor={caseDoctor ?? null}
-          send={send}
-          refreshMar={refreshMar}
-        />
-      )}
-
-      {section === 'fluids' && (
-        <>
+          <h3>Intake and output</h3>
           {write && (
             <form className="chart-form" onSubmit={saveFluid}>
               <label>
@@ -483,6 +537,32 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
             </table>
           </div>
         </>
+      )}
+
+      {shown === 'medicines' && (
+        <IpdMar
+          chart={chart}
+          url={url}
+          offset={offset}
+          write={write}
+          canOrder={canOrder}
+          canTelephone={canTelephone}
+          userId={userId}
+          caseDoctor={caseDoctor ?? null}
+          send={send}
+          refreshMar={refreshMar}
+        />
+      )}
+      {shown === 'iv' && <IpdIv {...parts} />}
+      {shown === 'sugar' && <IpdSugar {...parts} />}
+      {shown === 'morse' && <IpdMorse admissionId={admissionId} url={url} write={write} userId={userId} fromLink={fromLink} onFallRisk={onFallRisk} />}
+
+      {printing && (
+        <p className="chart-part-print">
+          <a className="btn ghost small-btn" href={`/ipd/${admissionId}/booklet?parts=${printing.prints}`} target="_blank" rel="noreferrer" title={printing.printTitle}>
+            Print…
+          </a>
+        </p>
       )}
     </div>
   )

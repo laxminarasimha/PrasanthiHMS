@@ -2766,3 +2766,56 @@ span.soon { color: var(--warn); font-weight: 600; }
   .mar-cell-time { display: none; }
   .mar-other-day { width: 100%; }
 }
+
+/* ---- The case sheet, stage 3: the nursing chart, notes and handover ---- */
+/* Stage 3 begins. Every rule from here to "Stage 3 ends" keeps to what Chrome 64-73 lays out, and stage3Css.test.ts
+   checks it: spaced by margins, never by a flex gap (a grid takes grid-gap); no inset; no min, max or clamp functions;
+   no is, where or has selectors; no aspect-ratio; focus-visible only in a rule of its own; overflow-wrap anywhere only
+   beside word-break break-word; no sticky top read from the bar's height. A phone's rules say "screen and". Each part
+   of the stage writes only inside its own block below, reusing the classes above and setting their margins there. */
+
+/* Stage 3 · Part 0: what every part shares */
+/* A note named by a link (a handover to take), marked as a row named by a link is. */
+.note.asked { outline: 2px solid var(--brand); outline-offset: 2px; background: var(--brand-soft); }
+/* A part of the chart, under its heading. */
+.chart-part > h3 { margin: 0 0 8px; }
+/* Each part's own print link, shown on a phone, where the print links leave the bar. */
+.chart-part-print { display: none; margin: 14px 0 0; }
+/* Whose chart or notes these are, kept in sight under the top bar on a phone. */
+.case-identity { display: none; }
+/* A pop-up's foot: its buttons spaced by margins, so Cancel and Save stay apart on every phone. The gap a newer browser
+   would add is taken away, so the two never add up. */
+.modal.popup .panel-foot { margin-top: 8px; column-gap: 0; row-gap: 0; }
+.modal.popup .panel-foot > * { margin-top: 8px; }
+.modal.popup .panel-foot > * + * { margin-left: 8px; }
+@media screen and (max-width: 768px) {
+  /* The top bar is 52 px here, below a notch where there is one: the line sits just under it. */
+  .case-identity { display: block; position: sticky; top: 52px; top: calc(52px + env(safe-area-inset-top, 0px)); z-index: 4; margin: 0 0 10px; padding: 8px 0; background: var(--surface); border-bottom: 1px solid var(--border); font-weight: 600; line-height: 1.35; word-break: break-word; overflow-wrap: break-word; }
+  .case-identity .pill { margin: 0 0 0 6px; vertical-align: middle; }
+}
+@media screen and (max-width: 700px) {
+  /* The chart's parts and the notes' filters: a finger's height each, spaced by margins (two rows are fine). */
+  .chart > .tabs.sub, .notes-bar .tabs.sub { column-gap: 0; row-gap: 0; }
+  .chart > .tabs.sub > button, .notes-bar .tabs.sub > button { min-height: 44px; margin-right: 14px; }
+  /* The print links leave the bar: each part ends with its own. */
+  .chart > .tabs.sub > .chart-prints { display: none; }
+  .chart-part-print { display: block; }
+  .chart-part-print .btn { display: inline-flex; align-items: center; min-height: 44px; }
+}
+/* end of Part 0 */
+
+/* Stage 3 · Part A: rounds (TPR, intake and output, pain) */
+/* end of Part A */
+
+/* Stage 3 · Part B: the IV fluid and diabetic charts */
+/* end of Part B */
+
+/* Stage 3 · Part C: print (the sheets' own rules live in printSheets.css; only a screen rule around them here) */
+/* end of Part C */
+
+/* Stage 3 · Part D: notes and handover */
+/* end of Part D */
+
+/* Stage 3 · Part E: fall risk, To do, the Ward view, pills, nursing times */
+/* end of Part E */
+/* Stage 3 ends. */
