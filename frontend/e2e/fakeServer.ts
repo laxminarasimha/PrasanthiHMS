@@ -120,8 +120,6 @@ const received = [
 const answers: Record<string, unknown> = {
   '/api/front-desk/day-bills': dayBills,
   '/api/front-desk/payments': received,
-  // Looked up while a patient's details are typed: whether the mobile number is on file already.
-  '/api/patients': { data: [] },
   '/api/patients/1/overview': overview,
   '/api/me': user,
   '/api/doctors': doctors,
@@ -138,6 +136,11 @@ export async function openWithFakeServer(page: Page) {
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname
     if (route.request().method() !== 'GET') return route.fulfill({ status: 403, json: { message: 'The visual tests only look.' } })
+    // Looking a patient up by name finds the sample people; the check for a mobile number already on file finds no one.
+    if (path === '/api/patients') {
+      const q = (new URL(route.request().url()).searchParams.get('q') ?? '').toLowerCase()
+      return route.fulfill({ json: { data: q ? people.filter((p) => p.name.toLowerCase().includes(q)) : [] } })
+    }
     return route.fulfill({ json: path in answers ? answers[path] : [] })
   })
   await page.addInitScript(() => localStorage.setItem('hms_token', 'visual-test'))

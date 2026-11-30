@@ -13,16 +13,20 @@ type Props = {
   error?: string
   /** Offer the patients recently in the hospital before anything is typed: for billing, lab orders and admitting. */
   recent?: boolean
+  /** Start at the new patient's details instead of the search: the person is known not to be on file. */
+  adding?: boolean
+  /** What was typed while looking for them: digits start the mobile number, anything else the name. */
+  typed?: string
 }
 
 const summary = (p: Patient) => `${p.uhid} · ${p.age_label} / ${p.gender.charAt(0).toUpperCase()} · ${p.mobile}`
 
 /** Finds a registered patient by name, mobile or patient ID, or registers a new one on the spot. */
-export function PatientPicker({ patient, onChange, error, recent: offerRecent }: Props) {
+export function PatientPicker({ patient, onChange, error, recent: offerRecent, adding: startAdding = false, typed = '' }: Props) {
   const [search, setSearch] = useState('')
   const [matches, setMatches] = useState<Patient[]>([])
-  const [adding, setAdding] = useState(false)
-  const [form, setForm] = useState({ title: '', name: '', gender: '', age: '', age_unit: 'years', mobile: '' })
+  const [adding, setAdding] = useState(startAdding)
+  const [form, setForm] = useState(() => ({ title: '', name: /^\d+$/.test(typed.trim()) ? '' : typed.trim(), gender: '', age: '', age_unit: 'years', mobile: /^\d+$/.test(typed.trim()) ? typed.trim() : '' }))
   const [errors, setErrors] = useState<FieldErrors>({})
 
   // The words the matches were found for. An answer to an earlier search is never shown against a later one, and

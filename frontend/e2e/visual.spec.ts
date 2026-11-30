@@ -123,13 +123,14 @@ test.describe('at 660px wide', () => {
     await expect(page).toHaveScreenshot('inventory-660.png')
   })
 
-  test('New: the page behind is out of reach, the keyboard stays in, Escape closes and the filters stay', async ({ page }) => {
+  test('New patient: the page behind is out of reach, the keyboard stays in, Escape closes and the filters stay', async ({ page }) => {
     await open(page, '/front-desk?status=arrived', 'Sample Venkata Ramana Murthy')
     const address = page.url()
-    // The small button beside the top bar's search, on every screen of someone who works the desk.
-    const opener = page.getByRole('button', { name: 'New: patient, appointment or bill' })
+    // The small button beside the top bar's search, for someone the search did not find: straight to their details.
+    const opener = page.getByRole('button', { name: 'New patient', exact: true })
     await opener.click()
-    const box = page.getByRole('dialog', { name: 'New', exact: true })
+    const box = page.getByRole('dialog', { name: 'New patient', exact: true })
+    await expect(box.getByRole('button', { name: 'Search instead' })).toBeVisible()
     await expect(box).toBeVisible()
     await expect(box.getByRole('button', { name: 'Book an appointment' })).toBeDisabled()
     await expect(page.locator('#root')).toHaveAttribute('inert', '')
@@ -206,6 +207,32 @@ test.describe('the patient’s window at the front desk', () => {
     await tabOf(page, 'Visits').click()
     await expect(box.getByText('Dr Sample Rao').first()).toBeVisible()
     await expect(page).toHaveScreenshot('patient-window-660.png')
+  })
+
+  test('the top bar’s search at the front desk: a found patient is offered an appointment or a bill, and anyone else can be added', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await open(page, '/front-desk', 'Sample Lakshmi Devi')
+    const find = page.getByRole('searchbox', { name: /^Find a patient by name, mobile or ID; or a bill/ })
+    await find.fill('Sample V')
+    const results = page.locator('.topbar .picker')
+    await expect(results.getByText('Sample Venkata Ramana Murthy')).toBeVisible()
+    // Under the results: the person may not be on file yet.
+    await expect(results.getByRole('button', { name: '+ Add “Sample V” as a new patient' })).toBeVisible()
+    await expect(page).toHaveScreenshot('top-search-1280.png')
+
+    await results.getByText('Sample Venkata Ramana Murthy').click()
+    const box = page.getByRole('dialog', { name: 'Appointment or bill' })
+    await expect(box.getByText('Sample Venkata Ramana Murthy')).toBeVisible()
+    await expect(box.getByRole('button', { name: 'Book an appointment' })).toBeEnabled()
+    expect(await cutOff(page)).toEqual([])
+    await box.getByRole('button', { name: 'Make a bill' }).click()
+    await expect(page.getByRole('dialog', { name: 'Sample Venkata Ramana Murthy' }).getByRole('tab', { name: 'Add bill' })).toBeVisible()
+    await page.keyboard.press('Escape')
+
+    // Not found: what was typed starts the new patient's details.
+    await find.fill('Sample Newcomer')
+    await results.getByRole('button', { name: '+ Add “Sample Newcomer” as a new patient' }).click()
+    await expect(page.getByRole('dialog', { name: 'New patient' }).getByLabel(/^Name/)).toHaveValue('Sample Newcomer')
   })
 
   test('the lab tests link shows how far the lab has got, and the time opens the appointment', async ({ page }) => {
