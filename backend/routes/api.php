@@ -685,6 +685,7 @@ Route::middleware(['auth:sanctum', 'actor:staff', 'limits', 'activity', 'money']
             Route::get('/ipd/admissions/{admission}/consultant-visits', 'visits');
             Route::post('/ipd/admissions/{admission}/consultant-visits', 'addVisit');
             Route::post('/consultant-visits/{visit}/cancel', 'cancelVisit');
+            Route::post('/consultant-visits/{visit}/bill', 'putOnBill');
         });
         Route::middleware('ability:canPayConsultants')->prefix('consultants')->group(function () {
             Route::get('/', 'month');

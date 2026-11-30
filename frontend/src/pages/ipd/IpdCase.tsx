@@ -367,7 +367,7 @@ export function IpdCase() {
             patientAge={admission.patient.age ?? null}
           />
         )}
-        {tab === 'consultants' && <IpdConsultants admissionId={admission.id} canEdit={canEdit} minDate={admission.admitted_at.slice(0, 10)} maxDate={admission.discharged_at?.slice(0, 10)} />}
+        {tab === 'consultants' && <IpdConsultants admissionId={admission.id} canEdit={canEdit} minDate={admission.admitted_at.slice(0, 10)} maxDate={admission.discharged_at?.slice(0, 10)} onBillChanged={() => readAgain()} />}
         {tab === 'results' && <IpdInvestigations admission={admission} canOrder={canEdit} onOrdered={() => readAgain()} />}
         {tab === 'forms' && <FormsPanel url={`/ipd/admissions/${admission.id}/forms`} use="ipd" canEdit={canEdit} />}
         {tab === 'files' && <AttachmentsPanel patient={{ id: admission.patient.id, name: admission.patient.name, uhid: admission.patient.uhid }} />}

@@ -32,7 +32,9 @@ export type ConsultantRow = {
   due: number
 }
 type Rates = { first_visit: number; later_visit: number }
-type Month = { month: string; month_name: string; rates: Rates; rows: ConsultantRow[]; totals: { earned: number; paid: number; due: number } }
+/** What the patient is charged for the same visit, and whether it goes on the IPD bill by itself when the ward writes the visit down. */
+type Charges = { on_bill: boolean; first_charge: number; later_charge: number }
+type Month = { month: string; month_name: string; rates: Rates; charges?: Charges; rows: ConsultantRow[]; totals: { earned: number; paid: number; due: number } }
 export type Statement = ConsultantRow & {
   month: string
   month_name: string
@@ -147,6 +149,13 @@ export function Consultants() {
                 Change these fees
               </button>
               . For their own cases each doctor's percentage is set on their page under Staff → Login and access → Doctor settings.
+              {shown.charges && (
+                <>
+                  {' '}
+                  The patient is charged <strong>{inr(shown.charges.first_charge)}</strong> for a consultant's first visit and <strong>{inr(shown.charges.later_charge)}</strong> for each later day
+                  {shown.charges.on_bill ? ', put on the IPD bill by itself when the ward writes the visit down.' : '; it goes on the IPD bill only when the ward presses “Put on the bill”.'}
+                </>
+              )}
             </p>
             <div className="tiles small">
               <div className="tile">
@@ -222,6 +231,7 @@ export function Consultants() {
       {rating && shown && (
         <RatesPopup
           rates={shown.rates}
+          charges={shown.charges}
           onClose={() => setRating(false)}
           onSaved={() => {
             setRating(false)
@@ -601,26 +611,45 @@ function CollectedList({ doctorId, month, counter, label }: { doctorId: number; 
   )
 }
 
-function RatesPopup({ rates, onClose, onSaved }: { rates: Rates; onClose: () => void; onSaved: () => void }) {
+function RatesPopup({ rates, charges, onClose, onSaved }: { rates: Rates; charges?: Charges; onClose: () => void; onSaved: () => void }) {
   const [first, setFirst] = useState(String(rates.first_visit))
   const [later, setLater] = useState(String(rates.later_visit))
+  // What the patient is charged for the same visit: set apart from what the consultant is paid, though they may match.
+  const [firstCharge, setFirstCharge] = useState(String(charges?.first_charge ?? ''))
+  const [laterCharge, setLaterCharge] = useState(String(charges?.later_charge ?? ''))
+  const [onBill, setOnBill] = useState(charges?.on_bill ?? true)
   const [errors, setErrors] = useState<FieldErrors>({})
   const save = async (e: FormEvent) => {
     e.preventDefault()
     try {
-      await api.put('/consultants/rates', { first_visit: first, later_visit: later })
+      await api.put('/consultants/rates', { first_visit: first, later_visit: later, ...(charges ? { first_charge: firstCharge || 0, later_charge: laterCharge || 0, on_bill: onBill } : {}) })
       onSaved()
     } catch (err) {
       setErrors(fieldErrors(err))
     }
   }
   return (
-    <Popup title="Fees for a consultant's visit" sub="What the hospital pays a consultant for seeing another doctor's inpatient" size="slim" onClose={onClose} onSubmit={save} foot={<button className="btn primary">Save</button>}>
+    <Popup title="A consultant's visit: what is paid and what is charged" sub="For a consultant who sees another doctor's inpatient" size="slim" onClose={onClose} onSubmit={save} foot={<button className="btn primary">Save</button>}>
+      <h3 className="flush">The hospital pays the consultant</h3>
       <div className="grid">
         <TextField label="First visit to a patient (₹)" required type="number" min={0} step="1" value={first} onChange={setFirst} error={errors.first_visit} />
         <TextField label="Each later day (₹)" required type="number" min={0} step="1" value={later} onChange={setLater} error={errors.later_visit} />
       </div>
       <p className="muted small">A change applies to visits written down from now on. Visits already written down keep the fee they were given.</p>
+      {charges && (
+        <>
+          <h3>The patient is charged</h3>
+          <div className="grid">
+            <TextField label="First visit (₹)" required type="number" min={0} step="1" value={firstCharge} onChange={setFirstCharge} error={errors.first_charge} />
+            <TextField label="Each later day (₹)" required type="number" min={0} step="1" value={laterCharge} onChange={setLaterCharge} error={errors.later_charge} />
+          </div>
+          <label className="check">
+            <input type="checkbox" checked={onBill} onChange={(e) => setOnBill(e.target.checked)} />
+            Put it on the patient's IPD bill by itself when the ward writes the visit down
+          </label>
+          <p className="muted small">Lines already on a bill stay as they are. Unticked, the ward puts a visit on the bill with “Put on the bill”.</p>
+        </>
+      )}
       {errors._ && <p className="form-error">{errors._}</p>}
     </Popup>
   )

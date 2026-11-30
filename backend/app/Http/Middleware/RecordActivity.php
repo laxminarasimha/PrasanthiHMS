@@ -27,6 +27,7 @@ class RecordActivity
         'PUT bills/{bill}' => 'Changed a bill’s discount',
         'PUT bills/{bill}/items/{item}' => 'Changed the discount on a bill’s line',
         'POST bills/{bill}/make-visit' => 'Made a bill’s consultation into a visit',
+        'POST consultant-visits/{visit}/bill' => 'Put a consultant’s visit on the IPD bill',
         'POST bills/{bill}/use-deposit' => 'Used a deposit on a bill',
         'POST patients/{patient}/deposits' => 'Took or refunded a deposit',
         'POST patients/{patient}/attachments' => 'Added an attachment',

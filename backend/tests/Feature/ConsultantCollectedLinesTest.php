@@ -207,7 +207,8 @@ class ConsultantCollectedLinesTest extends TestCase
         // Billed: four visits of November and the one entered for the 10th; the lab order; the moved bill's line on the IPD bill.
         // Collected: deposits on the day they were used, refunds taken off, the move onto the IPD bill left out.
         $this->assertEquals([2500, 1750, 200, 200, 400, 5500, 3100, 7450], array_values(array_intersect_key($rows[$this->own->id], array_flip($keys))));
-        $this->assertEquals([300, 300, 0, 0, 0, 2000, 300, 2300], array_values(array_intersect_key($rows[$this->other->id], array_flip($keys))));
+        // The other doctor's inpatient was visited by a consultant: that visit's ₹1,000 is now a line on that case's IPD bill.
+        $this->assertEquals([300, 300, 0, 0, 1000, 2000, 1300, 2300], array_values(array_intersect_key($rows[$this->other->id], array_flip($keys))));
         // The same figures reach the month's shares at the doctor's percentages.
         $row = collect($this->getJson('/api/consultants?month=2026-11')->assertOk()->json('rows'))->firstWhere('doctor_id', $this->own->id);
         $this->assertEquals([[1750, 875], [200, 20], [5500, 1100]], array_map(fn ($s) => [$s['collected'], $s['share']], $row['shares']));
