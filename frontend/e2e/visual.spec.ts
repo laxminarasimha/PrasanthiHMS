@@ -157,6 +157,39 @@ test.describe('at 660px wide', () => {
   })
 })
 
+test.describe('the lab’s own order form', () => {
+  for (const width of [1280, 660, 380]) {
+    test(`a discount is typed beside each ticked test and package, at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      await open(page, '/lab', 'Sample Lakshmi Devi')
+      await page.getByRole('button', { name: '+ New lab order' }).click()
+      const form = page.locator('form.panel')
+      await expect(form.getByRole('heading', { name: 'New lab order' })).toBeVisible()
+      await form.getByRole('checkbox', { name: /^Sample Diabetes Check/ }).check()
+      await form.getByRole('checkbox', { name: /^Lipid Profile/ }).check()
+      await form.getByLabel('How many times Lipid Profile is done').fill('2')
+      // The empty box says what it is for, and its words fit.
+      await expect(form.getByLabel('Discount on Lipid Profile')).toHaveAttribute('placeholder', 'Disc. ₹')
+      expect(await cutOff(page)).toEqual([])
+      await form.getByLabel('Discount on Lipid Profile').fill('100')
+      await form.getByLabel('Discount on Sample Diabetes Check').fill('50')
+      // 2 × 450 − 100, and 700 − 50: each line says what came off, and the reason is asked once below the list.
+      await expect(form.getByText('₹100 off')).toBeVisible()
+      await expect(form.getByText('after ₹150 discount')).toBeVisible()
+      await expect(form.getByPlaceholder('Why it is given')).toBeVisible()
+      // Each row reads across: the name at the left, its amount at the right and never above it.
+      const [tick, amount] = [await form.getByRole('checkbox', { name: /^Lipid Profile/ }).boundingBox(), await form.locator('.checklist-amount', { hasText: '₹800' }).boundingBox()]
+      expect(amount!.x).toBeGreaterThan(tick!.x + 40)
+      expect(amount!.y + amount!.height).toBeGreaterThan(tick!.y)
+      expect(await cutOff(page)).toEqual([])
+      await form.getByRole('button', { name: 'Create order' }).scrollIntoViewIfNeeded()
+      // The pointer out of the way, so no box shows as hovered.
+      await page.mouse.move(0, 0)
+      await expect(page).toHaveScreenshot(`lab-order-discount-${width}.png`)
+    })
+  }
+})
+
 test.describe('the patient’s window at the front desk', () => {
   const tabOf = (page: Page, name: string) => page.getByRole('tab', { name, exact: true })
 
