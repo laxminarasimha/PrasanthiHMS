@@ -3083,7 +3083,7 @@ span.soon { color: var(--warn); font-weight: 600; }
   .round-pair { width: 100%; }
   /* A finger's height for every chip, button and link of a round, the form's and a nursing note's alike. */
   .round-fields .chip, .round-time .chip, .round-form .btn, .round-earlier .btn { min-height: 44px; }
-  .round-fields .link, .round-form .link, .round-pains .link, .round-table .round-remove, .round-left-out a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
+  .round-fields .link, .round-form .link, .round-pains .link, .round-table .round-remove, .round-left-out a, .round-left-out .link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
   /* "try again" in the line that says the earlier days could not be loaded. */
   .round-part > .form-error .link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
   .round-another { margin-left: -8px; }

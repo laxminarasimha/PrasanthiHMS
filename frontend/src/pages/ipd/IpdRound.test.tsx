@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AskHost } from '../../components/AskHost'
 import { setUnsaved } from '../../unsaved'
 import { IpdCharts } from './IpdCharts'
-import type { BedsideChart, ChartVital } from './marGrid'
+import type { BedsideChart, ChartDose, ChartOrder, ChartVital } from './marGrid'
 import type { FluidDay, Rounds, TprDay, TprRow } from './nursingTypes'
 
 const get = vi.fn()
@@ -109,6 +109,41 @@ const vital = (over: Partial<ChartVital>): ChartVital => ({
   recorded_by: 9,
   created_at: '2026-11-30 09:01',
   ...over,
+})
+/** An IV fluid order with one bottle: started 7:00 AM, finished 9:10 AM with 500 ml, not yet on the intake. */
+const saline = (bottle: Partial<ChartDose> = {}): ChartOrder => ({
+  id: 2,
+  kind: 'medicine',
+  title: 'Sample saline 500 ml',
+  dose: '500 ml',
+  route: 'IV',
+  frequency: 'SOS',
+  instructions: null,
+  started_at: '2026-11-29 09:00',
+  stopped_at: null,
+  orderer: { id: 2, name: 'Dr Sample Rao' },
+  stopper: null,
+  infusion: 'fluid',
+  insulin: null,
+  doses: [
+    {
+      id: 4,
+      given_at: '2026-11-30 07:00',
+      status: 'given',
+      remarks: null,
+      giver: { id: 9, name: 'Sample Nurse A' },
+      given_by: 9,
+      created_at: '2026-11-30 07:00',
+      rate: '100 ml/hr',
+      ended_at: '2026-11-30 09:10',
+      ended_by: 9,
+      ender: { id: 9, name: 'Sample Nurse A' },
+      volume_ml: 500,
+      intake: null,
+      rates: [],
+      ...bottle,
+    },
+  ],
 })
 const chartOf = (over: Partial<BedsideChart> = {}): BedsideChart => ({
   open: true,
@@ -469,14 +504,50 @@ describe('the rounds as the chart shows them', () => {
     expect(within(sugar).queryByText('180')).toBeNull()
   })
 
-  it('names under a day what its intake leaves out, with a way to add a finished bottle on the IV part', async () => {
+  it('names under a day what its intake leaves out, and its Add opens the finished bottle’s own step to add it there', async () => {
     const notAdded = { dose_id: 4, order_id: 2, title: 'Sample saline 500 ml', why: 'not_added' as const, at: '2026-11-30 09:10', volume_ml: 500 }
     const running = { dose_id: 5, order_id: 2, title: 'Sample saline 500 ml', why: 'running' as const, at: '2026-11-30 06:30', volume_ml: null }
-    show(chartOf({ rounds: roundsOf({ days: [tprDay({ not_counted: [notAdded, running] })] }), fluid_days: [dayLine({ not_counted: [notAdded, running] })] }))
+    const chart = chartOf({ orders: [saline()], rounds: roundsOf({ days: [tprDay({ not_counted: [notAdded, running] })] }), fluid_days: [dayLine({ not_counted: [notAdded, running] })] })
+    post.mockResolvedValue({ data: chartOf({ orders: [saline({ intake: { id: 30, admission_dose_id: 4 } })] }) })
+    show(chart)
     await ready()
     expect(screen.getAllByText(/Sample saline 500 ml finished 9:10 AM \(500 ml\), not added to intake/).length).toBe(2)
     expect(screen.getAllByText(/Sample saline 500 ml, bottle running since 6:30 AM, counted when finished/).length).toBe(2)
-    expect(screen.getAllByRole('link', { name: 'Add it on IV fluids' })[0].getAttribute('href')).toBe('/ipd/5?tab=charts&part=iv')
+    // On the day's tile and under its total; never a link away to look for the bottle among every bottle of the stay.
+    expect(screen.queryByRole('link', { name: /IV fluids/ })).toBeNull()
+    const adds = screen.getAllByRole('button', { name: 'Add to intake…' })
+    expect(adds.length).toBe(2)
+    fireEvent.click(adds[1])
+    const step = await screen.findByRole('dialog')
+    expect(within(step).getByText('Sample saline 500 ml')).toBeTruthy()
+    expect(within(step).getByText('500 ml')).toBeTruthy()
+    fireEvent.click(within(step).getByRole('button', { name: 'Add to intake' }))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0]).toEqual([`${URL}/doses/4/intake`, { kind: 'IV fluid' }])
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('adds a bottle left out of an earlier day, then reads the earlier days again', async () => {
+    const notAdded = { dose_id: 4, order_id: 2, title: 'Sample saline 500 ml', why: 'not_added' as const, at: '2026-11-29 15:10', volume_ml: 500 }
+    const before = tprDay({ date: '2026-11-29', from: '2026-11-29 08:00', to: '2026-11-30 08:00', whole: true, rows: [tprRow({ at: '2026-11-29 14:00', vital_id: 50, pulse: 76, removable: false })], not_counted: [notAdded] })
+    serve(chartOf({ orders: [saline({ given_at: '2026-11-29 11:00', ended_at: '2026-11-29 15:10' })] }), (params) => Promise.resolve({ data: params.to === '2026-11-29' ? roundsOf({ days: [before] }) : roundsOf() }))
+    post.mockResolvedValue({ data: chartOf({ orders: [saline({ given_at: '2026-11-29 11:00', ended_at: '2026-11-29 15:10', intake: { id: 30, admission_dose_id: 4 } })] }) })
+    show(chartOf({ orders: [saline({ given_at: '2026-11-29 11:00', ended_at: '2026-11-29 15:10' })] }))
+    await ready()
+    fireEvent.click(screen.getByRole('button', { name: 'Show the days before 30 Nov' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to intake…' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Add to intake' }))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0][0]).toBe(`${URL}/doses/4/intake`)
+    await waitFor(() => expect(get.mock.calls.filter(([url, config]) => url === `${URL}/rounds` && config?.params?.to === '2026-11-29').length).toBe(2))
+  })
+
+  it('shows a login that does not chart where the bottle is, with nothing to add', async () => {
+    const notAdded = { dose_id: 4, order_id: 2, title: 'Sample saline 500 ml', why: 'not_added' as const, at: '2026-11-30 09:10', volume_ml: 500 }
+    show(chartOf({ orders: [saline()], rounds: roundsOf({ days: [tprDay({ not_counted: [notAdded] })] }), fluid_days: [dayLine({ not_counted: [notAdded] })] }), { canChart: false })
+    expect((await screen.findAllByText(/Sample saline 500 ml finished 9:10 AM \(500 ml\), not added to intake/)).length).toBe(2)
+    expect(screen.queryByRole('button', { name: 'Add to intake…' })).toBeNull()
+    expect(screen.getAllByRole('link', { name: 'See it on IV fluids' }).map((a) => a.getAttribute('href'))).toEqual(['/ipd/5?tab=charts&part=iv', '/ipd/5?tab=charts&part=iv'])
   })
 
   it('removes one’s own round through the question, naming it, and says why when it is refused', async () => {

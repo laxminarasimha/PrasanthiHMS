@@ -1801,9 +1801,10 @@ describe('the bottles’ buttons on a phone', () => {
     expect(short).toEqual([])
   })
 
-  it('gives the TPR part’s “try again” for the earlier days 44 px or more', async () => {
+  it('gives the TPR part’s “try again” for the earlier days, and a day’s Add to intake, 44 px or more', async () => {
     const mar = bdMar('2026-11-29 09:00')
-    const day: TprDay = { date: '2026-11-29', from: '2026-11-29 08:00', to: '2026-11-29 09:00', whole: false, rows: [], totals: { iv: 0, oral_rt: 0, other_in: 0, intake: 0, output: 0, others: 0, out: 0, balance: 0 }, not_counted: [] }
+    const notAdded = { dose_id: 70, order_id: 1, title: 'IVF Sample NS 500 ml', why: 'not_added' as const, at: '2026-11-29 08:40', volume_ml: 500 }
+    const day: TprDay = { date: '2026-11-29', from: '2026-11-29 08:00', to: '2026-11-29 09:00', whole: false, rows: [], totals: { iv: 0, oral_rt: 0, other_in: 0, intake: 0, output: 0, others: 0, out: 0, balance: 0 }, not_counted: [notAdded] }
     const rounds: Rounds = { day_starts: '08:00', columns: [], days: [day], pain: [], open: true, now: '2026-11-29 09:00', count: 0 }
     const chart = { ...bedside(mar), rounds }
     // The earlier days cannot be read: the part says so, with "try again".
@@ -1819,5 +1820,8 @@ describe('the bottles’ buttons on a phone', () => {
     )
     fireEvent.click(await screen.findByRole('button', { name: 'Show the days before 29 Nov' }))
     expect(phoneMinHeight(await screen.findByRole('button', { name: 'try again' }))).toBeGreaterThanOrEqual(44)
+    const adds = screen.getAllByRole('button', { name: 'Add to intake…' })
+    expect(adds.length).toBeGreaterThan(0)
+    for (const add of adds) expect(phoneMinHeight(add)).toBeGreaterThanOrEqual(44)
   })
 })
