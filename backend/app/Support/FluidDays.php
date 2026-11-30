@@ -254,10 +254,11 @@ final class FluidDays
      * What the day ending at $key leaves out of its intake (said under its total): bottles finished in it and not added
      * to the intake, or finished with no volume; and bottles still running at its end, which count on the day they
      * finish ("bottle running since 6:30 AM, counted when finished": the owner, 30 Nov). Never split, never worked out
-     * from a rate.
+     * from a rate. A bottle running at a day's end that has finished since says when (`ended_at`) and whether its volume
+     * went on the intake (`added`), so a day read later never calls it running.
      *
      * @param  list<array<string, mixed>>  $bottles
-     * @return list<array{dose_id: int, order_id: int, title: string, why: string, at: string, volume_ml: int|null}>
+     * @return list<array{dose_id: int, order_id: int, title: string, why: string, at: string, volume_ml: int|null, ended_at?: string|null, added?: bool}>
      */
     public function notCounted(string $key, array $bottles): array
     {
@@ -268,7 +269,7 @@ final class FluidDays
             if ($ended !== null && ! $bottle['added'] && $this->keyOf($ended) === $key) {
                 $out[] = $line + ['why' => $bottle['volume_ml'] === null ? 'no_volume' : 'not_added', 'at' => $ended, 'volume_ml' => $bottle['volume_ml']];
             } elseif ($bottle['started_at'] < $key && ($bottle['running'] || ($ended !== null && $this->keyOf($ended) > $key))) {
-                $out[] = $line + ['why' => 'running', 'at' => $bottle['started_at'], 'volume_ml' => $bottle['volume_ml']];
+                $out[] = $line + ['why' => 'running', 'at' => $bottle['started_at'], 'volume_ml' => $bottle['volume_ml'], 'ended_at' => $ended, 'added' => (bool) $bottle['added']];
             }
         }
 

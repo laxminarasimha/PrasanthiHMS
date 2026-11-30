@@ -1,6 +1,6 @@
 import type { Admission } from '../../types'
 import { CaseSheetMeta } from './CaseSheetMeta'
-import { byDay, whoseLine } from './nursingPrint'
+import { byDay, softHyphens, whoseLine } from './nursingPrint'
 import type { PainRow } from './nursingTypes'
 import { painPrint } from './painPrint'
 import { FLACC, NRS_SCORES, NRS_WORDS } from './painScales'
@@ -114,7 +114,7 @@ export function PainBody({ a, rows, labels, meta = true }: { a: Admission; rows:
                   {NRS_SCORES.map((score) => (
                     <td key={score}>
                       <strong>{score}</strong>
-                      {NRS_WORDS[score] && <small>{NRS_WORDS[score]}</small>}
+                      {NRS_WORDS[score] && <small>{softHyphens(NRS_WORDS[score])}</small>}
                     </td>
                   ))}
                 </tr>

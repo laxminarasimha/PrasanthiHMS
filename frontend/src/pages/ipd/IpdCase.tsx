@@ -349,7 +349,7 @@ export function IpdCase() {
                 Allergies
               </span>
             )}
-            {highFall && <span className="pill off">Fall risk: High</span>}
+            {highFall && <span className="pill off">High fall risk</span>}
           </p>
         )}
 

@@ -15,7 +15,7 @@ import type { ChartPartProps, PainRow, RoundBody, RoundDraft, RoundRemoval, Roun
 import { painWords } from './painScales'
 import { RoundFields, RoundTime } from './RoundFields'
 import { blankRound, closesDayAt, isBlank, lookFrom, offeredScale, roundBody, roundProblems, roundSummary, spotCheckWords, timeOf, timeProblem } from './roundForm'
-import { amountWords, balanceWords, bottleWords, byWords, cellWords, dayKey, dayTiles, dayTitle, enteredWords, inOutWords, isLastDay, isOut, latestTiles, legendFor, marksFor, notCountedWords, readingParts, tileLabel, totalIn, totalLine, typedIvWhileBottleRan } from './roundView'
+import { amountWords, balanceWords, byWords, cellWords, dayKey, dayTiles, dayTitle, enteredWords, inOutWords, isLastDay, isOut, latestTiles, legendFor, marksFor, notCountedWords, readingParts, rowNotes, tileLabel, totalIn, totalLine, typedIvWhileBottleRan } from './roundView'
 
 /** How often the rounds are read again while the part is shown and the stay is open. */
 const LOOK_EVERY_MS = 2 * 60 * 1000
@@ -72,7 +72,9 @@ export function IpdRound({ chart, url, offset, write, canChart, send, refreshRou
   const [removeError, setRemoveError] = useState('')
   const dirty = write && (!isBlank(draft) || note.trim() !== '' || !time.now)
   useUnsaved(dirty, UNSAVED)
-  const form = useLandOn<HTMLFormElement>(fromLink && write, true)
+  // A link lands on the form's heading (for a reader, the day totals over the table), never on the whole form: a place
+  // taller than the screen brought into its middle would leave its top hidden under the pinned lines above.
+  const form = useLandOn<HTMLHeadingElement>(fromLink && write, true)
   const table = useLandOn<HTMLDivElement>(fromLink && !write, true)
 
   useEffect(() => {
@@ -259,8 +261,8 @@ export function IpdRound({ chart, url, offset, write, canChart, send, refreshRou
       )}
 
       {write && (
-        <form ref={form} className="round-form" onSubmit={submit} noValidate>
-          <h3>Record a round</h3>
+        <form className="round-form" onSubmit={submit} noValidate>
+          <h3 ref={form}>Record a round</h3>
           <RoundTime
             value={time}
             onChange={(next) => {
@@ -309,7 +311,7 @@ export function IpdRound({ chart, url, offset, write, canChart, send, refreshRou
       )}
 
       {fluidDays.length > 0 && (
-        <div className="tiles small gap-bottom round-tiles">
+        <div ref={table} className="tiles small gap-bottom round-tiles">
           {fluidDays.map((d, i) => (
             <div key={dayKey(d)} className="tile">
               <span>{tileLabel(d, nowMs, dayStarts, i === 0 && open && d.to !== undefined && isLastDay({ whole: d.whole ?? false, to: d.to }, true, dayStarts))}</span>
@@ -338,7 +340,7 @@ export function IpdRound({ chart, url, offset, write, canChart, send, refreshRou
           {removeError}
         </p>
       )}
-      <div ref={table} className="round-rounds">
+      <div ref={fluidDays.length > 0 ? undefined : table} className="round-rounds">
       <div ref={listBox} className={`table-wrap round-list ${cards ? 'as-cards' : ''}`}>
         <table className="compact round-table">
           <thead>
@@ -465,8 +467,7 @@ type RowProps = {
 function RoundRow({ row, day, cards, marks, chart, write, removing, onRemove }: RowProps) {
   const time = `${shortDate(row.at)} ${clock(row.at)}`
   const marksOn = [row.late ? enteredWords(row) : null, row.after_discharge ? 'after the discharge time' : null].filter(Boolean).join(' · ')
-  const bottle = bottleWords(row, chart.orders, day.date)
-  const notes = [bottle, row.notes].filter(Boolean).join(' · ')
+  const notes = rowNotes(row, chart.orders, day.date)
   const remove = write && row.removable && (
     <button
       type="button"

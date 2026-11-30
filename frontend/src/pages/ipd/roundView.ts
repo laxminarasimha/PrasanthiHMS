@@ -150,6 +150,11 @@ export function notCountedWords(item: NotCounted, dayDate: string): string {
   const when = whenAt(item.at, dayDate)
   if (item.why === 'not_added') return `${item.title} finished ${when}${item.volume_ml ? ` (${item.volume_ml.toLocaleString('en-IN')} ml)` : ''}, not added to intake`
   if (item.why === 'no_volume') return `${item.title} finished ${when}, volume not recorded`
+  // Running at the day's end: the owner's words while it runs; once finished, when, and where its volume went.
+  if (item.ended_at) {
+    const ended = whenAt(item.ended_at, dayDate)
+    return item.added ? `${item.title}, bottle running since ${when}, counted when it finished (${ended})` : `${item.title}, bottle running since ${when}, finished ${ended}, not added to intake`
+  }
   return `${item.title}, bottle running since ${when}, counted when finished`
 }
 
@@ -234,6 +239,16 @@ export function bottleWords(row: TprRow, orders: ChartOrder[], dayDate: string):
     if (dose) return `from the ${whenAt(dose.given_at, dayDate)} bottle of ${order.title}`
   }
   return 'from a finished bottle'
+}
+
+/**
+ * A row's note cell: which bottle an intake came from, then the row's own note. The intake a bottle adds carries its
+ * order's name as its note (for screens that do not know the link), so that name is never said twice.
+ */
+export function rowNotes(row: TprRow, orders: ChartOrder[], dayDate: string): string {
+  const bottle = bottleWords(row, orders, dayDate)
+  const own = row.notes && !(bottle && bottle.endsWith(` of ${row.notes}`)) ? row.notes : null
+  return [bottle, own].filter(Boolean).join(' · ')
 }
 
 /**

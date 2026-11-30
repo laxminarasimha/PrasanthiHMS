@@ -175,6 +175,9 @@ describe('the TPR and intake / output chart on paper', () => {
       'Sample NS 500 ml running since 30 Nov 6:30 AM, counted when finished',
     ])
     expect(notCountedWords({ ...notCounted[0], volume_ml: null }, '2026-11-29')).toBe('Sample NS 500 ml finished 2:10 PM, not added to intake')
+    // Printed after it finished, a bottle running at the day's end is never called running.
+    expect(notCountedWords({ ...notCounted[2], ended_at: '2026-11-30 11:17', added: true }, '2026-11-29')).toBe('Sample NS 500 ml running since 30 Nov 6:30 AM, counted when it finished (30 Nov 11:17 AM)')
+    expect(notCountedWords({ ...notCounted[2], ended_at: '2026-11-30 11:17', added: false }, '2026-11-29')).toBe('Sample NS 500 ml running since 30 Nov 6:30 AM, finished 30 Nov 11:17 AM, not added to intake')
   })
 
   it('names by the case sheet’s initials everyone who wrote part of a round, and keys only those on this sheet', () => {

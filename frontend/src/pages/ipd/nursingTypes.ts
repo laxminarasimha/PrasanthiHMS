@@ -153,6 +153,9 @@ export type NotCounted = {
   /** When it finished, or (running) when it started. */
   at: string
   volume_ml: number | null
+  /** Running at the day's end only: when it finished since (null while it still runs), and whether it went on the intake. */
+  ended_at?: string | null
+  added?: boolean
 }
 
 /** A fluid day, 8 AM to 8 AM: (start, next start], the first from admission. Two may share a date: key by `from`. */

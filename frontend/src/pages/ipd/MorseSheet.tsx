@@ -2,8 +2,21 @@ import { Fragment } from 'react'
 import type { Admission } from '../../types'
 import { CaseSheetMeta } from './CaseSheetMeta'
 import { morsePrint } from './morsePrint'
-import { byDay, whoseLine } from './nursingPrint'
+import { byDay, softHyphens, whoseLine } from './nursingPrint'
 import type { MorseScale, MorseScore } from './nursingTypes'
+
+/** "Crutches/Cane/Walker" may break after each slash in a narrow column, never inside a word. */
+const slashBreaks = (text: string) =>
+  text.split('/').map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && (
+        <>
+          /<wbr />
+        </>
+      )}
+      {part}
+    </Fragment>
+  ))
 
 /**
  * The fall-risk scores of a stay on paper, for the case sheet, as on the booklet's Morse page: the scale once, each
@@ -66,7 +79,7 @@ export function MorseBody({ a, scale, scores, meta = true }: { a: Admission; sca
               <tr>
                 <th>Date &amp; Time</th>
                 {plan.columns.map((column) => (
-                  <th key={column.key}>{column.label}</th>
+                  <th key={column.key}>{softHyphens(column.label)}</th>
                 ))}
                 <th>Total</th>
                 <th>Risk</th>
@@ -84,7 +97,7 @@ export function MorseBody({ a, scale, scores, meta = true }: { a: Admission; sca
                       </td>
                       {row.cells.map((cell) => (
                         <td key={cell.key}>
-                          {cell.answer}
+                          {slashBreaks(cell.answer)}
                           {cell.points !== '' && <small>{cell.points}</small>}
                         </td>
                       ))}

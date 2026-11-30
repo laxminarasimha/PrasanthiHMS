@@ -121,8 +121,8 @@ describe('the High fall risk pill on the case', () => {
   it('shows only while the patient is admitted and the latest score is High; no score shows nothing', async () => {
     open('/ipd/7', stay({ fall_risk: high }))
     await screen.findByText('The chart')
-    expect(screen.getByText('High fall risk').className).toBe('pill off')
-    expect(screen.getByText('Fall risk: High').className).toBe('pill off')
+    // One wording, on the header and on the line pinned over the tabs, as on the bed board and the Ward view.
+    expect(screen.getAllByText('High fall risk').map((pill) => pill.className)).toEqual(['pill off', 'pill off'])
     cleanup()
 
     for (const answer of [stay({ fall_risk: { ...high, band: 'moderate', total: 30 } }), stay({ fall_risk: null }), stay({ fall_risk: high, status: 'discharged', discharged_at: '2026-11-29 10:00' })]) {
@@ -138,10 +138,10 @@ describe('the High fall risk pill on the case', () => {
     await screen.findByText('The chart')
     expect(screen.queryByText('High fall risk')).toBeNull()
     act(() => tell!(high))
-    expect(screen.getByText('High fall risk')).toBeTruthy()
+    expect(screen.getAllByText('High fall risk')).toHaveLength(2)
     // The admission papers' own save, answered with the case as it stood: the score just told stands.
     act(() => saved!(stay({ fall_risk: null })))
-    expect(screen.getByText('High fall risk')).toBeTruthy()
+    expect(screen.getAllByText('High fall risk')).toHaveLength(2)
     // A later score is told just as well, a removal included.
     act(() => tell!(null))
     expect(screen.queryByText('High fall risk')).toBeNull()

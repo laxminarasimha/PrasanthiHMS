@@ -553,7 +553,10 @@ describe('a link that names the TPR part', () => {
     show(chartOf())
     await ready()
     expect(scrolled).toHaveBeenCalledTimes(1)
-    expect((scrolled.mock.contexts[0] as HTMLElement).className).toBe('round-form')
+    // The form's heading, not the whole form: a form taller than a phone's screen, brought into the middle, would
+    // leave its top hidden under the pinned lines.
+    const landed = scrolled.mock.contexts[0] as HTMLElement
+    expect([landed.tagName, landed.textContent, landed.parentElement?.className]).toEqual(['H3', 'Record a round', 'round-form'])
     cleanup()
 
     const tapped = vi.fn()

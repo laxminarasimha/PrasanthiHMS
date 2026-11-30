@@ -3171,8 +3171,11 @@ span.soon { color: var(--warn); font-weight: 600; }
 /* end of Part C */
 
 /* Stage 3 · Part D: notes and handover */
-/* The filters say "Clinical notes" on a computer and "Clinical" on a phone. */
-.note-filter-short { display: none; }
+/* The filters say "Clinical notes" on a computer and "Clinical" on a phone. Inside a tab row every span is drawn as a
+   count's badge (.tabs button span), so these two words are told apart from it, and from each other, at that weight. */
+.tabs button .note-filter-long, .tabs button .note-filter-short { min-width: 0; margin: 0; padding: 0; border-radius: 0; background: none; color: inherit; font-size: inherit; font-weight: inherit; text-align: inherit; }
+.tabs button .note-filter-long { display: inline; }
+.tabs button .note-filter-short { display: none; }
 /* The add buttons and the form's foot, spaced by margins: the gap a newer browser would add is taken away. */
 .notes-bar > .row { column-gap: 0; row-gap: 0; }
 .notes-bar > .row > * { margin: 0 0 6px; }
@@ -3217,8 +3220,8 @@ span.soon { color: var(--warn); font-weight: 600; }
 .note-acts > * { margin: 0 8px 6px 0; }
 .note-choose .small { margin-right: 10px; }
 @media screen and (max-width: 700px) {
-  .note-filter-long { display: none; }
-  .note-filter-short { display: inline; }
+  .tabs button .note-filter-long { display: none; }
+  .tabs button .note-filter-short { display: inline; }
   /* A finger's height for every step of a note and its form. */
   .note-acts .btn, .notes-bar > .row .btn, .note-form .chip, .note-form .note-foot .btn { min-height: 44px; }
   .note-ticks .check.note-tick { min-height: 44px; margin-top: 0; }

@@ -35,10 +35,31 @@ export const signedMl = (n: number) => (n > 0 ? `+${ml(n)}` : n < 0 ? `-${ml(-n)
  */
 export function notCountedWords(item: NotCounted, day: string): string {
   const when = atWords(item.at, day)
+  if (item.why === 'running' && item.ended_at) {
+    const ended = atWords(item.ended_at, day)
+    return item.added ? `${item.title} running since ${when}, counted when it finished (${ended})` : `${item.title} running since ${when}, finished ${ended}, not added to intake`
+  }
   if (item.why === 'running') return `${item.title} running since ${when}, counted when finished`
   if (item.why === 'no_volume') return `${item.title} finished ${when}, volume not recorded`
   return `${item.title} finished ${when}${item.volume_ml !== null ? `, ${ml(item.volume_ml)} ml` : ''}, not added to intake`
 }
+
+/** The booklet's long words, each with where it may break, with a hyphen, in a narrow printed cell (never elsewhere). */
+const BREAKS: Record<string, string> = {
+  Uncomfortable: 'Uncom\u00ADfortable',
+  Noticeable: 'Notice\u00ADable',
+  Ambulatory: 'Ambu\u00ADlatory',
+  Transferring: 'Trans\u00ADferring',
+  Secondary: 'Second\u00ADary',
+  Diagnosis: 'Diag\u00ADnosis',
+  Limitations: 'Limit\u00ADations',
+}
+
+/**
+ * A narrow cell's words with soft hyphens in the booklet's long ones: "Ambu-latory" when the column is too narrow,
+ * never "Ambulator y". A printer's Chrome may have no hyphenation dictionary, so the break points are given here.
+ */
+export const softHyphens = (text: string) => text.replace(/[A-Za-z]{9,}/g, (word) => BREAKS[word] ?? word)
 
 /** When an entry made late was entered: "entered 10:40", or "entered 30 Nov 10:40" on another day than its own. */
 export const enteredWords = (at: string, enteredAt: string) => `entered ${enteredAt.slice(0, 10) === at.slice(0, 10) ? hm(enteredAt) : dateTime(enteredAt)}`

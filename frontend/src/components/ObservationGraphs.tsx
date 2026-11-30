@@ -156,11 +156,14 @@ function Panel({ panel, readings, from, to, hover, onHover, below }: { panel: Pa
   )
 }
 
-/** "HI at 3:00 AM, not drawn": the meter's words for readings beyond its range, said under the sugar panel. */
+/**
+ * "HI at 3:00 AM, not drawn": the meter's words for readings beyond its range, said under the sugar panel; with the
+ * day ("HI at 29 Nov, 10:05 PM") whenever the graphs span more than one day, so a time is never read as today's.
+ */
 function marksBelow(readings: Reading[]): string | null {
   const marked = readings.filter((r) => r.blood_sugar_mark === 'HI' || r.blood_sugar_mark === 'LO')
   if (marked.length === 0) return null
-  const multiDay = new Date(time(marked[0].recorded_at)).toDateString() !== new Date(time(marked[marked.length - 1].recorded_at)).toDateString()
+  const multiDay = new Date(time(readings[0].recorded_at)).toDateString() !== new Date(time(readings[readings.length - 1].recorded_at)).toDateString()
   return `${marked.map((r) => `${r.blood_sugar_mark} at ${stamp(time(r.recorded_at), multiDay)}`).join(', ')}, not drawn`
 }
 

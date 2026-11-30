@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Chart, Vital } from './IpdChartPrint'
-import { atWords, cappedOf, cappedWords, dateTime, enteredWords, fluidDayEnd, fluidDayWords, ml, nextDate, observationsKept, signedMl, startWords, urineWords, whoseLine, windowWords } from './nursingPrint'
+import { atWords, cappedOf, cappedWords, dateTime, enteredWords, fluidDayEnd, fluidDayWords, ml, nextDate, observationsKept, signedMl, softHyphens, startWords, urineWords, whoseLine, windowWords } from './nursingPrint'
 
 describe('the words every nursing page writes the same way', () => {
   it('give every row its day and time, and a time in words its day only when it is not the row’s', () => {
@@ -10,6 +10,13 @@ describe('the words every nursing page writes the same way', () => {
     expect(atWords('2026-11-30 01:10')).toBe('30 Nov 1:10 AM')
     expect(enteredWords('2026-11-29 10:00', '2026-11-29 11:40')).toBe('entered 11:40')
     expect(enteredWords('2026-11-29 22:00', '2026-11-30 10:40')).toBe('entered 30 Nov 10:40')
+  })
+
+  it('give the booklet’s long words a place to break with a hyphen in a narrow cell, and leave every other word alone', () => {
+    expect(softHyphens('Gait / Transferring')).toBe('Gait / Trans\u00ADferring')
+    expect(softHyphens('Ambulatory Aid')).toBe('Ambu\u00ADlatory Aid')
+    expect(softHyphens('Uncomfortable')).toBe('Uncom\u00ADfortable')
+    expect(softHyphens('Oriented to Own Ability · Wheelchair-bound')).toBe('Oriented to Own Ability · Wheelchair-bound')
   })
 
   it('write millilitres and a balance as the booklet reads them', () => {

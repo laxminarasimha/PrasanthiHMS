@@ -163,5 +163,10 @@ class FluidDaysTest extends TestCase
         $this->assertSame([[1, 'not_added', '2026-11-29 14:10'], [2, 'no_volume', '2026-11-29 18:40'], [3, 'running', '2026-11-30 06:30'], [4, 'not_added', '2026-11-30 08:00']], $why('2026-11-30 08:00'));
         $this->assertSame([[6, 'running', '2026-11-30 09:00']], $why('2026-12-01 08:00'));
         $this->assertSame(['2026-11-30 08:00'], $days->keysLeftOut($bottles));
+        // A bottle running at a day's end says, once it has finished, when and whether it went on the intake; one still
+        // running says neither: a day read later never calls a finished bottle running.
+        $running = fn (string $key) => array_map(fn (array $line) => [$line['dose_id'], $line['ended_at'], $line['added']], array_values(array_filter($days->notCounted($key, $bottles), fn (array $line) => $line['why'] === 'running')));
+        $this->assertSame([[3, '2026-11-30 10:00', true]], $running('2026-11-30 08:00'));
+        $this->assertSame([[6, null, false]], $running('2026-12-01 08:00'));
     }
 }

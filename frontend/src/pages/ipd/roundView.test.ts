@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { serverMs } from './chartClock'
 import type { ChartOrder, ChartVital } from './marGrid'
 import type { FluidDay, Rounds, TprDay, TprFluid, TprRow } from './nursingTypes'
-import { amountWords, balanceWords, bottleWords, cellWords, dayTiles, dayTitle, enteredWords, inOutWords, isOut, latestTiles, legendFor, marksFor, notCountedWords, readingParts, tileLabel, totalIn, totalLine, typedIvWhileBottleRan } from './roundView'
+import { amountWords, balanceWords, bottleWords, cellWords, dayTiles, dayTitle, enteredWords, inOutWords, isOut, latestTiles, legendFor, marksFor, notCountedWords, readingParts, rowNotes, tileLabel, totalIn, totalLine, typedIvWhileBottleRan } from './roundView'
 
 const vital = (over: Partial<ChartVital>): ChartVital => ({
   id: 1,
@@ -99,6 +99,10 @@ describe('a fluid day in words', () => {
     expect(notCountedWords({ ...left, why: 'no_volume', at: '2026-11-29 18:40', volume_ml: null }, '2026-11-29')).toBe('Sample saline 500 ml finished 6:40 PM, volume not recorded')
     // A bottle still running at 8 AM, in the owner's words: it counts on the day it finishes.
     expect(notCountedWords({ ...left, why: 'running', at: '2026-11-30 06:30', volume_ml: null }, '2026-11-29')).toBe('Sample saline 500 ml, bottle running since 30 Nov 6:30 AM, counted when finished')
+    // Read after it finished, the day never calls it running: when it finished, and where its volume went.
+    expect(notCountedWords({ ...left, why: 'running', at: '2026-11-30 06:30', volume_ml: 500, ended_at: '2026-11-30 15:52', added: true }, '2026-11-29')).toBe('Sample saline 500 ml, bottle running since 30 Nov 6:30 AM, counted when it finished (30 Nov 3:52 PM)')
+    expect(notCountedWords({ ...left, why: 'running', at: '2026-11-30 06:30', volume_ml: 500, ended_at: '2026-11-30 15:52', added: false }, '2026-11-29')).toBe('Sample saline 500 ml, bottle running since 30 Nov 6:30 AM, finished 30 Nov 3:52 PM, not added to intake')
+    expect(notCountedWords({ ...left, why: 'running', at: '2026-11-30 06:30', volume_ml: null, ended_at: null, added: false }, '2026-11-29')).toBe('Sample saline 500 ml, bottle running since 30 Nov 6:30 AM, counted when finished')
   })
 
   it('keeps a tile for each day of intake and output, newest first, the days the rounds were read again for taken from them', () => {
@@ -176,6 +180,10 @@ describe('a round as its cells and as a card', () => {
     const order = { id: 2, kind: 'medicine', title: 'Sample saline 500 ml', infusion: 'fluid', doses: [{ id: 4, given_at: '2026-11-29 09:00', ended_at: '2026-11-29 14:10', status: 'given' }] } as unknown as ChartOrder
     expect(bottleWords(row({ fluids: [fluid({ dose_id: 4 })] }), [order], '2026-11-29')).toBe('from the 9:00 AM bottle of Sample saline 500 ml')
     expect(bottleWords(row({ fluids: [fluid({})] }), [order], '2026-11-29')).toBeNull()
+    // The intake a bottle adds carries its order's name as its note: said once, beside the bottle's own words.
+    expect(rowNotes(row({ fluids: [fluid({ dose_id: 4 })], notes: 'Sample saline 500 ml' }), [order], '2026-11-29')).toBe('from the 9:00 AM bottle of Sample saline 500 ml')
+    expect(rowNotes(row({ fluids: [fluid({ dose_id: 4 })], notes: 'Sample: site clean' }), [order], '2026-11-29')).toBe('from the 9:00 AM bottle of Sample saline 500 ml · Sample: site clean')
+    expect(rowNotes(row({ fluids: [fluid({})], notes: 'Sample saline 500 ml' }), [order], '2026-11-29')).toBe('Sample saline 500 ml')
     const dayOf = (rows: TprRow[]): Pick<TprDay, 'from' | 'to' | 'rows'> => ({ from: '2026-11-29 08:00', to: '2026-11-30 08:00', rows })
     expect(typedIvWhileBottleRan(dayOf([row({ fluids: [fluid({})] })]), [order])).toBe(true)
     expect(typedIvWhileBottleRan(dayOf([row({ fluids: [fluid({ dose_id: 4 })] })]), [order])).toBe(false)
