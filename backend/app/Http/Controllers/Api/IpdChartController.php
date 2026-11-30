@@ -108,6 +108,12 @@ class IpdChartController extends Controller
         }
         $what = "IPD {$admission->ipd_no}: Removed an observations entry · {$vital->recorded_at->format('j M g:i A')} · ".self::readingWords($vital);
         DB::transaction(function () use ($vital) {
+            // First the notes that charted it are held and read again, as the round's removal does: one whose words
+            // were cleared a moment ago would be left saying nothing. A database not yet given the links has none.
+            $linking = DoseSlots::safely(fn () => AdmissionNote::where('admission_vital_id', $vital->id)->lockForUpdate()->get(['id', 'body', 'details']), collect());
+            if ($linking->contains(fn (AdmissionNote $note) => ! AdmissionNote::hasWords($note->body, is_array($note->details) ? $note->details : null))) {
+                throw ValidationException::withMessages(['entry' => 'This round was saved with a nursing note that has no words: delete the note, or add words to it, first.']);
+            }
             // The links that pointed at it are let go of in the same step. A database not yet given them has none.
             DoseSlots::safely(fn () => AdmissionFluid::where('admission_vital_id', $vital->id)->toBase()->update(['admission_vital_id' => null]), null);
             DoseSlots::safely(fn () => AdmissionNote::where('admission_vital_id', $vital->id)->toBase()->update(['admission_vital_id' => null]), null);

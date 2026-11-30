@@ -10,7 +10,15 @@ use App\Models\AuditLog;
 use App\Models\Bed;
 use App\Models\Patient;
 use App\Models\User;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Events\TransactionBeginning;
+use Illuminate\Database\Events\TransactionCommitted;
+use Illuminate\Database\Events\TransactionRolledBack;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\Grammars\SQLiteGrammar;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Testing\TestResponse;
 use Laravel\Sanctum\Sanctum;
@@ -186,6 +194,133 @@ class IpdNoteFiguresTest extends TestCase
         Sanctum::actingAs($this->nurse);
         $this->deleteJson("/api/ipd/admissions/{$this->stay->id}/chart/rounds", ['vital_id' => $vital->id, 'fluid_ids' => []])->assertStatus(422)->assertJsonValidationErrors('entry');
         $this->assertNotNull(AdmissionVital::query()->find($vital->id));
+    }
+
+    public function test_a_note_emptied_of_its_words_just_before_its_round_is_removed_keeps_the_round(): void
+    {
+        $this->note(['body' => 'Sample: settled.', 'round' => ['pulse' => 84]])->assertCreated();
+        $note = $this->latest();
+        $vital = AdmissionVital::query()->sole();
+        // Another nurse's change of the note, its words cleared (taken, as its round says something), is saved after the
+        // removal's first look at the note and before its own step: on the chart's form, and from an older tab.
+        $meanwhile = false;
+        DB::beforeStartingTransaction(function () use (&$meanwhile, $note) {
+            if (! $meanwhile) {
+                $meanwhile = true;
+                DB::table('admission_notes')->where('id', $note->id)->update(['body' => null, 'details' => null]);
+            }
+        });
+        $words = 'This round was saved with a nursing note that has no words: delete the note, or add words to it, first.';
+        Sanctum::actingAs($this->nurse);
+        $this->deleteJson("/api/ipd/admissions/{$this->stay->id}/chart/rounds", ['vital_id' => $vital->id, 'fluid_ids' => []])->assertStatus(422)->assertJsonPath('errors.entry.0', $words);
+        $this->assertTrue($meanwhile);
+        $this->assertSame([$vital->id, 1], [$note->fresh()->admission_vital_id, AdmissionVital::query()->count()]);
+
+        DB::table('admission_notes')->where('id', $note->id)->update(['body' => 'Sample: settled.']);
+        $meanwhile = false;
+        $this->deleteJson("/api/ipd/admissions/{$this->stay->id}/chart/vitals/{$vital->id}")->assertStatus(422)->assertJsonPath('errors.entry.0', $words);
+        $this->assertTrue($meanwhile);
+        $this->assertSame([$vital->id, 1], [$note->fresh()->admission_vital_id, AdmissionVital::query()->count()]);
+    }
+
+    public function test_a_note_emptied_of_its_words_as_its_round_is_removed_is_refused_once_the_round_is_gone(): void
+    {
+        $this->note(['body' => 'Sample: settled.', 'round' => ['pulse' => 84]])->assertCreated();
+        $note = $this->latest();
+        $vital = AdmissionVital::query()->sole();
+        // The round's removal is saved at the last moment it can before this change is: just before the change's own
+        // step, which holds the note (a removal holds it too, so it waits for the change); with nothing held, just
+        // before the change is written.
+        $meanwhile = false;
+        $removal = function () use (&$meanwhile, $vital) {
+            if (! $meanwhile) {
+                $meanwhile = true;
+                DB::table('admission_vitals')->where('id', $vital->id)->delete();
+                DB::table('admission_notes')->where('admission_vital_id', $vital->id)->update(['admission_vital_id' => null]);
+            }
+        };
+        DB::beforeStartingTransaction($removal);
+        DB::beforeExecuting(function (string $query) use ($removal) {
+            if (str_starts_with($query, 'update "admission_notes" set')) {
+                $removal();
+            }
+        });
+        Sanctum::actingAs($this->other);
+        $this->putJson("{$this->url}/{$note->id}", ['noted_at' => '2026-11-30 10:00', 'body' => ''])->assertStatus(422)->assertJsonPath('errors.body.0', 'Write something in the note.');
+        $this->assertTrue($meanwhile);
+        $this->assertSame(['Sample: settled.', null], [$note->fresh()->body, $note->fresh()->admission_vital_id]);
+    }
+
+    public function test_a_rounds_removal_and_a_notes_change_each_hold_the_note_before_they_read_it(): void
+    {
+        $this->note(['body' => 'Sample: settled.', 'round' => ['pulse' => 84]])->assertCreated();
+        $note = $this->latest();
+        $vital = AdmissionVital::query()->sole();
+        Sanctum::actingAs($this->nurse);
+
+        // The note's change: its first statement holds the note's row; the round is read under it.
+        $steps = $this->stepsOf(fn () => $this->putJson("{$this->url}/{$note->id}", ['noted_at' => '2026-11-30 10:00', 'body' => 'Sample: settled, sleeping.'])->assertOk());
+        $this->assertCount(1, $steps);
+        $this->assertMatchesRegularExpression('#^select \* from "admission_notes" where "admission_notes"\."id" = \? limit 1 /\* for update \*/$#', $steps[0][0]);
+        $this->assertMatchesRegularExpression('#from "admission_vitals"#', $steps[0][1]);
+
+        // The round's removal, and an older tab's removal of the reading: the notes that charted it are held first.
+        $held = '#^select .+ from "admission_notes" where "admission_vital_id" = \? /\* for update \*/$#';
+        $steps = $this->stepsOf(fn () => $this->deleteJson("/api/ipd/admissions/{$this->stay->id}/chart/vitals/{$vital->id}")->assertOk());
+        $this->assertCount(1, $steps);
+        $this->assertMatchesRegularExpression($held, $steps[0][0]);
+        $this->note(['body' => 'Sample: rechecked.', 'round' => ['pulse' => 88]])->assertCreated();
+        $again = AdmissionVital::query()->sole();
+        Sanctum::actingAs($this->nurse);
+        $steps = $this->stepsOf(fn () => $this->deleteJson("/api/ipd/admissions/{$this->stay->id}/chart/rounds", ['vital_id' => $again->id, 'fluid_ids' => []])->assertOk());
+        $this->assertCount(1, $steps);
+        $this->assertMatchesRegularExpression($held, $steps[0][0]);
+        $this->assertNull($this->latest()->admission_vital_id);
+    }
+
+    /**
+     * The statements of each database step a request runs, in order. MySQL's "for update" is marked in them here, as
+     * SQLite has no row locks.
+     *
+     * @return list<list<string>>
+     */
+    private function stepsOf(callable $send): array
+    {
+        $db = DB::connection();
+        $db->setQueryGrammar(new class($db) extends SQLiteGrammar
+        {
+            protected function compileLock(Builder $query, $value)
+            {
+                return is_bool($value) ? '/* '.($value ? 'for update' : 'lock in share mode').' */' : parent::compileLock($query, $value);
+            }
+        });
+        $base = DB::transactionLevel();
+        $steps = [];
+        $inStep = false;
+        $recording = true;
+        Event::listen(TransactionBeginning::class, function (TransactionBeginning $event) use (&$steps, &$inStep, &$recording, $base) {
+            if ($recording && $event->connection->transactionLevel() === $base + 1) {
+                $steps[] = [];
+                $inStep = true;
+            }
+        });
+        Event::listen([TransactionCommitted::class, TransactionRolledBack::class], function ($event) use (&$inStep, $base) {
+            if ($event->connection->transactionLevel() === $base) {
+                $inStep = false;
+            }
+        });
+        DB::listen(function (QueryExecuted $query) use (&$steps, &$inStep, &$recording) {
+            if ($recording && $inStep) {
+                $steps[array_key_last($steps)][] = $query->sql;
+            }
+        });
+        try {
+            $send();
+        } finally {
+            $recording = false;
+        }
+
+        return $steps;
     }
 
     // ---- The fall ----

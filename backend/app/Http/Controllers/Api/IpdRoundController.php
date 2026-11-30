@@ -63,9 +63,10 @@ class IpdRoundController extends Controller
     /**
      * DELETE …/chart/rounds with the row's own entries, {vital_id, fluid_ids}: all removed, or none. Each must be this
      * case's, the person's own, made today, while the patient is admitted. A reading an insulin dose was decided on,
-     * or one a nursing note with no words charted, stays until that is removed. Intake and output written with the
-     * reading and not named stay, no longer linked; a note that charted it keeps its words, no longer linked. A second
-     * removal of the same round (two tabs, or a reply lost and the press sent again) is answered calmly.
+     * or one a nursing note with no words charted, stays until that is removed; the notes that charted it are held
+     * while it goes, never the case. Intake and output written with the reading and not named stay, no longer linked;
+     * a note that charted it keeps its words, no longer linked. A second removal of the same round (two tabs, or a
+     * reply lost and the press sent again) is answered calmly.
      */
     public function destroy(Request $request, Admission $admission): JsonResponse
     {
@@ -104,8 +105,18 @@ class IpdRoundController extends Controller
 
         $what = "IPD {$admission->ipd_no}: Removed a round · ".ChartRound::words($vital, $fluids);
         DB::transaction(function () use ($vital, $fluidIds) {
+            // First the notes that charted the reading are held and read again: one whose words were cleared a moment
+            // ago (its round spoke for it) would be left saying nothing. A change of such a note waits until this step
+            // is done. These are the rows the step lets go of below, held sooner; a database not yet given the links
+            // has none.
+            if ($vital !== null) {
+                $linking = DoseSlots::safely(fn () => AdmissionNote::where('admission_vital_id', $vital->id)->lockForUpdate()->get(['id', 'body', 'details']), collect());
+                if ($linking->contains(fn (AdmissionNote $note) => ! AdmissionNote::hasWords($note->body, is_array($note->details) ? $note->details : null))) {
+                    throw ValidationException::withMessages(['entry' => 'This round was saved with a nursing note that has no words: delete the note, or add words to it, first.']);
+                }
+            }
             // Each entry removed once: the same removal sent at the same moment from another tab finds them gone, and
-            // takes nothing (nor writes a second record of it). Nothing is locked beforehand.
+            // takes nothing (nor writes a second record of it).
             $gone = $fluidIds === [] ? 0 : AdmissionFluid::whereIn('id', $fluidIds)->delete();
             $goneVital = $vital === null ? 0 : AdmissionVital::whereKey($vital->id)->delete();
             if ($gone !== count($fluidIds) || $goneVital !== ($vital === null ? 0 : 1)) {

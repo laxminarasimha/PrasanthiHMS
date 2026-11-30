@@ -125,17 +125,25 @@ export const hasTpr = (v: Pick<Vital, 'temperature_f' | 'pulse' | 'bp_systolic' 
   v.temperature_f !== null || v.pulse !== null || v.bp_systolic !== null || v.bp_diastolic !== null || v.resp_rate !== null || v.spo2 !== null
 
 /**
- * The observations the chart's table keeps: every one, or, beside the TPR sheet, those with a sugar reading (a urine
- * check among them) or a pain score whose own sheet does not print, and any whose note no sheet prints (a pain score's
- * own note: the pain page has no note column). The TPR sheet prints the note of every round, the diabetic chart that
- * of every reading.
+ * Whether the TPR sheet prints a round, its readings and its note: any round, when the rounds it holds are not said
+ * (`onTprSheet`, by reading); else only those. Days chosen from a later day leave out that day's rounds before 8 AM,
+ * which belong to the fluid day before it.
  */
-export function observationsKept<V extends Vital>(vitals: V[], shown: ObservationsShown): V[] {
+export const leftToTpr = (v: Pick<Vital, 'id' | 'temperature_f' | 'pulse' | 'bp_systolic' | 'bp_diastolic' | 'resp_rate' | 'spo2'>, onTprSheet?: ReadonlySet<number>) =>
+  hasTpr(v) && (!onTprSheet || onTprSheet.has(v.id))
+
+/**
+ * The observations the chart's table keeps: every one, or, beside the TPR sheet, those with a sugar reading (a urine
+ * check among them) or a pain score whose own sheet does not print, the rounds the TPR sheet does not print
+ * (`onTprSheet`, by reading), and any whose note no sheet prints (a pain score's own note: the pain page has no note
+ * column). The TPR sheet prints the note of every round it holds, the diabetic chart that of every reading.
+ */
+export function observationsKept<V extends Vital>(vitals: V[], shown: ObservationsShown, onTprSheet?: ReadonlySet<number>): V[] {
   if (shown === 'all') return vitals
   const sugar = shown === 'sugar_pain' || shown === 'sugar'
   const pain = shown === 'sugar_pain' || shown === 'pain'
-  const noteElsewhere = (v: V) => hasTpr(v) || (!sugar && hasSugar(v))
-  return vitals.filter((v) => (sugar && hasSugar(v)) || (pain && hasPain(v)) || (Boolean(v.notes && v.notes.trim()) && !noteElsewhere(v)))
+  const noteElsewhere = (v: V) => leftToTpr(v, onTprSheet) || (!sugar && hasSugar(v))
+  return vitals.filter((v) => (sugar && hasSugar(v)) || (pain && hasPain(v)) || (hasTpr(v) && !leftToTpr(v, onTprSheet)) || (Boolean(v.notes && v.notes.trim()) && !noteElsewhere(v)))
 }
 
 /** "08:00" → "8 AM": when a fluid day starts, as the bar and the sheets say it. */

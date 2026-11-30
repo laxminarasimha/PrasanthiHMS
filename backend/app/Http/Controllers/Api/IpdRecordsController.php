@@ -106,7 +106,7 @@ class IpdRecordsController extends Controller
      * stays. Its handover marks and the round it charted are never changed here (a round is corrected on the chart),
      * and a note that charted a round may say nothing in words. The fall it records changes only when the change
      * says so (`fell` sent): a page opened before falls were recorded leaves it as it was. A fall set, moved or
-     * cleared writes its own audit line, before and after.
+     * cleared writes its own audit line, before and after. Checked and saved in one step that holds the note's row.
      */
     public function updateNote(Request $request, Admission $admission, AdmissionNote $note): JsonResponse
     {
@@ -129,25 +129,35 @@ class IpdRecordsController extends Controller
         $kind = (string) $note->kind;
         $details = $this->boxes($data, $kind);
         $body = $data['body'] ?? null;
-        // A note that charted a round says something already: its figures, read from the chart.
-        $charted = $note->admission_vital_id !== null && DoseSlots::safely(fn () => AdmissionVital::query()->whereKey($note->admission_vital_id)->exists(), false);
-        if (! AdmissionNote::hasWords($body, $details) && ! $charted) {
-            throw ValidationException::withMessages(['body' => 'Write something in the note.']);
-        }
         $fallSent = $request->has('fell') && $request->input('fell') !== null;
-        $before = $note->fell_at !== null ? CarbonImmutable::instance($note->fell_at) : null;
-        $after = $before;
-        if ($fallSent) {
-            $after = filter_var($data['fell'], FILTER_VALIDATE_BOOLEAN) ? $this->fallTime($data, $admission, $kind, $now) : null;
-        }
 
-        $note->fill(['noted_at' => $data['noted_at'], 'body' => $body, 'details' => $details ?: null, 'updated_by' => $user->id]);
-        if ($fallSent) {
-            $note->forceFill(['fell_at' => $after]);
-        }
-        $note->save();
+        [$saved, $before, $after] = DB::transaction(function () use ($note, $data, $kind, $details, $body, $fallSent, $admission, $now, $user) {
+            // First the note's row is held and read again, so the round it charted is the one it charts now: a round
+            // removed a moment ago no longer speaks for a note with no words, and a removal that comes now waits for
+            // this save (then finds its words). Only the note is held, never the case.
+            $held = AdmissionNote::query()->whereKey($note->id)->lockForUpdate()->first();
+            abort_if($held === null, 404);
+            // A note that charted a round says something already: its figures, read from the chart.
+            $charted = $held->admission_vital_id !== null && DoseSlots::safely(fn () => AdmissionVital::query()->whereKey($held->admission_vital_id)->exists(), false);
+            if (! AdmissionNote::hasWords($body, $details) && ! $charted) {
+                throw ValidationException::withMessages(['body' => 'Write something in the note.']);
+            }
+            $before = $held->fell_at !== null ? CarbonImmutable::instance($held->fell_at) : null;
+            $after = $before;
+            if ($fallSent) {
+                $after = filter_var($data['fell'], FILTER_VALIDATE_BOOLEAN) ? $this->fallTime($data, $admission, $kind, $now) : null;
+            }
+
+            $held->fill(['noted_at' => $data['noted_at'], 'body' => $body, 'details' => $details ?: null, 'updated_by' => $user->id]);
+            if ($fallSent) {
+                $held->forceFill(['fell_at' => $after]);
+            }
+            $held->save();
+
+            return [$held, $before, $after];
+        });
         if ($before?->format('Y-m-d H:i') !== $after?->format('Y-m-d H:i')) {
-            AuditLog::record('ipd.note_fall_changed', $admission->patient_id, $admission, Handover::fallChangedWords($admission, $note, $before, $after));
+            AuditLog::record('ipd.note_fall_changed', $admission->patient_id, $admission, Handover::fallChangedWords($admission, $saved, $before, $after));
         }
 
         return response()->json(Handover::present($admission, $user));

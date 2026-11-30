@@ -58,6 +58,17 @@ describe('the chart’s own print beside the nursing pages', () => {
     expect(observationsKept(vitals, 'none')).toEqual([])
   })
 
+  it('leaves a round to the TPR sheet only when that sheet prints it, and keeps it with its note otherwise', () => {
+    // 02:00 on the first day chosen: its fluid day began the evening before, which the TPR sheet does not print.
+    const night = vital(21, '2026-11-30 02:00', { temperature_f: 101.2, bp_systolic: 90, bp_diastolic: 60, notes: 'Sample rigors, doctor told' })
+    const morning = vital(22, '2026-11-30 10:00', { temperature_f: 99, notes: 'Sample settled' })
+    expect(observationsKept([night, morning], 'sugar_pain', new Set([22])).map((v) => v.id)).toEqual([21])
+    expect(observationsKept([night, morning], 'none', new Set([22])).map((v) => v.id)).toEqual([21])
+    expect(observationsKept([night, morning], 'sugar_pain', new Set([21, 22]))).toEqual([])
+    // Not told what the sheet prints (the chart's own print): every round is left to it, as before.
+    expect(observationsKept([night, morning], 'sugar_pain')).toEqual([])
+  })
+
   it('counts a urine check as a reading of the diabetic chart, kept with the sugar readings and never lost', () => {
     const urine = vital(5, '2026-11-29 07:30', { urine_sugar: '++', urine_ketones: 'Nil', notes: 'Sample strip read' })
     const painNote = vital(6, '2026-11-29 08:30', { pain_score: 2, notes: 'Sample after a dressing' })

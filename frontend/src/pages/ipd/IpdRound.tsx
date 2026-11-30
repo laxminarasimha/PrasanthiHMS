@@ -10,8 +10,9 @@ import { useSendOnce } from '../../sendOnce'
 import { useUnsaved } from '../../unsaved'
 import { useListCards } from '../../listCards'
 import { addDays, at, serverMs, serverStamp, shortDate } from './chartClock'
+import { DoseWindow } from './DoseWindow'
 import type { BedsideChart } from './marGrid'
-import type { ChartPartProps, PainRow, RoundBody, RoundDraft, RoundRemoval, RoundTimeValue, Rounds, TprDay, TprRow } from './nursingTypes'
+import type { ChartPartProps, NotCounted, PainRow, RoundBody, RoundDraft, RoundRemoval, RoundTimeValue, Rounds, TprDay, TprRow } from './nursingTypes'
 import { painWords } from './painScales'
 import { RoundFields, RoundTime } from './RoundFields'
 import { blankRound, closesDayAt, isBlank, lookFrom, offeredScale, roundBody, roundProblems, roundSummary, spotCheckWords, timeOf, timeProblem } from './roundForm'
@@ -156,8 +157,9 @@ export function IpdRound({ chart, url, offset, write, canChart, send, refreshRou
     if (earlier) void readEarlier(earlier.before)
   }
   // At 8 AM the chart's two days move on by one: the day they let go of is read with the earlier ones, never left out.
+  // A read that failed is sent again only from "try again", never by itself: on a lost connection it would go on and on.
   useEffect(() => {
-    if (!earlier || earlier.before >= before || earlierState === 'loading') return
+    if (!earlier || earlier.before >= before || earlierState !== 'idle') return
     const timer = window.setTimeout(() => void readEarlier(before), 0)
     return () => window.clearTimeout(timer)
   }, [earlier, before, earlierState, readEarlier])
@@ -223,6 +225,26 @@ export function IpdRound({ chart, url, offset, write, canChart, send, refreshRou
     if (!sent.ok) setRemoveError(sent.errors.entry ?? Object.values(sent.errors)[0] ?? 'Could not remove it.')
     afterWrite()
   }
+
+  // A finished bottle a day's intake leaves out, opened on its own step of the IV fluids' window: Add to intake.
+  const [adding, setAdding] = useState<NotCounted | null>(null)
+  /**
+   * What a day's line offers for a bottle finished and not added to the intake: for a login that charts, its own
+   * "Add to intake" step, here; for one that does not, where the bottle is shown. Nothing for the other lines.
+   */
+  const addOf = (n: NotCounted) =>
+    n.why === 'not_added' && (
+      <>
+        {' '}
+        {canChart ? (
+          <button type="button" className="link" onClick={() => setAdding(n)}>
+            Add to intake…
+          </button>
+        ) : (
+          <Link to="?tab=charts&part=iv">See it on IV fluids</Link>
+        )}
+      </>
+    )
 
   // ---- What is shown ----
   const shownDays: TprDay[] = [...(earlier ? earlier.rounds.days.filter((d) => d.date < earlier.before && d.date < before) : []), ...(rounds?.days ?? [])]
@@ -322,12 +344,7 @@ export function IpdRound({ chart, url, offset, write, canChart, send, refreshRou
               {(d.not_counted ?? []).map((n) => (
                 <small key={`${n.dose_id}-${n.why}`} className="round-left-out">
                   Not in this total: {notCountedWords(n, d.date)}
-                  {n.why === 'not_added' && canChart && (
-                    <>
-                      {' '}
-                      <Link to="?tab=charts&part=iv">Add it on IV fluids</Link>
-                    </>
-                  )}
+                  {addOf(n)}
                 </small>
               ))}
             </div>
@@ -383,12 +400,7 @@ export function IpdRound({ chart, url, offset, write, canChart, send, refreshRou
                   {day.not_counted.map((n) => (
                     <small key={`${n.dose_id}-${n.why}`} className="block round-left-out">
                       Not in this total: {notCountedWords(n, day.date)}
-                      {n.why === 'not_added' && canChart && (
-                        <>
-                          {' '}
-                          <Link to="?tab=charts&part=iv">Add it on IV fluids</Link>
-                        </>
-                      )}
+                      {addOf(n)}
                     </small>
                   ))}
                   {typedIvWhileBottleRan(day, chart.orders) && (
@@ -448,6 +460,26 @@ export function IpdRound({ chart, url, offset, write, canChart, send, refreshRou
 
       <ObservationGraphs readings={chart.vitals} withPain />
       <p className="muted small">{legendFor(ageYears)}</p>
+
+      {adding && (
+        <DoseWindow
+          key={`${adding.order_id}-${adding.dose_id}`}
+          target={{ kind: 'start', orderId: adding.order_id }}
+          bottle={{ doseId: adding.dose_id, step: 'intake' }}
+          mar={chart.mar ?? null}
+          chart={chart}
+          nowMs={nowMs}
+          write={write}
+          canChart={canChart}
+          url={url}
+          send={send}
+          onClose={(wrote) => {
+            setAdding(null)
+            // The write answers with the chart and its last two days; the earlier days shown are read again.
+            if (wrote) afterWrite()
+          }}
+        />
+      )}
     </section>
   )
 }

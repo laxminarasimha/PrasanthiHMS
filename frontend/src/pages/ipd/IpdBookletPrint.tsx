@@ -288,6 +288,9 @@ export function IpdBookletPrint() {
   const painPrinted = pain !== null
   const sugarPrinted = sugar !== null
   const observations: ObservationsShown = !tprShown ? 'all' : painPrinted && sugarPrinted ? 'none' : painPrinted ? 'sugar' : sugarPrinted ? 'pain' : 'sugar_pain'
+  // The rounds the TPR sheet prints, by reading: the chart leaves it only these. A round of the first day chosen before
+  // 8 AM belongs to the fluid day before, which the sheet leaves out whole, so the chart keeps it with its readings.
+  const onTprSheet = new Set<number>(tpr && tprShown ? tpr.days.flatMap((day) => day.rows.flatMap((row) => (row.vital_id === null ? [] : [row.vital_id]))) : [])
   // One set of initials for the whole case sheet: a person reads the same on the medicine record, the TPR sheet and
   // the pain sheet, and each sheet's key names only those on it.
   const recorders: Recorder[] = []
@@ -357,9 +360,9 @@ export function IpdBookletPrint() {
       const orders = marShown ? chart.orders.filter((o) => o.kind !== 'medicine') : chart.orders
       // What will print: the readings kept, the graphs (drawn from two readings on), the orders and, without the TPR
       // sheet, the intake and output.
-      const readings = observationsKept(chart.vitals, observations).length + (chart.vitals.length >= 2 ? 1 : 0)
+      const readings = observationsKept(chart.vitals, observations, onTprSheet).length + (chart.vitals.length >= 2 ? 1 : 0)
       if (readings + orders.length + (tprShown ? 0 : chart.fluids.length) > 0)
-        sheets.push({ key: 'chart', title: 'Inpatient chart', className: 'chart-print', body: <ChartBody a={a} chart={chart} medicines={!marShown} observations={observations} fluids={!tprShown} capped={cappedOf(loaded.chart, from)} /> })
+        sheets.push({ key: 'chart', title: 'Inpatient chart', className: 'chart-print', body: <ChartBody a={a} chart={chart} medicines={!marShown} observations={observations} fluids={!tprShown} capped={cappedOf(loaded.chart, from)} onTprSheet={onTprSheet} /> })
       else nothing.push('chart')
     },
     diabetic: () => {

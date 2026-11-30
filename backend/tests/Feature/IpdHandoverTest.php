@@ -16,6 +16,7 @@ use App\Support\NursingTimes;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use Illuminate\Validation\ValidationException;
 use Laravel\Sanctum\Sanctum;
@@ -419,6 +420,69 @@ class IpdHandoverTest extends TestCase
         $this->assertSame(['take'], $this->noteIn($this->getJson($this->url), $note->id)['handover_actions']);
         $this->travelTo('2026-11-30 19:00');
         $this->assertSame([], $this->noteIn($this->getJson($this->url), $note->id)['handover_actions']);
+    }
+
+    // ---- A press sent again ----
+
+    public function test_a_give_take_back_take_or_untake_sent_again_writes_no_second_line_in_the_record(): void
+    {
+        $this->as($this->giver)->postJson($this->url, ['kind' => 'nursing', 'noted_at' => '2026-11-30 19:30', 'body' => 'Sample note written before the tick.'])->assertCreated();
+        $note = $this->onlyNote();
+        $url = "{$this->url}/{$note->id}";
+        // Each press once: one line. The same press again (a lost reply sent once more): the list, and no line.
+        $presses = [
+            'give' => fn () => $this->as($this->giver)->postJson("{$url}/handover"),
+            'take back' => fn () => $this->as($this->giver)->deleteJson("{$url}/handover"),
+            'give again' => fn () => $this->as($this->giver)->postJson("{$url}/handover"),
+            'take' => fn () => $this->take($note),
+            'untake' => fn () => $this->as($this->taker)->deleteJson("{$url}/taken"),
+        ];
+        foreach ($presses as $press => $send) {
+            if ($press === 'take') {
+                $this->travelTo('2026-11-30 20:05');
+            }
+            $lines = AuditLog::query()->count();
+            $send()->assertOk();
+            $this->assertSame($lines + 1, AuditLog::query()->count(), "{$press}: one line");
+            $send()->assertOk();
+            $this->assertSame($lines + 1, AuditLog::query()->count(), "{$press} sent again: no second line");
+        }
+        $this->assertNull($note->fresh()->taken_at);
+        $this->assertNotNull($note->fresh()->handover_for);
+    }
+
+    public function test_a_press_that_finds_its_work_done_meanwhile_from_another_screen_writes_no_line(): void
+    {
+        $this->as($this->giver)->postJson($this->url, ['kind' => 'nursing', 'noted_at' => '2026-11-30 19:30', 'body' => 'Sample note written before the tick.'])->assertCreated();
+        $note = $this->onlyNote();
+        $url = "{$this->url}/{$note->id}";
+        // Her other screen's press goes in between this one's read of the note and its guarded update.
+        $meanwhile = null;
+        DB::beforeExecuting(function (string $query) use (&$meanwhile, $note) {
+            if ($meanwhile !== null && str_starts_with($query, $meanwhile[0])) {
+                $marks = $meanwhile[1];
+                $meanwhile = null;
+                DB::table('admission_notes')->where('id', $note->id)->update($marks);
+            }
+        });
+        $given = ['handover_for' => '2026-11-30 20:00:00', 'handover_kind' => 'shift', 'handover_at' => '2026-11-30 19:40:00'];
+
+        $lines = AuditLog::query()->count();
+        $meanwhile = ['update "admission_notes" set "handover_for"', $given];
+        $this->as($this->giver)->postJson("{$url}/handover")->assertOk();
+        $this->assertSame([null, $lines], [$meanwhile, AuditLog::query()->count()], 'given meanwhile');
+
+        $meanwhile = ['update "admission_notes" set "handover_for"', ['handover_for' => null, 'handover_kind' => null, 'handover_at' => null]];
+        $this->as($this->giver)->deleteJson("{$url}/handover")->assertOk();
+        $this->assertSame([null, $lines], [$meanwhile, AuditLog::query()->count()], 'taken back meanwhile');
+
+        DB::table('admission_notes')->where('id', $note->id)->update($given);
+        $this->travelTo('2026-11-30 20:05');
+        $this->take($note)->assertOk();
+        $lines = AuditLog::query()->count();
+        $meanwhile = ['update "admission_notes" set "taken_by"', ['taken_by' => null, 'taken_at' => null, 'taken_mark' => null]];
+        $this->as($this->taker)->deleteJson("{$url}/taken")->assertOk();
+        $this->assertSame([null, $lines], [$meanwhile, AuditLog::query()->count()], 'untaken meanwhile');
     }
 
     // ---- What a change or a removal does to the marks ----

@@ -12,6 +12,7 @@ import { serverMs, serverStamp } from './chartClock'
 import { IpdCharts } from './IpdCharts'
 import type { BedsideChart, ChartDose, ChartOrder } from './marGrid'
 import type { Mar, MarCell, MarDose, MarOrder, MarRow } from './marTypes'
+import type { Rounds, TprDay } from './nursingTypes'
 
 const get = vi.fn()
 const post = vi.fn()
@@ -1751,8 +1752,10 @@ describe('the bottles’ buttons on a phone', () => {
 
   it('gives the IV and sugar parts’ buttons, chips and links 44 px or more', async () => {
     const insulin = marOrder({ id: 2, title: 'Inj Sample actrapid', dose: null, route: 'SC', timing: 'prn', ticks: [], frequency: 'SOS', reason_needed: true, dose_each_time: true, insulin: true })
+    // A medicine not marked insulin: offered at the sugar round under "Another medicine…", folded away.
+    const other = marOrder({ id: 3, title: 'Tab Sample ondansetron 4 mg', dose: '4 mg', route: 'Oral', timing: 'prn', ticks: [], frequency: 'SOS', insulin: false })
     const mar = ivMar('2026-11-29 09:00', { '06:00': six() })
-    mar.orders = [...mar.orders, insulin]
+    mar.orders = [...mar.orders, insulin, other]
     const chart = ivBedside(mar)
     const ivRow = {
       dose_id: 70, order_id: 1, title: 'IVF Sample NS 500 ml', dose: '500 ml', route: 'IV', instructions: null, side: 'fluid', started_at: '2026-11-29 06:05', started_by: NURSE, rate: '100 ml/hr', rates: [],
@@ -1788,6 +1791,7 @@ describe('the bottles’ buttons on a phone', () => {
     const formButtons = within(roundForm).getAllByRole('button')
     expect(formButtons.length).toBeGreaterThan(15)
     for (const b of formButtons) check(b, `${b.textContent} on the sugar round`)
+    check(within(roundForm).getByText('Another medicine…'), 'Another medicine… on the sugar round')
     const block = (await screen.findByText('From the health summary: diabetes and regular medicines')).closest('details')!
     check(block.querySelector('summary')!, 'the health summary’s fold')
     check(within(block).getByRole('button', { name: 'Not this one' }), 'Not this one')
@@ -1795,5 +1799,29 @@ describe('the bottles’ buttons on a phone', () => {
     sugarLog.parentElement!.classList.add('as-cards')
     check(within(sugarLog).getByRole('button', { name: 'Remove' }), 'Remove in the sugar log')
     expect(short).toEqual([])
+  })
+
+  it('gives the TPR part’s “try again” for the earlier days, and a day’s Add to intake, 44 px or more', async () => {
+    const mar = bdMar('2026-11-29 09:00')
+    const notAdded = { dose_id: 70, order_id: 1, title: 'IVF Sample NS 500 ml', why: 'not_added' as const, at: '2026-11-29 08:40', volume_ml: 500 }
+    const day: TprDay = { date: '2026-11-29', from: '2026-11-29 08:00', to: '2026-11-29 09:00', whole: false, rows: [], totals: { iv: 0, oral_rt: 0, other_in: 0, intake: 0, output: 0, others: 0, out: 0, balance: 0 }, not_counted: [notAdded] }
+    const rounds: Rounds = { day_starts: '08:00', columns: [], days: [day], pain: [], open: true, now: '2026-11-29 09:00', count: 0 }
+    const chart = { ...bedside(mar), rounds }
+    // The earlier days cannot be read: the part says so, with "try again".
+    get.mockImplementation((url: string, config?: { params?: { to?: string } }) => {
+      if (url.endsWith('/chart/rounds')) return config?.params?.to ? Promise.reject({ response: undefined }) : Promise.resolve({ data: rounds })
+      return Promise.resolve({ data: url.endsWith('/chart/mar') ? chart.mar : chart })
+    })
+    render(
+      <MemoryRouter initialEntries={['/ipd/5?tab=charts&part=vitals']}>
+        <IpdCharts admissionId={5} userId={9} canChart canOrder={false} canTelephone usualPart="medicines" caseDoctor={{ id: 2, name: 'Dr Sample Rao' }} />
+        <AskHost />
+      </MemoryRouter>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Show the days before 29 Nov' }))
+    expect(phoneMinHeight(await screen.findByRole('button', { name: 'try again' }))).toBeGreaterThanOrEqual(44)
+    const adds = screen.getAllByRole('button', { name: 'Add to intake…' })
+    expect(adds.length).toBeGreaterThan(0)
+    for (const add of adds) expect(phoneMinHeight(add)).toBeGreaterThanOrEqual(44)
   })
 })
