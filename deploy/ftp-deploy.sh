@@ -19,7 +19,9 @@
 # Before anything is built, the live database's migrations are read (db:sync-remote --status, with
 # the REMOTE_DB_* settings in backend/.env). The deploy stops while a migration of this release has
 # not run there, or when they cannot be read: code uploaded before its tables and columns are there
-# fails on them. Run cd backend && php artisan db:sync-remote, then deploy again.
+# fails on them. Run cd backend && php artisan db:sync-remote, then deploy again. It stops too when
+# this checkout has no backend/vendor (a fresh worktree, say), which reading them needs: deploy from
+# the main checkout, or link its backend/vendor here.
 #   SKIP_SYNC_CHECK=1    leaves that check out: only when the live database cannot be reached and
 #                        this release adds no migration.
 
@@ -44,6 +46,11 @@ fi
 if [[ "${SKIP_SYNC_CHECK:-}" == "1" ]]; then
   SYNC_CHECKED="its migrations were not checked (SKIP_SYNC_CHECK=1). Run: cd backend && php artisan db:sync-remote --status"
 else
+  # Read with this checkout's artisan, which needs its PHP packages.
+  if [[ ! -f "$ROOT/backend/vendor/autoload.php" ]]; then
+    echo "Stopped: this checkout has no backend/vendor, so the live database's migrations cannot be read. Deploy from the main checkout, or link its backend/vendor here, then deploy again." >&2
+    exit 1
+  fi
   echo "==> Reading the live database's migrations"
   if ! SYNC_STATUS="$(cd "$ROOT/backend" && php artisan db:sync-remote --status 2>&1)"; then
     echo "$SYNC_STATUS" >&2
