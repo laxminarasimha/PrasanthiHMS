@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Appointment;
 use App\Models\Bill;
+use App\Models\DayClose;
 use App\Models\LabOrder;
 use App\Models\LabPackage;
 use App\Models\LabTest;
@@ -242,6 +243,108 @@ class FrontDeskChargesTest extends TestCase
         $this->putJson("/api/lab/orders/{$order->id}/collect", ['all' => true])->assertOk();
         $this->deleteJson("/api/bills/{$lab->id}/items/".$lab->items()->first()->id)->assertStatus(422)->assertJsonValidationErrors('item');
         $this->assertSame(2, $order->items()->count());
+    }
+
+    public function test_a_lab_test_and_a_package_take_a_discount_of_their_own_when_they_are_added(): void
+    {
+        $patient = Patient::factory()->create();
+        $ecg = Service::create(['name' => 'ECG', 'type' => 'other', 'price' => 300, 'is_active' => true]);
+        $cbp = LabTest::create(['name' => 'CBP', 'price' => 350]);
+        $cbp->parameters()->create(['name' => 'Haemoglobin']);
+        $fbs = LabTest::create(['name' => 'FBS', 'price' => 80]);
+        $fbs->parameters()->create(['name' => 'Fasting Blood Sugar']);
+        $package = LabPackage::create(['name' => 'Diabetes check', 'price' => 500, 'is_active' => true]);
+        $package->tests()->sync([$fbs->id]);
+
+        Sanctum::actingAs(User::factory()->create(['role' => 'frontdesk']));
+        $ask = ['patient_id' => $patient->id, 'test_ids' => [$cbp->id], 'test_counts' => [$cbp->id => 2], 'package_ids' => [$package->id], 'test_discounts' => [$cbp->id => 100], 'package_discounts' => [$package->id => 50]];
+
+        // A discount with no reason, or of more than the line is worth, saves nothing at all: no bill, no lab order.
+        $this->postJson('/api/front-desk/charges', $ask)->assertStatus(422)->assertJsonValidationErrors(['discount_reason', 'discount_allowed_by']);
+        $why = ['discount_reason' => 'Staff family', 'discount_allowed_by' => 'Dr Rao'];
+        $this->postJson('/api/front-desk/charges', ['test_discounts' => [$cbp->id => 701]] + $ask + $why)->assertStatus(422)->assertJsonValidationErrors('test_discounts');
+        $this->postJson('/api/front-desk/charges', ['package_discounts' => [$package->id => 501]] + $ask + $why)->assertStatus(422)->assertJsonValidationErrors('package_discounts');
+        $this->assertSame([0, 0], [Bill::count(), LabOrder::count()]);
+
+        // One reason covers the services bill and the lab bill made in the same step.
+        [$servicesId, $labId] = $this->postJson('/api/front-desk/charges', $ask + $why + ['services' => [['service_id' => $ecg->id, 'line_discount' => 20]]])->assertCreated()->json('made');
+        [$services, $lab] = [Bill::find($servicesId), Bill::find($labId)];
+        $this->assertSame([280.0, 'Staff family', 'Dr Rao'], [(float) $services->total, $services->discount_reason, $services->discount_allowed_by]);
+        // The package at 500 less 50; CBP twice at 350 less 100. The bill's own discount stays nil: these are on the lines.
+        $this->assertSame([['Diabetes check (package)', 50.0, 450.0], ['CBP', 100.0, 600.0]], $lab->items->map(fn ($i) => [$i->description, (float) $i->discount, (float) $i->amount])->all());
+        $this->assertSame([1050.0, 0.0, 'Staff family', 'Dr Rao'], [(float) $lab->total, (float) $lab->discount, $lab->discount_reason, $lab->discount_allowed_by]);
+        // The lab's own list is as it would be with no discount: every test is still to be done.
+        $this->assertSame(3, LabOrder::firstOrFail()->items()->count());
+
+        // More added the same day joins the same lab bill; its reason is already known, so it is not asked again.
+        $this->postJson('/api/front-desk/charges', ['patient_id' => $patient->id, 'test_ids' => [$cbp->id], 'test_discounts' => [$cbp->id => 30]])->assertCreated()->assertJsonPath('made.0', $labId);
+        $this->assertSame(1370.0, (float) $lab->fresh()->total);
+        // The day's bills tell the desk why each was discounted.
+        $this->getJson("/api/front-desk/day-bills?patient_id={$patient->id}")->assertOk()->assertJsonPath('bills.1.discount_reason', 'Staff family')->assertJsonPath('bills.1.items.1.discount', 100);
+
+        // The lab's own order form may do the same; a ward's order may not: its discount is given on the IPD bill.
+        Sanctum::actingAs(User::factory()->create(['role' => 'lab_tech']));
+        $other = Patient::factory()->create();
+        $this->postJson('/api/lab/orders', ['patient_id' => $other->id, 'test_ids' => [$cbp->id], 'test_discounts' => [$cbp->id => 50]] + $why)->assertCreated();
+        $this->assertSame(300.0, (float) Bill::where('patient_id', $other->id)->firstOrFail()->total);
+    }
+
+    public function test_the_discount_on_a_line_already_on_a_bill_is_given_changed_and_taken_off(): void
+    {
+        $patient = Patient::factory()->create();
+        $ecg = Service::create(['name' => 'ECG', 'type' => 'other', 'price' => 300, 'gst_percent' => 0, 'is_active' => true]);
+        $dressing = Service::create(['name' => 'Dressing', 'type' => 'other', 'price' => 150, 'is_active' => true]);
+        $cbp = LabTest::create(['name' => 'CBP', 'price' => 350]);
+        $cbp->parameters()->create(['name' => 'Haemoglobin']);
+
+        Sanctum::actingAs($desk = User::factory()->create(['role' => 'frontdesk']));
+        [$servicesId, $labId] = $this->postJson('/api/front-desk/charges', ['patient_id' => $patient->id, 'services' => [['service_id' => $ecg->id], ['service_id' => $dressing->id, 'quantity' => 2]], 'test_ids' => [$cbp->id]])->assertCreated()->json('made');
+        $services = Bill::find($servicesId);
+        [$ecgLine, $dressingLine] = [$services->items->firstWhere('description', 'ECG'), $services->items->firstWhere('description', 'Dressing')];
+        $cbpLine = Bill::find($labId)->items->first();
+        $why = ['discount_reason' => 'Cannot afford', 'discount_allowed_by' => 'Dr Rao'];
+
+        // Like every discount, it needs its reason and who allowed it, and cannot be more than the line.
+        $this->putJson("/api/bills/{$servicesId}/items/{$ecgLine->id}", ['line_discount' => 50])->assertStatus(422)->assertJsonValidationErrors(['discount_reason', 'discount_allowed_by']);
+        $this->putJson("/api/bills/{$servicesId}/items/{$dressingLine->id}", ['line_discount' => 301] + $why)->assertStatus(422)->assertJsonValidationErrors('line_discount');
+        // A line of another bill is not found on this one.
+        $this->putJson("/api/bills/{$servicesId}/items/{$cbpLine->id}", ['line_discount' => 50] + $why)->assertNotFound();
+        $this->assertSame(600.0, (float) $services->fresh()->total);
+
+        $this->putJson("/api/bills/{$servicesId}/items/{$ecgLine->id}", ['line_discount' => 50] + $why)->assertOk()->assertJsonPath('total', 550)->assertJsonPath('discount_reason', 'Cannot afford');
+        $this->assertSame([50.0, 250.0], [(float) $ecgLine->fresh()->discount, (float) $ecgLine->fresh()->amount]);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'bill.discount', 'user_id' => $desk->id, 'subject_id' => $servicesId]);
+        // A second discount on the same bill keeps the reason already given.
+        $this->putJson("/api/bills/{$servicesId}/items/{$dressingLine->id}", ['line_discount' => 100])->assertOk()->assertJsonPath('total', 450);
+
+        // Paid in full, then more is taken off: the difference goes back in the same step, or nothing changes.
+        $this->postJson('/api/front-desk/collect', ['patient_id' => $patient->id, 'bill_ids' => [$servicesId], 'amount' => 450, 'mode' => 'upi'])->assertOk();
+        $this->putJson("/api/bills/{$servicesId}/items/{$ecgLine->id}", ['line_discount' => 120])->assertStatus(422)->assertJsonValidationErrors('line_discount');
+        $this->assertSame(50.0, (float) $ecgLine->fresh()->discount);
+        $this->putJson("/api/bills/{$servicesId}/items/{$ecgLine->id}", ['line_discount' => 120, 'refund_excess' => true, 'refund_mode' => 'upi'])->assertOk()->assertJsonPath('total', 380)->assertJsonPath('paid', 380);
+        $this->assertSame([70.0, 'upi'], [(float) Payment::where('type', 'refund')->firstOrFail()->amount, Payment::where('type', 'refund')->firstOrFail()->mode]);
+
+        // Taken off again, the money is due once more; when the last discount goes, so does its reason.
+        $this->putJson("/api/bills/{$servicesId}/items/{$ecgLine->id}", ['line_discount' => 0])->assertOk()->assertJsonPath('total', 500)->assertJsonPath('discount_reason', 'Cannot afford');
+        $this->putJson("/api/bills/{$servicesId}/items/{$dressingLine->id}", ['line_discount' => 0])->assertOk()->assertJsonPath('total', 600)->assertJsonPath('discount_reason', null);
+        $this->assertSame(220.0, (float) $services->fresh()->due);
+
+        // A lab test's line takes one the same way, by the lab's own staff too; other staff may not.
+        Sanctum::actingAs(User::factory()->create(['role' => 'lab_tech']));
+        $this->putJson("/api/bills/{$labId}/items/{$cbpLine->id}", ['line_discount' => 35] + $why)->assertOk()->assertJsonPath('total', 315);
+        $this->putJson("/api/bills/{$servicesId}/items/{$ecgLine->id}", ['line_discount' => 10] + $why)->assertForbidden();
+        Sanctum::actingAs(User::factory()->create(['role' => 'pharmacist']));
+        $this->putJson("/api/bills/{$labId}/items/{$cbpLine->id}", ['line_discount' => 0])->assertForbidden();
+
+        // Nothing more on a cancelled bill.
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+        $this->postJson("/api/bills/{$labId}/cancel", ['reason' => 'Entered twice'])->assertOk();
+        $this->putJson("/api/bills/{$labId}/items/{$cbpLine->id}", ['line_discount' => 0])->assertStatus(422)->assertJsonValidationErrors('bill');
+
+        // Nor on a bill of a day that has been closed: what that day's bills were worth was counted in its closing.
+        DayClose::create(['day' => today()->toDateString(), 'closed_by_name' => 'Admin', 'closed_at' => now(), 'expected_cash' => 0, 'counted_cash' => 0, 'variance' => 0, 'snapshot' => []]);
+        $this->putJson("/api/bills/{$servicesId}/items/{$ecgLine->id}", ['line_discount' => 40] + $why)->assertStatus(423);
+        $this->assertSame([0.0, 600.0, null], [(float) $ecgLine->fresh()->discount, (float) $services->fresh()->total, $services->fresh()->discount_reason]);
     }
 
     public function test_the_lab_takes_one_payment_for_several_lab_bills_but_not_for_other_bills(): void
