@@ -10,7 +10,7 @@ import { ARRIVED } from '../../notices'
 import { leaveThen } from '../../unsaved'
 import { serverMs, serverStamp } from './chartClock'
 import { IpdCharts } from './IpdCharts'
-import type { BedsideChart, ChartOrder } from './marGrid'
+import type { BedsideChart, ChartDose, ChartOrder } from './marGrid'
 import type { Mar, MarCell, MarDose, MarOrder, MarRow } from './marTypes'
 
 const get = vi.fn()
@@ -1423,5 +1423,282 @@ describe('on a phone and on paper', () => {
     expect(rulesOf(section).filter((rule) => /(^|[;\s])gap\s*:/.test(rule.body)).map((rule) => rule.selectors.join(', '))).toEqual([])
     // A phone's rules say "screen", so they never reach a printed page.
     expect(rulesOf(section).filter((rule) => /max-width/.test(rule.media) && rule.media.indexOf('screen and') !== 0)).toEqual([])
+  })
+})
+
+// ---- Bottles of an order given as an infusion, and insulin, on the medicine chart (case sheet stage 3) ----
+
+const NURSE = { id: 9, name: 'Sample Nurse' }
+/** A bottle's entry as the server sends it: started 6:05 AM at 100 ml/hr, no end yet. */
+const bottle = (over: Partial<MarDose> = {}): MarDose =>
+  dose({ id: 70, given_at: '2026-11-29 06:05', slot: '06:00', rate: '100 ml/hr', rates: [], ended_at: null, ender: null, volume_ml: null, intake_id: null, end_removable: false, intake_addable: false, ...over })
+/** The same bottle as the chart's own list of the order's doses carries it. */
+const chartBottle = (over: Partial<ChartDose> = {}): ChartDose => ({ id: 70, given_at: '2026-11-29 06:05', status: 'given', remarks: null, giver: NURSE, given_by: 9, created_at: '2026-11-29T00:35:00Z', rate: '100 ml/hr', ended_at: null, ...over })
+const saline = (over: Partial<MarOrder> = {}) => marOrder({ title: 'IVF Sample NS 500 ml', dose: '500 ml', route: 'IV', frequency: 'TDS', ticks: ['06:00', '14:00', '22:00'], infusion: 'fluid', ...over })
+/** A TDS bottle of saline on 28 and 29 Nov, its times 6 AM, 2 PM and 10 PM as given. */
+const ivMar = (now: string, cells: Record<string, MarCell>, over: Partial<MarOrder> = {}): Mar => ({
+  now,
+  from: '2026-11-28',
+  to: '2026-11-29',
+  stay: { from: '2026-11-27', to: '2026-11-29' },
+  open: true,
+  columns: ['06:00', '14:00', '22:00'],
+  orders: [saline(over)],
+  days: [
+    { date: '2026-11-28', rows: [row(1, {})] },
+    { date: '2026-11-29', rows: [row(1, cells)] },
+  ],
+  words: [{ key: 'stat', label: 'STAT', frequency: 'STAT', ticks: [], stat: true }],
+  doctors: [{ id: 2, name: 'Dr Sample Rao' }],
+})
+const ivBedside = (mar: Mar, doses: ChartDose[] = [chartBottle()], fluids: BedsideChart['fluids'] = []): BedsideChart => ({
+  ...bedside(mar),
+  orders: mar.orders.map((o) => ({ ...chartOrder(o), infusion: o.infusion ?? null, insulin: o.insulin ?? null, stopper: o.stopper, doses: o.id === 1 ? doses : [] })),
+  fluids,
+})
+/** The 6 AM time of a TDS order, its bottle in it: its window runs to 1 PM, an hour before the 2 PM time. */
+const six = (over: Partial<MarCell> = {}) => cell('2026-11-29 06:00', null, { state: 'done', chase_until: null, window_to: '2026-11-29 13:00', doses: [bottle()], ...over })
+const END = '/ipd/admissions/5/chart/doses/70/end'
+
+describe('a bottle on the medicine chart (the IV chart’s orders)', () => {
+  it('says a bottle still running in its cell and under its row, and Finished leaves the volume and the intake to the nurse', async () => {
+    showChart(ivBedside(ivMar('2026-11-29 09:00', { '06:00': six(), '14:00': cell('2026-11-29 14:00', null), '22:00': cell('2026-11-29 22:00', null) })))
+    expect(await cellButton(/^6 AM: Running, SN 6:05 AM/)).toBeTruthy()
+    expect(screen.getByText('Running since 6:05 AM · 100 ml/hr · Sample Nurse')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Finished…' })).toBeTruthy()
+
+    fireEvent.click(await cellButton(/^6 AM: Running/))
+    expect(within(dialog()).getByText('Started 6:05 AM by Sample Nurse · 100 ml/hr · running')).toBeTruthy()
+    fireEvent.click(inDialog('Finished…'))
+    const volume = within(dialog()).getByLabelText(/Volume that went in/) as HTMLInputElement
+    const intake = within(dialog()).getByRole('checkbox', { name: /Also add to intake/ }) as HTMLInputElement
+    // Nothing filled in: the volume box empty, the order's own volume a chip to tap, the intake unticked and waiting for a volume.
+    expect([volume.value, intake.checked, intake.disabled]).toEqual(['', false, true])
+    fireEvent.click(inDialog('500 ml (the whole bottle, as ordered)'))
+    expect([volume.value, intake.checked, intake.disabled]).toEqual(['500', false, false])
+    post.mockResolvedValue({ data: ivBedside(ivMar('2026-11-29 09:01', { '06:00': six({ doses: [bottle({ ended_at: '2026-11-29 09:01', ender: NURSE, volume_ml: 500 })] }) }), [chartBottle({ ended_at: '2026-11-29 09:01' })]) })
+    fireEvent.click(inDialog('Record Finished'))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0]).toEqual([END, { volume_ml: 500 }])
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('adds the volume to the intake only when ticked, as IV fluid or as blood, warning of an IV row typed by hand meanwhile (A8)', async () => {
+    const typed = { id: 31, recorded_at: '2026-11-29 08:00', direction: 'in' as const, kind: 'IV fluid', amount_ml: 500, notes: null, recorder: { id: 12, name: 'Sample Nurse B' }, recorded_by: 12, created_at: '2026-11-29T02:30:00Z' }
+    showChart(ivBedside(ivMar('2026-11-29 09:00', { '06:00': six() }), [chartBottle()], [typed]))
+    fireEvent.click(await screen.findByRole('button', { name: 'Finished…' }))
+    // Said before it is added, never a block.
+    expect(within(dialog()).getByText('IV fluid 500 ml typed at 8:00 AM by Sample Nurse B: if that was this bottle, do not add it')).toBeTruthy()
+    fireEvent.change(within(dialog()).getByLabelText(/Volume that went in/), { target: { value: '450' } })
+    fireEvent.click(within(dialog()).getByRole('checkbox', { name: /Also add to intake/ }))
+    fireEvent.click(inDialog('Blood'))
+    post.mockResolvedValue({ data: ivBedside(ivMar('2026-11-29 09:01', { '06:00': six() })) })
+    fireEvent.click(inDialog('Record Finished'))
+    await waitFor(() => expect(post).toHaveBeenCalledWith(END, { volume_ml: 450, to_intake: true, kind: 'Blood' }))
+  })
+
+  it('holds off only the order’s next time while the bottle runs, offering Finished there and a second bottle only deliberately', async () => {
+    const held = cell('2026-11-29 14:00', null, { state: 'covered', chase_until: null, running: true, covered_by: { dose_id: 70, at: '2026-11-29 06:05', slot: '06:00', slot_on: '2026-11-29' } })
+    showChart(ivBedside(ivMar('2026-11-29 13:30', { '06:00': six(), '14:00': held, '22:00': cell('2026-11-29 22:00', null) })))
+    expect(await screen.findByText('2 PM: Running since 6:05 AM · 100 ml/hr. Not asked.')).toBeTruthy()
+    fireEvent.click(await cellButton(/^2 PM: Running/))
+    expect(within(dialog()).getByText('Running since 6:05 AM. Not asked.')).toBeTruthy()
+    expect(inDialog('Finished…')).toBeTruthy()
+    expect(within(dialog()).queryByRole('button', { name: 'Started now' })).toBeNull()
+    fireEvent.click(inDialog('Start a bottle anyway…'))
+    expect(within(dialog()).getByLabelText(/Time it was started/)).toBeTruthy()
+  })
+
+  it('asks a later time as usual naming the bottle still recorded as running, and Enter gives nothing until it is checked (A3)', async () => {
+    const ten = cell('2026-11-29 22:00', '2026-11-30 09:00', { state: 'due', open_bottle: { dose_id: 70, at: '2026-11-29 06:05' } })
+    showChart(ivBedside(ivMar('2026-11-29 21:30', { '06:00': six(), '22:00': ten })))
+    const line = 'The 6:05 AM bottle is still recorded as running: check it, record Finished, or record this bottle if a second line runs.'
+    expect(await screen.findByText(`10 PM: ${line}`)).toBeTruthy()
+    fireEvent.click(await cellButton(/^10 PM: Due/))
+    expect(within(dialog()).getByText(line)).toBeTruthy()
+    expect(inDialog('Finished…')).toBeTruthy()
+    fireEvent.keyDown(dialog(), { key: 'Enter' })
+    await new Promise((done) => setTimeout(done, 50))
+    expect(post).not.toHaveBeenCalled()
+    expect(inDialog('Started now')).toBeTruthy()
+  })
+
+  it('asks which time a bottle started between two of its times is for, neither chosen, and starts it with its rate as set (A5)', async () => {
+    const overdue = cell('2026-11-29 06:00', '2026-11-29 13:00', { state: 'overdue', window_to: '2026-11-29 13:00' })
+    showChart(ivBedside(ivMar('2026-11-29 11:00', { '06:00': overdue, '14:00': cell('2026-11-29 14:00', '2026-11-30 01:00'), '22:00': cell('2026-11-29 22:00', null) }), []))
+    fireEvent.click(await cellButton(/^6 AM: Overdue/))
+    const which = within(dialog()).getByRole('group', { name: 'Which time is this bottle for?' })
+    expect(within(which).getAllByRole('button').map((b) => b.textContent)).toEqual(['The 6 AM bottle (overdue)', 'The 2 PM bottle, started early (2 PM is then done)'])
+    expect(within(dialog()).queryByRole('button', { name: 'Started now' })).toBeNull()
+    fireEvent.click(within(which).getByRole('button', { name: 'The 2 PM bottle, started early (2 PM is then done)' }))
+    // The rate is the nurse's to write, none filled in.
+    const rate = within(dialog()).getByLabelText(/Rate set/) as HTMLInputElement
+    expect(rate.value).toBe('')
+    fireEvent.change(rate, { target: { value: '100' } })
+    fireEvent.click(inDialog('Record as started now'))
+    expect(within(dialog()).getByText('Write the rate as a number, and choose ml/hr or drops/min.')).toBeTruthy()
+    fireEvent.click(inDialog('ml/hr'))
+    post.mockResolvedValue({ data: ivBedside(ivMar('2026-11-29 11:01', {})) })
+    fireEvent.click(inDialog('Record as started now'))
+    await waitFor(() => expect(post).toHaveBeenCalledWith(DOSES, { status: 'given', remarks: null, slot: '14:00', slot_on: '2026-11-29', rate: '100 ml/hr' }))
+  })
+
+  it('says, on stopping an order while its bottle runs, that the bottle stays on the Ward view and To do until Finished (A4)', async () => {
+    showChart(ivBedside(ivMar('2026-11-29 09:00', { '06:00': six() })), { canOrder: true, userId: 2 })
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop' }))
+    const question = await screen.findByRole('alertdialog', { name: 'Stop "IVF Sample NS 500 ml"?' })
+    expect(within(question).getByText(/A bottle of it is recorded as running since 6:05 AM: take it down, then record Finished\.$/)).toBeTruthy()
+    const stopped = { stopped_at: '2026-11-29 09:01', stopper: { id: 2, name: 'Dr Sample Rao' } }
+    post.mockResolvedValue({ data: ivBedside(ivMar('2026-11-29 09:01', { '06:00': six() }, stopped)) })
+    fireEvent.click(within(question).getByRole('button', { name: 'Stop the medicine' }))
+    expect(await screen.findByText('A bottle of this is still running since 6:05 AM; it shows on the Ward view and To do until it is recorded as finished.')).toBeTruthy()
+    expect(screen.getByText('IVF Sample NS 500 ml stopped.')).toBeTruthy()
+    // Its row says so, with Finished; the order's own volume is not offered for a bottle taken down.
+    expect(screen.getByText('Running since 6:05 AM · 100 ml/hr · Sample Nurse · Order stopped 9:01 AM by Dr Sample Rao: take it down, then record Finished')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Finished…' }))
+    expect(within(dialog()).getByText('Order stopped 9:01 AM by Dr Sample Rao')).toBeTruthy()
+    expect(within(dialog()).queryByRole('button', { name: /the whole bottle/ })).toBeNull()
+  })
+
+  it('lists a stopped order’s bottle still running apart when its row is not on the day shown', async () => {
+    const mar = bdMar('2026-11-29 09:30')
+    const chart = bedside(mar)
+    chart.orders.push({ ...chartOrder(saline({ id: 2, stopped_at: '2026-11-28 15:10', stopper: { id: 2, name: 'Dr Sample Rao' } })), infusion: 'fluid', stopper: { id: 2, name: 'Dr Sample Rao' }, doses: [chartBottle({ id: 80, given_at: '2026-11-28 09:00' })] })
+    showChart(chart)
+    const strip = await screen.findByRole('region', { name: 'Stopped while a bottle runs' })
+    expect(within(strip).getByText('Running since yesterday 9:00 AM · 100 ml/hr · Sample Nurse · Order stopped yesterday 3:10 PM by Dr Sample Rao: take it down, then record Finished')).toBeTruthy()
+    fireEvent.click(within(strip).getByRole('button', { name: 'Finished…' }))
+    expect(inDialog('Record Finished')).toBeTruthy()
+    post.mockResolvedValue({ data: bedside(bdMar('2026-11-29 09:31')) })
+    fireEvent.click(inDialog('Record Finished'))
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/ipd/admissions/5/chart/doses/80/end', {}))
+  })
+})
+
+describe('insulin on the medicine chart (owner answer 6, A14, A16)', () => {
+  const SUGAR = '/ipd/admissions/5/chart/sugar'
+
+  it('takes the sugar reading an insulin was given for, saved with it on the sugar round; without one, a plain dose', async () => {
+    showChart(bedside(bdMar('2026-11-29 09:30', {}, { title: 'Inj Sample glargine', dose: '10 units', route: 'SC', insulin: true, instructions: 'Sample: hold if GRBS below 100' })))
+    fireEvent.click(await cellButton(/^10 AM: Due/))
+    // The doctor's note in full, as written.
+    expect(within(dialog()).getByText('Sample: hold if GRBS below 100')).toBeTruthy()
+    fireEvent.click(inDialog('Given now'))
+    expect(within(dialog()).getByRole('group', { name: 'The sugar reading this dose is for (optional)' })).toBeTruthy()
+    fireEvent.change(within(dialog()).getByLabelText('GRBS (mg/dL)'), { target: { value: '286' } })
+    fireEvent.click(within(within(dialog()).getByRole('group', { name: 'Urine sugar' })).getByRole('button', { name: '++' }))
+    post.mockResolvedValue({ data: bedside(bdMar('2026-11-29 09:31')) })
+    fireEvent.click(inDialog('Record as given now'))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0]).toEqual([SUGAR, { blood_sugar: 286, urine_sugar: '++', insulin: { order_id: 1, status: 'given', remarks: null, slot: '10:00', slot_on: '2026-11-29' } }])
+  })
+
+  it('records the dose alone when no reading is typed', async () => {
+    showChart(bedside(bdMar('2026-11-29 09:30', {}, { title: 'Inj Sample glargine', dose: '10 units', route: 'SC', insulin: true })))
+    fireEvent.click(await cellButton(/^10 AM: Due/))
+    fireEvent.click(inDialog('Given now'))
+    post.mockResolvedValue({ data: bedside(bdMar('2026-11-29 09:31')) })
+    fireEvent.click(inDialog('Record as given now'))
+    await waitFor(() => expect(post).toHaveBeenCalledWith(DOSES, { status: 'given', remarks: null, slot: '10:00', slot_on: '2026-11-29' }))
+  })
+
+  it('keeps the reading when the insulin is refused: "Save the reading only" sends it alone', async () => {
+    showChart(bedside(bdMar('2026-11-29 09:30', {}, { title: 'Inj Sample glargine', dose: '10 units', insulin: true })))
+    fireEvent.click(await cellButton(/^10 AM: Due/))
+    fireEvent.click(inDialog('Given now'))
+    fireEvent.change(within(dialog()).getByLabelText('GRBS (mg/dL)'), { target: { value: '286' } })
+    post.mockRejectedValueOnce(refusal({ 'insulin.given_at': 'The 10 AM dose of 29 Nov is past. If it was given, enter the time it was given.' }))
+    fireEvent.click(inDialog('Record as given now'))
+    expect(await within(dialog()).findByText('The 10 AM dose of 29 Nov is past. If it was given, enter the time it was given.')).toBeTruthy()
+    post.mockResolvedValueOnce({ data: bedside(bdMar('2026-11-29 09:32')) })
+    fireEvent.click(inDialog('Save the reading only'))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    expect(post.mock.calls[1]).toEqual([SUGAR, { blood_sugar: 286 }])
+  })
+
+  it('shows the doctor’s note in full for a dose decided at each time, and offers "Not needed (sugar in range)" only for such a dose', async () => {
+    const scale = 'Sample scale: 151-200 4 units, 201-250 6 units'
+    showChart(bedside(bdMar('2026-11-29 09:30', {}, { title: 'Inj Sample actrapid', dose: null, dose_each_time: true, insulin: true, instructions: scale })))
+    fireEvent.click(await cellButton(/^10 AM: Due/))
+    fireEvent.click(inDialog('Given now'))
+    expect(within(dialog()).getByText('Doctor’s note')).toBeTruthy()
+    expect(within(dialog()).getByText(scale)).toBeTruthy()
+    // The amount is still the nurse's: nothing is read from the note.
+    expect((within(dialog()).getByLabelText(/Amount given/) as HTMLInputElement).value).toBe('')
+    fireEvent.click(inDialog('Back'))
+    fireEvent.click(inDialog('Not given…'))
+    expect(inDialog('Not needed (sugar in range)')).toBeTruthy()
+    cleanup()
+    get.mockReset()
+
+    showChart(bedside(bdMar('2026-11-29 09:30', {}, { title: 'Inj Sample glargine', dose: '10 units', insulin: true })))
+    fireEvent.click(await cellButton(/^10 AM: Due/))
+    fireEvent.click(inDialog('Not given…'))
+    expect(within(dialog()).queryByRole('button', { name: 'Not needed (sugar in range)' })).toBeNull()
+    expect(inDialog('Doctor said hold')).toBeTruthy()
+  })
+})
+
+describe('the order form’s two marks (owner answers 6 and 7)', () => {
+  const field = (label: RegExp) => within(dialog()).getByLabelText(label) as HTMLInputElement
+  const words = { words: [{ key: 'stat', label: 'STAT', frequency: 'STAT', ticks: [], stat: true }] }
+
+  it('asks whether a medicine is given as an infusion and whether it is insulin, never guessed from its name, and sends both', async () => {
+    showChart(bedside(bdMar('2026-11-29 09:30', {}, {}, words)), { canOrder: true, userId: 2 })
+    fireEvent.click(await screen.findByRole('button', { name: '+ New order' }))
+    fireEvent.change(field(/^Medicine/), { target: { value: 'Inj Sample insulin drip' } })
+    const insulin = within(dialog()).getByRole('checkbox', { name: /Insulin \(shows on the diabetic chart\)/ }) as HTMLInputElement
+    expect(insulin.checked).toBe(false)
+    expect(within(dialog()).queryAllByRole('button', { name: /IV fluid|A medicine run in/, pressed: true })).toEqual([])
+    fireEvent.click(inDialog('STAT: once, now'))
+    fireEvent.change(within(dialog()).getByLabelText('Dose'), { target: { value: '50 units in 50 ml' } })
+    fireEvent.click(inDialog('A medicine run in'))
+    fireEvent.click(insulin)
+    // Decided at each time, and an infusion: refused as the server refuses it.
+    fireEvent.click(within(dialog()).getByRole('checkbox', { name: /Dose decided at each time/ }))
+    fireEvent.click(inDialog('Save order'))
+    expect(within(dialog()).getByText('An infusion’s dose is not decided at each time: untick that, write its strength in Dose (for example 50 units in 50 ml), and its rate when each bottle is started.')).toBeTruthy()
+    fireEvent.click(within(dialog()).getByRole('checkbox', { name: /Dose decided at each time/ }))
+    // Insulin in a bottle of IV fluid: refused too.
+    fireEvent.click(inDialog('IV fluid'))
+    fireEvent.click(inDialog('Save order'))
+    expect(within(dialog()).getByText('An insulin drip is given as a medicine run in: choose that, with its strength in Dose (for example 50 units in 50 ml).')).toBeTruthy()
+    expect(post).not.toHaveBeenCalled()
+    fireEvent.click(inDialog('A medicine run in'))
+    post.mockResolvedValue({ data: bedside(bdMar('2026-11-29 09:31')) })
+    fireEvent.click(inDialog('Save order'))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0][1]).toMatchObject({ title: 'Inj Sample insulin drip', dose: '50 units in 50 ml', stat: true, dose_each_time: false, infusion: 'drug', insulin: true })
+  })
+
+  it('lets a telephone order carry the marks, as the doctor gave them', async () => {
+    showChart(bedside(bdMar('2026-11-29 09:30', {}, {}, words)))
+    fireEvent.click(await screen.findByRole('button', { name: '+ Telephone order (T.O.)' }))
+    fireEvent.change(within(dialog()).getByLabelText(/From the doctor/), { target: { value: '2' } })
+    fireEvent.change(field(/^Medicine/), { target: { value: 'IVF Sample RL 500 ml' } })
+    fireEvent.click(inDialog('STAT: once, now'))
+    fireEvent.click(inDialog('IV fluid'))
+    post.mockResolvedValue({ data: bedside(bdMar('2026-11-29 09:31')) })
+    fireEvent.click(inDialog('Save telephone order'))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0][1]).toMatchObject({ infusion: 'fluid', insulin: false, telephone_doctor_id: 2 })
+  })
+})
+
+describe('the bottles’ buttons on a phone', () => {
+  it('gives Finished under a row, the bottle’s buttons and the volume chip in its window 44 px or more', async () => {
+    showChart(ivBedside(ivMar('2026-11-29 09:00', { '06:00': six() })))
+    const short: string[] = []
+    const check = (el: Element, name: string) => {
+      if (phoneMinHeight(el) < 44) short.push(`${name} (${phoneMinHeight(el)} px)`)
+    }
+    check(await screen.findByRole('button', { name: 'Finished…' }), 'Finished… under the row')
+    fireEvent.click(await cellButton(/^6 AM: Running/))
+    check(inDialog('Finished…'), 'Finished… in the window')
+    check(inDialog('Change rate…'), 'Change rate… in the window')
+    fireEvent.click(inDialog('Finished…'))
+    check(inDialog('500 ml (the whole bottle, as ordered)'), 'the volume chip')
+    for (const chip of Array.from(dialog().querySelectorAll('.choice-chips .chip'))) check(chip, `${chip.textContent} chip`)
+    expect(short).toEqual([])
   })
 })

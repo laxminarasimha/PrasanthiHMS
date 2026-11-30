@@ -511,7 +511,8 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
   const orderWords = order ? orderLine(order) : chartOrder ? orderLine({ dose: chartOrder.dose, route: chartOrder.route, frequency: chartOrder.frequency, dose_each_time: Boolean(chartOrder.dose_each_time) }) : ''
   const sub = [orderWords, day && !stepBottle ? `${what}, ${day === today ? 'today' : day === addDays(today, -1) ? 'yesterday' : shortDate(day)}` : what].filter(Boolean).join(' · ')
   const other = cell && mar ? otherOrderLine(cell, mar.orders) : null
-  const gone = target.kind !== 'plain' && t.kind !== 'start' && (!order || (t.kind === 'cell' && !cell)) && !stepBottle
+  // A start resolved to the plain list (no medicine chart) is written by hand, as the plain list is: never "gone".
+  const gone = t.kind !== 'plain' && t.kind !== 'start' && (!order || (t.kind === 'cell' && !cell)) && !stepBottle
   const field = (key: string) => errors[key] && <span className="field-error">{errors[key]}</span>
   const timeField = (labelText: string, key = 'given_at', withBox = box) => (
     <label className="field">
@@ -580,9 +581,10 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
       )}
     </>
   )
+  // The sugar round's reading, typed on the round's form: saved with this insulin, or (after a refusal) on its own.
   const readingFields = sugarRound ? (
     <p className="dose-reading">
-      Saved with the reading: <strong>{draftLine(readingDraft) || 'no reading'}</strong>
+      With the reading: <strong>{draftLine(readingDraft) || 'no reading'}</strong>
     </p>
   ) : (
     offersReading && (
@@ -712,6 +714,7 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
         {gone && <p className="muted">This dose is no longer on the chart as it was. Close this and look again.</p>}
         {!gone && step.name === 'choose' && (
           <>
+            {sugarRound && readingFields}
             {offered.prompt && <p className="notice warn">{offered.prompt}</p>}
             {other && <p className="notice warn">{other}</p>}
             {stopLine && infusion && <p className="notice warn">{stopLine}</p>}
@@ -815,6 +818,7 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
 
         {!gone && step.name === 'repeat' && (
           <>
+            {sugarRound && readingFields}
             {step.message && <p className="notice warn">{step.message}</p>}
             {entries.length > 0 && (
               <ul className="mar-entries">
