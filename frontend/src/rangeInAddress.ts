@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { monthStart, today } from './format'
 
@@ -124,4 +124,23 @@ export function useBringIntoView(elementId: string | null, ready: boolean) {
   useEffect(() => {
     if (ready && elementId) document.getElementById(elementId)?.scrollIntoView({ block: 'center' })
   }, [elementId, ready])
+}
+
+/**
+ * Brings a place on the screen into the middle of it, once: when the screen was opened by a link that named it (a To
+ * do row's part=vitals opening the round form) and what it shows has come. Never for a tap on a sub-tab (`named`
+ * false), and never again after landing, so a later read or typing does not move the page. Moved by scrollIntoView,
+ * never by scroll-margin-top, which older phones do not have. Give the returned ref to the place.
+ */
+export function useLandOn<T extends HTMLElement>(named: boolean, ready: boolean): RefObject<T | null> {
+  const place = useRef<T | null>(null)
+  const landed = useRef(false)
+  // After every render, so a place drawn a moment after its data still lands; once it has, nothing more is done.
+  useEffect(() => {
+    const el = place.current
+    if (!named || !ready || landed.current || !el) return
+    landed.current = true
+    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center' })
+  })
+  return place
 }

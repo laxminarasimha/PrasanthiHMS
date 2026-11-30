@@ -716,8 +716,60 @@ export type FormRecord = {
 
 export type NoteKind = 'clinical' | 'nursing' | 'ot'
 
-/** A clinical, nursing or operation note written during a stay. */
-export type AdmissionNote = { id: number; kind: NoteKind; noted_at: string; body: string | null; details: Record<string, string> | null; author?: { id: number; name: string } | null }
+/**
+ * What a handover is for: shift, the 8 AM or 8 PM handover; other, a handover at another time; move, one for a bed
+ * move. Only a shift handover counts as the 8 AM or 8 PM one.
+ */
+export type HandoverKind = 'shift' | 'other' | 'move'
+
+/**
+ * A clinical, nursing or operation note written during a stay. From the nursing chart on, a nursing note may be a
+ * handover, given and taken, may record a fall, and may show the round it charted; every such field is optional, and
+ * missing from a server one release behind. Times are the server's "YYYY-MM-DD HH:mm".
+ */
+export type AdmissionNote = {
+  id: number
+  kind: NoteKind
+  noted_at: string
+  body: string | null
+  details: Record<string, string> | null
+  author?: { id: number; name: string } | null
+  created_by?: number | null
+  updated_by?: number | null
+  editor?: { id: number; name: string } | null
+  /** As the model sends it (ISO, UTC): read changed_at for when the text was last saved. */
+  updated_at?: string
+  /** When the text was last saved, on the server's clock; the marks never move it. */
+  changed_at?: string | null
+  /** What the note says now, as the server's fingerprint: sent back with Taken. */
+  mark?: string
+  /** The handover it is for (the 8 PM one), or the minute a handover at another time was marked; null for a note that is none. */
+  handover_for?: string | null
+  handover_kind?: HandoverKind | null
+  /** When it was marked. */
+  handover_at?: string | null
+  taker?: { id: number; name: string } | null
+  taken_by?: number | null
+  taken_at?: string | null
+  /** Changed after it was taken: "Changed after it was taken by …". */
+  changed_after_taken?: boolean
+  /** What this login may do with its handover now, worked out by the server: give, take back, take, take back a Taken. */
+  handover_actions?: ('give' | 'take_back' | 'take' | 'untake')[]
+  /** The time of a fall the note records. */
+  fell_at?: string | null
+  /** The round the note charted, read from the chart; readable false for a login that may not read the chart. */
+  figures?: {
+    vital_id: number
+    at: string
+    readable: boolean
+    bp?: string | null
+    pulse?: number | null
+    resp_rate?: number | null
+    temperature_f?: number | null
+    spo2?: number | null
+    pain?: number | null
+  } | null
+}
 
 /** The discharge summary of a stay. `id` is null until it is first saved. */
 export type DischargeSummary = {
@@ -884,6 +936,12 @@ export type Admission = {
   creator?: { id: number; name: string } | null
   /** The admission papers, for those who may read documents; null for others. */
   papers?: AdmissionPapersState | null
+  /** The stay's latest fall-risk score (Morse); null or missing when none, never read as low. The pill shows High only while admitted. */
+  fall_risk?: { band: 'low' | 'moderate' | 'high'; total: number; scored_at: string } | null
+  /** When the case was last reopened, on the server's clock. */
+  reopened_at?: string | null
+  /** The health-summary condition chosen as the diabetes on the diabetic chart. */
+  dm_item_id?: number | null
   discharge_summary: string | null
   bill_approved_at: string | null
   bill_approver?: { id: number; name: string } | null

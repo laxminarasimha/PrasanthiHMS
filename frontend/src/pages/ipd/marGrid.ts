@@ -2,6 +2,7 @@ import type { FieldErrors } from '../../api'
 import { clock } from '../../format'
 import { addDays, ago, inputValue, serverMs, serverStamp, shortDate, slotWord, whenAt, whenSlot } from './chartClock'
 import { initialsOf, type ActionsFor, type Mar, type MarAction, type MarCell, type MarDay, type MarDose, type MarOrder, type MarRow, type MarState } from './marTypes'
+import type { Flacc, FluidDay, InfusionSide, PainScale, Rounds, SugarMark, UrineKetones, UrineSugar } from './nursingTypes'
 
 /**
  * The medicine chart laid out for the screen. Nothing here works out what is due: the server sends each cell with its
@@ -13,8 +14,32 @@ import { initialsOf, type ActionsFor, type Mar, type MarAction, type MarCell, ty
 /** Who wrote or recorded something on the chart. */
 export type ChartWho = { id: number; name: string } | null
 
-/** A dose as the chart's own list of orders carries it. The fields Stage 2 added are missing from an older server's answer. */
-export type ChartDose = { id: number; given_at: string; status: 'given' | 'held' | 'refused'; remarks: string | null; giver: ChartWho; given_by: number | null; created_at: string; slot?: string | null; slot_on?: string | null; dose_given?: string | null }
+/** A dose as the chart's own list of orders carries it. The fields Stage 2 and the nursing chart added are missing from an older server's answer. */
+export type ChartDose = {
+  id: number
+  given_at: string
+  status: 'given' | 'held' | 'refused'
+  remarks: string | null
+  giver: ChartWho
+  given_by: number | null
+  created_at: string
+  slot?: string | null
+  slot_on?: string | null
+  dose_given?: string | null
+  /** A bottle: its rate as started, when it ended and who recorded that, when that was entered, the volume that went in. */
+  rate?: string | null
+  ended_at?: string | null
+  ended_by?: number | null
+  ended_entered_at?: string | null
+  volume_ml?: number | null
+  /** An insulin dose: the sugar reading it was decided on. */
+  admission_vital_id?: number | null
+  ender?: ChartWho
+  /** The intake entry the finished bottle was added to. */
+  intake?: { id: number; admission_dose_id: number } | null
+  /** The running bottle's rate changes, oldest first. */
+  rates?: { id: number; admission_dose_id: number; changed_at: string; rate: string; changed_by: number | null; changer: ChartWho }[]
+}
 
 /** An order as the chart's own list carries it: every medicine and instruction of the stay, running ones first. */
 export type ChartOrder = {
@@ -37,23 +62,71 @@ export type ChartOrder = {
   dose_each_time?: boolean | null
   telephone_doctor_id?: number | null
   confirmed_at?: string | null
+  infusion?: InfusionSide | null
+  insulin?: boolean | null
 }
 
-export type ChartVital = { id: number; recorded_at: string; temperature_f: number | null; pulse: number | null; bp_systolic: number | null; bp_diastolic: number | null; resp_rate: number | null; spo2: number | null; blood_sugar: number | null; pain_score: number | null; notes: string | null; recorder: ChartWho; recorded_by: number | null; created_at: string }
-export type ChartFluid = { id: number; recorded_at: string; direction: 'in' | 'out'; kind: string; amount_ml: number; notes: string | null; recorder: ChartWho; recorded_by: number | null; created_at: string }
+export type ChartVital = {
+  id: number
+  recorded_at: string
+  temperature_f: number | null
+  pulse: number | null
+  bp_systolic: number | null
+  bp_diastolic: number | null
+  resp_rate: number | null
+  spo2: number | null
+  blood_sugar: number | null
+  pain_score: number | null
+  notes: string | null
+  recorder: ChartWho
+  recorded_by: number | null
+  created_at: string
+  /** Empty on an older row: the scale was not said. */
+  pain_scale?: PainScale | null
+  pain_detail?: Flacc | null
+  /** Empty: not tested. */
+  urine_sugar?: UrineSugar | null
+  urine_ketones?: UrineKetones | null
+  /** The meter's HI or LO; blood_sugar is then empty. */
+  blood_sugar_mark?: SugarMark | null
+}
+export type ChartFluid = {
+  id: number
+  recorded_at: string
+  direction: 'in' | 'out'
+  kind: string
+  amount_ml: number
+  notes: string | null
+  recorder: ChartWho
+  recorded_by: number | null
+  created_at: string
+  /** The round it was written with; a link to a row that is gone is read as none. */
+  admission_vital_id?: number | null
+  /** The finished bottle this intake came from. */
+  admission_dose_id?: number | null
+}
 
 /**
  * What GET …/chart answers, and every write to the chart answers with. `mar` is the medicine chart for yesterday and
- * today; it is null when the server could not work it out, and missing from a server one release behind.
+ * today; it is null when the server could not work it out, and missing from a server one release behind. The nursing
+ * chart's keys are each left out when the server could not work them out.
  */
 export type BedsideChart = {
   open: boolean
   vitals: ChartVital[]
   orders: ChartOrder[]
   fluids: ChartFluid[]
-  fluid_days: { date: string; in: number; out: number; balance: number }[]
+  fluid_days: FluidDay[]
   fluid_kinds: { in: string[]; out: string[] }
   mar?: Mar | null
+  /** The server's clock when it answered: the host's clock offset when `mar` is null. */
+  now?: string
+  /** The stay's entries, uncapped: the sub-tabs and the phone app's "sets recorded". */
+  counts?: { vitals: number; fluids: number }
+  /** The rounds of the last two fluid days. */
+  rounds?: Rounds
+  /** The pain scale for the patient's age now, or null when there is no birth date. */
+  pain_scale_for_age?: PainScale | null
 }
 
 /** What came of one write to the chart: the chart it answered with, or the server's words for each field it refused. */

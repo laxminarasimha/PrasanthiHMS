@@ -3,7 +3,12 @@
  * DoseSlots and every screen and print that shows it. Times are the server's local time as "YYYY-MM-DD HH:mm", dates
  * "YYYY-MM-DD", chart columns "HH:mm". Nothing here works out what is due: the server does, and screens only move a
  * cell forward by the clock (upcoming → due → overdue → missed) at the times the server gave.
+ *
+ * The nursing chart's fields (a bottle's rate, end and volume, an order given as an infusion or marked insulin, a
+ * running bottle on a cell or a Ward bed, a bed's nursing lines) are optional: a server one release behind sends none.
  */
+
+import type { InfusionSide, RateEntry, StoppedBottle, WardNursing } from './nursingTypes'
 
 export type MarWho = { id: number; name: string } | null
 
@@ -21,8 +26,22 @@ export type MarDose = {
   given_by: number | null
   /** Local "YYYY-MM-DD HH:mm", formatted by the server. */
   created_at: string
-  /** This login may remove it now: its own entry, made today. */
+  /** This login may remove it now: its own entry, made today; never while an intake entry links it. */
   removable: boolean
+  /** A bottle (a dose of an order given as an infusion): the rate it was started at, its later changes, its end and volume. */
+  rate?: string | null
+  rates?: RateEntry[]
+  ended_at?: string | null
+  ender?: MarWho
+  volume_ml?: number | null
+  /** The intake entry it was added to. */
+  intake_id?: number | null
+  /** The sugar reading an insulin dose was decided on. */
+  vital_id?: number | null
+  /** By the ender, on the day the end was entered, with no intake row. */
+  end_removable?: boolean
+  /** Ended, not linked, the case open or the bottle ended by the discharge. */
+  intake_addable?: boolean
 }
 
 /**
@@ -51,6 +70,10 @@ export type MarCell = {
   covered_by: { dose_id: number; at: string; slot: string | null; slot_on: string | null } | null
   /** The same medicine given under another order near this time. */
   other_order_dose: { at: string; order_id: number; title: string } | null
+  /** A time held off (covered) while a bottle of this order runs: "Running since 9:00 AM". */
+  running?: boolean
+  /** An earlier bottle of this order still recorded as running when this time is asked: "check it". */
+  open_bottle?: { dose_id: number; at: string } | null
 }
 
 export type MarRow = { order_id: number; cells: Record<string, MarCell>; stat: MarCell | null; prn: MarDose[]; other: MarDose[] }
@@ -85,6 +108,10 @@ export type MarOrder = {
   course_ended_on: string | null
   planned_stop_on: string | null
   dose_each_time: boolean
+  /** Given as an infusion, as the doctor marked it; null on an order that is not, or one written before. */
+  infusion?: InfusionSide | null
+  /** Marked insulin by the doctor; null when not said (an older order). */
+  insulin?: boolean | null
   orderer: MarWho
   stopper: MarWho
   telephone: { doctor: MarWho; confirmed_at: string | null; confirmer: MarWho } | null
@@ -131,9 +158,19 @@ export type WardItem = {
   course_ended_on: string | null
   /** The orderer, or the doctor a telephone order came from. */
   ordered_by: string | null
+  /** An earlier bottle of this order still recorded as running: "(the 9:00 AM bottle is still recorded as running: check it)". */
+  open_bottle?: { dose_id: number; at: string } | null
 }
 
-export type WardUntimed = { order_id: number; title: string; frequency: string | null; last_given_at: string | null; about_next: string | null }
+export type WardUntimed = {
+  order_id: number
+  title: string
+  frequency: string | null
+  last_given_at: string | null
+  about_next: string | null
+  /** An infusion order with no set times whose bottle runs: since when. Present only while it runs. */
+  running_since?: string | null
+}
 
 export type WardBed = {
   admission_id: number
@@ -151,6 +188,10 @@ export type WardBed = {
   to_confirm: number
   /** This bed's medicines could not be worked out; its lists are empty. */
   failed: boolean
+  /** The bottles of stopped orders still running: "take it down, then record Finished". Present only when there is one. */
+  bottles_stopped?: StoppedBottle[]
+  /** Vitals, fall risk and handover. */
+  nursing?: WardNursing
 }
 
 /** Beds come sorted by the server and are shown in that order. */
@@ -186,12 +227,28 @@ export type OrderBody = {
   planned_stop_on?: string
   dose_each_time?: boolean
   telephone_doctor_id?: number
+  /** Given as an infusion: fluid (a bottle of IV fluid) or drug (a medicine run in). */
+  infusion?: InfusionSide | null
+  /** Shows on the diabetic chart. Set by the doctor, or on a telephone order; never guessed from the name. */
+  insulin?: boolean | null
 }
 
-export type DoseBody = { status: 'given' | 'held' | 'refused'; remarks?: string | null; slot?: string; slot_on?: string; given_at?: string; dose_given?: string; confirm_repeat?: boolean }
+export type DoseBody = {
+  status: 'given' | 'held' | 'refused'
+  remarks?: string | null
+  slot?: string
+  slot_on?: string
+  given_at?: string
+  dose_given?: string
+  confirm_repeat?: boolean
+  /** A bottle started: its rate as set ("100 ml/hr"), never filled in for the nurse. */
+  rate?: string | null
+  /** A medicine run in, given and finished in one entry. */
+  ended_at?: string | null
+}
 
-export const ORDER_ERROR_KEYS = ['title', 'kind', 'dose', 'frequency', 'slots', 'prn', 'stat', 'planned_stop_on', 'dose_each_time', 'telephone_doctor_id', 'admission'] as const
-export const DOSE_ERROR_KEYS = ['slot', 'given_at', 'status', 'remarks', 'dose_given', 'confirm_repeat', 'order', 'admission'] as const
+export const ORDER_ERROR_KEYS = ['title', 'kind', 'dose', 'frequency', 'slots', 'prn', 'stat', 'planned_stop_on', 'dose_each_time', 'telephone_doctor_id', 'infusion', 'insulin', 'admission'] as const
+export const DOSE_ERROR_KEYS = ['slot', 'given_at', 'status', 'remarks', 'dose_given', 'confirm_repeat', 'rate', 'ended_at', 'order', 'admission'] as const
 // Confirm answers errors on 'order'; removing a dose on 'entry'; PUT medicine-times on 'od', 'bd', 'tds', 'qid', 'morning', 'afternoon', 'night' (never 'bd.1').
 
 export type MarAction = 'give_now' | 'give_at' | 'give_early' | 'not_given' | 'record_another' | 'record_anyway' | 'remove'
