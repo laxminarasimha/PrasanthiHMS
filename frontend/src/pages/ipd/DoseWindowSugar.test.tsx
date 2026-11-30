@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AskHost } from '../../components/AskHost'
 import { serverMs, serverStamp } from './chartClock'
@@ -20,6 +20,8 @@ afterEach(() => {
 // ---- A made-up insulin on the medicine chart, in the server's shape, on the server's clock ----
 
 const URL = '/ipd/admissions/5/chart'
+const SUGAR = `${URL}/sugar`
+const DOSES = `${URL}/orders/1/doses`
 const DR = { id: 2, name: 'Dr Sample Rao' }
 const plus = (stamp: string, minutes: number) => serverStamp(serverMs(stamp) + minutes * 60000)
 const cell = (at: string, over: Partial<MarCell> = {}): MarCell => ({
@@ -124,10 +126,89 @@ const open = (target: DoseTarget, mar: Mar | null, now: string, chart: BedsideCh
 }
 const dialog = () => screen.getByRole('dialog')
 const inDialog = (name: string | RegExp) => within(dialog()).getByRole('button', { name })
+const ELSEWHERE = 'Record a sugar reading taken earlier on the Sugar part, with the time it was taken.'
 
+/** Last night's 10 PM dose, still asked at 7:30 AM: overdue, its window open until 9 AM. */
+const lastNight = () => marOf('2026-11-29 07:30', glargine(), { '2026-11-28': { '22:00': cell('2026-11-28 22:00', { state: 'overdue', window_to: '2026-11-29 09:00', chase_until: '2026-11-29 09:00' }) } })
+const LAST_NIGHT: DoseTarget = { kind: 'cell', orderId: 1, day: '2026-11-28', slot: '22:00' }
 /** This morning's 10 AM dose, due at 9:30 AM. */
 const dueNow = (order: MarOrder = glargine()) => marOf('2026-11-29 09:30', order, { '2026-11-29': { '10:00': cell('2026-11-29 10:00', { state: 'due' }) } })
 const TEN: DoseTarget = { kind: 'cell', orderId: 1, day: '2026-11-29', slot: '10:00' }
+
+describe('the sugar reading in the dose window goes only with a dose recorded now (W1)', () => {
+  it('takes no reading with a dose given at an earlier time: it says where a reading taken then is recorded, and sends the dose alone', async () => {
+    open(LAST_NIGHT, lastNight(), '2026-11-29 07:30')
+    fireEvent.click(inDialog('It was given at…'))
+    expect(within(dialog()).queryByLabelText('GRBS (mg/dL)')).toBeNull()
+    expect(within(dialog()).getByText(ELSEWHERE)).toBeTruthy()
+    fireEvent.change(within(dialog()).getByLabelText(/Time it was given/), { target: { value: '2026-11-28T22:05' } })
+    post.mockResolvedValue({ data: chartOf(lastNight()) })
+    fireEvent.click(inDialog('Record as given'))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0]).toEqual([DOSES, { status: 'given', remarks: null, slot: '22:00', slot_on: '2026-11-28', given_at: '2026-11-28 22:05' }])
+  })
+
+  it('takes the reading with a dose given now, its time left to the server for both, and with a dose not given now', async () => {
+    open(LAST_NIGHT, lastNight(), '2026-11-29 07:30')
+    fireEvent.click(inDialog('Given now'))
+    fireEvent.change(within(dialog()).getByLabelText('GRBS (mg/dL)'), { target: { value: '286' } })
+    expect(within(dialog()).queryByText(ELSEWHERE)).toBeNull()
+    post.mockResolvedValue({ data: chartOf(lastNight()) })
+    fireEvent.click(inDialog('Record as given now'))
+    await waitFor(() => expect(post).toHaveBeenCalledWith(SUGAR, { blood_sugar: 286, insulin: { order_id: 1, status: 'given', remarks: null, slot: '22:00', slot_on: '2026-11-28' } }))
+    cleanup()
+
+    open(TEN, dueNow(), '2026-11-29 09:30')
+    fireEvent.click(inDialog('Not given…'))
+    fireEvent.click(within(within(dialog()).getByRole('group', { name: 'Or the meter shows' })).getByRole('button', { name: 'LO (meter)' }))
+    fireEvent.click(inDialog('Doctor said hold'))
+    fireEvent.click(inDialog('Record as not given'))
+    await waitFor(() => expect(post).toHaveBeenLastCalledWith(SUGAR, { blood_sugar_mark: 'LO', insulin: { order_id: 1, status: 'held', remarks: 'Doctor said hold', slot: '10:00', slot_on: '2026-11-29' } }))
+  })
+
+  it('takes no reading with a dose not given that is written with its own time, past its time', async () => {
+    const missed = marOf('2026-11-29 09:30', glargine(), { '2026-11-28': { '22:00': cell('2026-11-28 22:00', { state: 'missed', window_to: '2026-11-29 05:00', chase_until: '2026-11-29 05:00' }) } })
+    open(LAST_NIGHT, missed, '2026-11-29 09:30')
+    fireEvent.click(inDialog('Not given…'))
+    expect(within(dialog()).getByLabelText(/^Time/)).toBeTruthy()
+    expect(within(dialog()).queryByRole('group', { name: 'The sugar reading this dose is for (optional)' })).toBeNull()
+    expect(within(dialog()).getByText(ELSEWHERE)).toBeTruthy()
+  })
+
+  it('names a reading typed for a dose given now that is then given at another time: it is not sent with it', async () => {
+    open(LAST_NIGHT, lastNight(), '2026-11-29 07:30')
+    fireEvent.click(inDialog('Given now'))
+    fireEvent.change(within(dialog()).getByLabelText('GRBS (mg/dL)'), { target: { value: '286' } })
+    fireEvent.click(inDialog('Back'))
+    fireEvent.click(inDialog('It was given at…'))
+    expect(within(dialog()).queryByLabelText('GRBS (mg/dL)')).toBeNull()
+    expect(within(dialog()).getByText('GRBS 286 mg/dL is not saved here. Record it on the Sugar part, with the time it was taken.')).toBeTruthy()
+    fireEvent.change(within(dialog()).getByLabelText(/Time it was given/), { target: { value: '2026-11-28T22:05' } })
+    post.mockResolvedValue({ data: chartOf(lastNight()) })
+    fireEvent.click(inDialog('Record as given'))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0][0]).toBe(DOSES)
+  })
+
+  it('takes no reading with an as-needed insulin given at another time, nor with one at no set time, whose time is typed', async () => {
+    const sos = glargine({ title: 'Inj Sample aspart', dose: '6 units', timing: 'prn', ticks: [], frequency: 'SOS', reason_needed: true })
+    open({ kind: 'prn', orderId: 1, day: '2026-11-29' }, marOf('2026-11-29 09:30', sos, {}), '2026-11-29 09:30')
+    fireEvent.click(inDialog('Given now'))
+    expect(within(dialog()).getByLabelText('GRBS (mg/dL)')).toBeTruthy()
+    fireEvent.click(inDialog('Back'))
+    fireEvent.click(inDialog('Given at another time…'))
+    expect(within(dialog()).queryByLabelText('GRBS (mg/dL)')).toBeNull()
+    expect(within(dialog()).getByText(ELSEWHERE)).toBeTruthy()
+    cleanup()
+
+    const untimed = glargine({ title: 'Inj Sample untimed insulin', timing: 'unset', ticks: [], frequency: '8 hourly' })
+    open({ kind: 'free', orderId: 1, day: '2026-11-29' }, marOf('2026-11-29 09:30', untimed, {}), '2026-11-29 09:30')
+    fireEvent.click(inDialog('Given now'))
+    expect(within(dialog()).getByLabelText(/Time/)).toBeTruthy()
+    expect(within(dialog()).queryByLabelText('GRBS (mg/dL)')).toBeNull()
+    expect(within(dialog()).getByText(ELSEWHERE)).toBeTruthy()
+  })
+})
 
 describe('"Not needed (sugar in range)" only for an insulin (W9, T22)', () => {
   it('is not offered for a medicine decided at each time that the doctor marked not insulin, nor one as needed not marked insulin', () => {

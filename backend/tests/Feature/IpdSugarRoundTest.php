@@ -159,6 +159,25 @@ class IpdSugarRoundTest extends TestCase
         $this->assertSame([1, 1], [AdmissionVital::count(), AdmissionDose::count()]);
     }
 
+    public function test_a_reading_and_its_insulin_keep_each_their_own_time_as_the_sugar_part_sends_them(): void
+    {
+        $this->travelTo('2026-11-28 20:00');
+        $glargine = $this->write(['title' => 'Inj Sample glargine', 'dose' => '10 units', 'frequency' => 'OD', 'slots' => ['22:00'], 'prn' => false, 'stat' => false, 'insulin' => true]);
+        // Entered the next morning: the reading "taken at another time", the insulin "given at" its own time.
+        $this->travelTo('2026-11-29 07:30');
+        $this->round(['recorded_at' => '2026-11-28 21:55', 'blood_sugar' => 286, 'insulin' => ['order_id' => $glargine, 'status' => 'given', 'remarks' => null, 'slot' => '22:00', 'slot_on' => '2026-11-28', 'given_at' => '2026-11-28 22:05']])->assertCreated();
+        $reading = AdmissionVital::firstOrFail();
+        $dose = AdmissionDose::firstOrFail();
+        $this->assertSame(['2026-11-28 21:55', 286], [$reading->recorded_at->format('Y-m-d H:i'), $reading->blood_sugar]);
+        $this->assertSame(['2026-11-28 22:05', '22:00', '2026-11-28', $reading->id], [$dose->given_at->format('Y-m-d H:i'), $dose->slot, $dose->slot_on->format('Y-m-d'), $dose->admission_vital_id]);
+
+        // A reading taken now, sent without a time, is the server's now; the insulin given earlier keeps its time.
+        $this->travelTo('2026-11-29 08:40');
+        $this->round(['blood_sugar' => 132, 'insulin' => ['order_id' => $glargine, 'status' => 'given', 'remarks' => null, 'slot' => '22:00', 'slot_on' => '2026-11-28', 'given_at' => '2026-11-28 22:10'], 'confirm_repeat' => true])->assertCreated();
+        $reading = AdmissionVital::latest('id')->firstOrFail();
+        $this->assertSame(['2026-11-29 08:40', '2026-11-28 22:10', $reading->id], [$reading->recorded_at->format('Y-m-d H:i'), AdmissionDose::latest('id')->firstOrFail()->given_at->format('Y-m-d H:i'), AdmissionDose::latest('id')->value('admission_vital_id')]);
+    }
+
     public function test_a_refused_insulin_saves_neither_and_the_reading_is_then_saved_alone_or_with_the_second_dose(): void
     {
         $scale = $this->scale();
