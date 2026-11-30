@@ -45,6 +45,20 @@ describe('the top bar’s search', () => {
     await waitFor(() => expect(where()).toBe('/front-desk?day=2026-11-29 found:7 typed:'))
   })
 
+  it('at the front desk looks for patients only: no bills, medicines, doctors or staff are asked for or shown', async () => {
+    show('/front-desk')
+    await type('Sample')
+    expect(get.mock.calls.map((c) => c[0])).not.toContain('/search')
+    expect(screen.getByRole('searchbox').getAttribute('aria-label')).toBe('Find a patient by name, mobile or patient ID')
+    cleanup()
+    get.mockReset()
+
+    // On any other screen the same box also finds the rest.
+    show('/doctor')
+    await type('Sample')
+    expect(get.mock.calls.map((c) => c[0])).toContain('/search')
+  })
+
   it('offers to add what was typed as a new patient, under the results', async () => {
     show('/front-desk/bills')
     await type('Sample Newcomer')

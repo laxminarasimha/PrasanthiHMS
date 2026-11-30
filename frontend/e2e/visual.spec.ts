@@ -212,7 +212,8 @@ test.describe('the patient’s window at the front desk', () => {
   test('the top bar’s search at the front desk: a found patient is offered an appointment or a bill, and anyone else can be added', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await open(page, '/front-desk', 'Sample Lakshmi Devi')
-    const find = page.getByRole('searchbox', { name: /^Find a patient by name, mobile or ID; or a bill/ })
+    // On the front desk's screens the top bar's box finds patients only.
+    const find = page.getByRole('searchbox', { name: 'Find a patient by name, mobile or patient ID' })
     await find.fill('Sample V')
     const results = page.locator('.topbar .picker')
     await expect(results.getByText('Sample Venkata Ramana Murthy')).toBeVisible()
