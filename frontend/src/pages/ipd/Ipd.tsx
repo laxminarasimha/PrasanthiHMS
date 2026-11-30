@@ -287,7 +287,7 @@ export function Ipd() {
       <section className="card">
         <div className="toolbar">
           <h1>IPD cases</h1>
-          <input ref={searchBox} className="search" type="search" placeholder="Find by patient name, mobile, ID or IPD no. — press /" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input ref={searchBox} className="search" type="search" placeholder="Patient, mobile, ID or IPD no." title="Press / to come back to this box." value={query} onChange={(e) => setQuery(e.target.value)} />
           <button className="btn primary" onClick={() => startAdmitting()}>
             + Admit patient
           </button>

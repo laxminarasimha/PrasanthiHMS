@@ -273,6 +273,9 @@ tbody.stale { opacity: 0.4; pointer-events: none; transition: opacity 0.15s; }
 .panel-foot { margin-top: 20px; display: flex; justify-content: flex-end; }
 .toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
 .toolbar .search { flex: 1; min-width: 200px; }
+/* Up to a small laptop's width, a page's search takes a row of its own, under the date and the buttons: sharing
+   the row, it was squeezed until its words were cut off (live test 2026-11-30, 640-1000px). */
+@media screen and (max-width: 1000px) { .toolbar .search { flex-basis: 100%; min-width: 0; } }
 
 /* Forms */
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -593,6 +596,17 @@ input.result.low { border-color: var(--info); color: var(--info); font-weight: 7
 /* Pharmacy */
 .subnav { display: flex; gap: 2px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: -22px -22px 20px; padding: 0 20px; background: var(--surface); border-bottom: 1px solid var(--border); box-shadow: 0 2px 6px var(--shadow-soft); }
 .subnav::-webkit-scrollbar { display: none; }
+/* A row of tabs wider than the screen scrolls sideways; a soft shadow at an edge shows there is more that way, and
+   goes when the row is scrolled to that end (the covers move with the tabs, the shadows stay with the row). */
+.subnav:not(.grouped) {
+  background:
+    linear-gradient(to right, var(--surface) 40%, rgba(255, 255, 255, 0)) left center / 36px 100% no-repeat local,
+    linear-gradient(to left, var(--surface) 40%, rgba(255, 255, 255, 0)) right center / 36px 100% no-repeat local,
+    linear-gradient(to right, rgba(40, 20, 60, 0.2), rgba(40, 20, 60, 0)) left center / 14px 100% no-repeat scroll,
+    linear-gradient(to left, rgba(40, 20, 60, 0.2), rgba(40, 20, 60, 0)) right center / 14px 100% no-repeat scroll,
+    var(--surface);
+}
+.subnav:not(.grouped)::after { content: ''; position: sticky; right: -20px; flex: none; width: 40px; margin-left: -28px; background: linear-gradient(to right, rgba(255, 255, 255, 0), var(--surface) 75%); pointer-events: none; }
 .subnav a, .subnav-menu > button { font: inherit; font-weight: 500; white-space: nowrap; padding: 11px 13px 8px; border: 0; border-bottom: 3px solid transparent; background: none; text-decoration: none; color: var(--muted); cursor: pointer; transition: background 0.15s, color 0.15s, border-color 0.15s; }
 .subnav a:hover, .subnav-menu > button:hover { background: var(--hover); color: var(--text); }
 .subnav a.active, .subnav-menu > button.active { color: var(--brand-dark); font-weight: 700; border-bottom-color: var(--brand); }
@@ -979,6 +993,17 @@ td.wrap.wide { max-width: 640px; }
   .topbar nav { order: 9; flex: 0 0 calc(100% + 32px); margin: 0 -16px; padding: 5px 12px; gap: 4px; background: var(--bar-2); overflow-x: auto; scrollbar-width: none; }
   .topbar nav::-webkit-scrollbar { display: none; }
   .topbar nav a { padding: 8px 13px; opacity: 0.88; }
+  /* The menu row scrolls sideways when it is wider than the screen: a light glow at an edge shows there is more. */
+  .topbar nav {
+    background:
+      linear-gradient(to right, var(--bar-2) 40%, rgba(0, 0, 0, 0)) left center / 36px 100% no-repeat local,
+      linear-gradient(to left, var(--bar-2) 40%, rgba(0, 0, 0, 0)) right center / 36px 100% no-repeat local,
+      linear-gradient(to right, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0)) left center / 18px 100% no-repeat scroll,
+      linear-gradient(to left, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0)) right center / 18px 100% no-repeat scroll,
+      var(--bar-2);
+  }
+  /* And the last tab in view fades out at the right edge while more of the row is hidden that way. */
+  .topbar nav::after { content: ''; position: sticky; right: -12px; flex: none; width: 34px; margin-left: -22px; background: linear-gradient(to right, rgba(77, 31, 105, 0), var(--bar-2) 75%); pointer-events: none; }
 }
 @media (min-width: 769px) and (max-width: 860px) {
   .topbar nav { gap: 2px; padding: 5px 8px; }
@@ -2232,13 +2257,13 @@ th.sortable button:focus-visible { outline: 3px solid var(--ring); outline-offse
 .desk-table th { padding: 9px 8px; font-size: 0.74rem; letter-spacing: 0.03em; }
 .desk-table td { padding: 10px 8px; }
 .desk-table td small { font-size: 0.8rem; }
-.desk-table td.who { white-space: normal; min-width: 150px; overflow-wrap: anywhere; }
+.desk-table td.who { white-space: normal; min-width: 180px; overflow-wrap: anywhere; }
 .desk-table td.who .mono { font-weight: 600; }
-.desk-table td.doctor { white-space: normal; min-width: 110px; }
+.desk-table td.doctor { white-space: normal; min-width: 140px; }
 .desk-table td.status-cell { white-space: normal; }
 .desk-table td.status-cell .btn { margin: 0 6px 4px 0; }
-.desk-table td.bills { min-width: 120px; }
-.desk-table td.advice { min-width: 90px; }
+.desk-table td.bills { min-width: 170px; }
+.desk-table td.advice { min-width: 110px; }
 .desk-table th.menu-cell, .desk-table td.menu-cell { position: sticky; right: 0; }
 .desk-table td.menu-cell { background: var(--surface); box-shadow: -10px 0 8px -8px rgba(31, 26, 36, 0.1); }
 .desk-table tbody tr.static:hover td.menu-cell { background: var(--surface-2); }
@@ -2260,6 +2285,11 @@ th.sortable button:focus-visible { outline: 3px solid var(--ring); outline-offse
 .as-cards .desk-table td.doctor:not(:empty) { display: block; grid-area: doctor; min-width: 0; }
 .as-cards .desk-table td.advice:not(:empty) { display: flex; flex-wrap: wrap; gap: 6px; grid-area: advice; min-width: 0; }
 .as-cards .desk-table td.menu-cell { grid-area: menu; position: static; box-shadow: none; background: none; }
+/* The doctor's queue as a table: each column keeps room for its words, so on a narrower screen the list is cards
+   rather than a squeezed table (useListCards). */
+.queue-table td.who { min-width: 170px; }
+.queue-table td.doctor, .queue-table td.purpose { min-width: 130px; }
+.queue-table td.status { min-width: 130px; white-space: normal; }
 /* The doctor's queue as cards: who and when, the doctor and what for, the status and the wait, then the button. */
 .as-cards .queue-table tbody tr { grid-template-areas: "who time" "doctor purpose" "status wait" "last visits" "act act"; }
 .as-cards .queue-table td.who { grid-area: who; min-width: 0; }

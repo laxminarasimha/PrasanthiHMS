@@ -48,6 +48,17 @@ export function Layout() {
   useEffect(() => onLoadTrouble(setTrouble), [])
   // Each screen starts with a clean slate: what failed on the last one is not this one's business.
   useEffect(() => clearLoadTrouble(), [pathname])
+  // A menu row or a row of tabs that scrolls sideways (a tablet, a small laptop) shows the page that is open: its tab
+  // is brought into the middle of the row, without moving the page itself.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      for (const row of Array.from(document.querySelectorAll<HTMLElement>('.topbar nav, .subnav:not(.grouped)'))) {
+        const here = row.querySelector<HTMLElement>('a.active, button.active')
+        if (here && row.scrollWidth > row.clientWidth) row.scrollLeft = here.offsetLeft - row.clientWidth / 2 + here.offsetWidth / 2
+      }
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [pathname])
   // A notice tapped while the app is open goes to its page, asking first if something typed is not saved.
   useOpenFromNotice()
   // Today's attendance, read once for the card and the call-out: while the call-out asks, nothing else is asked.

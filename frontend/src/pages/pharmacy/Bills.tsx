@@ -240,7 +240,7 @@ export function PharmacyBills() {
           <div className="toolbar">
             <h1>Pharmacy bills</h1>
             {!searching && <DateRange from={from} to={to} onChange={setRange} />}
-            <input className="search" type="search" placeholder="Find by bill no., customer or phone (all dates)" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <input className="search" type="search" placeholder="Bill no., customer or phone" title="Finds bills on every date." value={query} onChange={(e) => setQuery(e.target.value)} />
           </div>
           <div className="tiles small">
             <div className="tile"><span>Bills</span><strong>{live.length}</strong></div>

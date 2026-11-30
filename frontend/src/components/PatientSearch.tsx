@@ -93,7 +93,7 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
     <div className={className} ref={box}>
       <input
         type="search"
-        placeholder={placeholder ?? (billing ? 'Find a patient to bill' : wide ? 'Find a patient, bill, medicine…' : 'Find a patient')}
+        placeholder={placeholder ?? (billing ? 'Find a patient to bill' : wide ? 'Patient, bill, medicine…' : 'Find a patient')}
         value={query}
         onFocus={() => {
           setOpen(true)
