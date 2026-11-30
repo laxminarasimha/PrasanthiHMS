@@ -197,10 +197,15 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
   const asksWhich = choices.length === 2 && (t.kind === 'start' || (t.kind === 'cell' && choices.some((c) => c.day === t.day && c.slot === t.slot)))
   if (asksWhich) offered = { ...offered, actions: offered.actions.filter((a) => a === 'not_given' || a === 'give_at' || a === 'remove'), enter: null }
   const late = Boolean(cell && (state === 'missed' || state === 'stopped' || nowMs > serverMs(cell.window_to)))
-  // The reading goes with a dose only when the dose is recorded as happening now: given now, or not given at its time
-  // now. One recorded with a time of its own never carries it (nothing here asks when the reading was taken), and the
-  // window says where such a reading is recorded instead (W1). A second dose asked after a refusal goes as the first.
-  const readingNow = offersReading && ((step.name === 'given' && step.now && !slotless) || (step.name === 'not_given' && !late && !slotless && t.kind !== 'prn'))
+  // A time of today that is not yet overdue: due or upcoming, or one whose dose was recorded meanwhile (a Given now
+  // refused as already given) while the time is still not late. Not given there is not given now; overdue, or of an
+  // earlier day, it may be charted hours later.
+  const notOverdueToday = Boolean(cell && day === today && !late && state !== 'overdue' && nowMs < serverMs(cell.late_from))
+  // The reading goes with a dose only when the dose is recorded as happening now: given now (its time is then the
+  // server's now, overdue or not), or not given at a time of today not yet overdue. One recorded with a time of its own,
+  // or not given for a time gone by, never carries it (nothing here asks when the reading was taken), and the window
+  // says where such a reading is recorded instead (W1). A second dose asked after a refusal goes as the first.
+  const readingNow = offersReading && ((step.name === 'given' && step.now && !slotless) || (step.name === 'not_given' && notOverdueToday))
   const resentNow = offersReading && step.name === 'repeat' && step.body !== null && !step.body.given_at
   const withReading = sugarRound || ((readingNow || resentNow) && hasSugarReading(sugar))
   const entries: MarDose[] = cell ? cell.doses : t.kind === 'prn' ? (row?.prn ?? []) : t.kind === 'free' ? (row?.other ?? []) : []
