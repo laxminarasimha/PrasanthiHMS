@@ -21,7 +21,7 @@ import { MedicineLink } from '../../components/MedicineLink'
 import { DoctorLink } from '../../components/DoctorLink'
 import { ask } from '../../questions'
 import { useSendOnce } from '../../sendOnce'
-import { PanelClose, SidePanel } from '../../components/SidePanel'
+import { Popup } from '../../components/Popup'
 import { BillSummary } from '../../components/BillSummary'
 
 type Action = 'view' | 'collect' | 'return' | 'delete' | 'edit' | 'mode'
@@ -329,19 +329,25 @@ export function PharmacyBills() {
         </section>
 
         {open && (
-          <SidePanel as="form" className="card panel wide" onSubmit={submit} onClose={() => setOpen(null)}>
-            <div className="panel-head">
-              <div>
-                <h2>
-                  Bill {open.bill_no} {open.voided_at && <span className="pill status-cancelled">Deleted</span>}
-                </h2>
-                <span className="muted">
-                  <PatientLink id={open.patient_id} bills>
-                    {open.customer_name}
-                  </PatientLink>{' '}
-                  · {longDate(open.sold_at)} {clock(open.sold_at)}
-                  {open.referred_doctor ? ` · ${open.referred_doctor}` : ''}
-                </span>
+          // A bill opened from the list is a window over it, as every bill in the app is: Escape and Close shut it, the
+          // list behind waits, and the keyboard goes back to the bill's row.
+          <Popup
+            size="wide"
+            focus="window"
+            onClose={() => setOpen(null)}
+            onSubmit={submit}
+            title={
+              <>
+                Bill {open.bill_no} {open.voided_at && <span className="pill status-cancelled">Deleted</span>}
+              </>
+            }
+            sub={
+              <>
+                <PatientLink id={open.patient_id} bills>
+                  {open.customer_name}
+                </PatientLink>{' '}
+                · {longDate(open.sold_at)} {clock(open.sold_at)}
+                {open.referred_doctor ? ` · ${open.referred_doctor}` : ''}
                 {open.consultation && (
                   <small className="muted block">
                     Made from the prescription of {longDate(open.consultation.completed_at)}
@@ -353,16 +359,16 @@ export function PharmacyBills() {
                     )}
                   </small>
                 )}
-              </div>
-              <div className="row">
-                {canEdit && action === 'view' && editable(open) && (
-                  <button type="button" className="btn" onClick={() => show(open, 'edit')}>
-                    Add medicines
-                  </button>
-                )}
-                <PanelClose />
-              </div>
-            </div>
+              </>
+            }
+            actions={
+              canEdit && action === 'view' && editable(open) ? (
+                <button type="button" className="btn" onClick={() => show(open, 'edit')}>
+                  Add medicines
+                </button>
+              ) : undefined
+            }
+          >
             {notice && (
               <p className="notice" role="status">
                 {notice}
@@ -639,7 +645,7 @@ export function PharmacyBills() {
                 </div>
               </div>
             )}
-          </SidePanel>
+          </Popup>
         )}
       </div>
       {together !== null && (

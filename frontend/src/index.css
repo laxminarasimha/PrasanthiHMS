@@ -206,6 +206,9 @@ a.tile { color: inherit; text-decoration: none; }
 @media print { .place-progress { display: none; } }
 /* Rows that answer the previous search, while the new one is on its way: greyed, and not clickable. */
 tbody.stale { opacity: 0.4; pointer-events: none; transition: opacity 0.15s; }
+/* While a window is open the page behind it is inert (layers.ts); a browser too old for inert still takes no click
+   or selection there. */
+#root[inert] { pointer-events: none; user-select: none; }
 /* A list whose last update failed (components/FreshnessNote.tsx): kept on screen, with the time it is from. Calm,
    not an alarm: the list is still worth reading, it is just not new. */
 .stale-note { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--accent-line); border-left: 4px solid var(--accent); border-radius: 8px; background: var(--accent-soft); color: var(--text); }
