@@ -27,6 +27,9 @@ import { chartsIpd } from '../../access'
 import { CASE_KEYS, caseTabsFor, caseViewOf, usualCaseTab, usualChartPart, type CaseTab } from './caseTabs'
 import { ask } from '../../questions'
 import { useSendOnce } from '../../sendOnce'
+import { BillSummary } from '../../components/BillSummary'
+import { BillDiscountBox } from '../../components/BillDiscountBox'
+import { discountRupees, noDiscount, type BillDiscount } from '../../components/billDiscount'
 
 const CLOSE_OPTIONS = ['discharged', 'lama', 'dama', 'absconded', 'died'].map((s) => ({
   value: s,
@@ -67,7 +70,8 @@ export function IpdCase() {
   const [billUpTo, setBillUpTo] = useState('')
   const [billNote, setBillNote] = useState('')
   const [pay, setPay] = useState({ type: 'advance', amount: '', mode: 'cash', reference: '', remarks: '', paid_on: today() })
-  const [discount, setDiscount] = useState('')
+  // The discount on the whole stay as it is typed, in rupees or as a percentage; the case keeps the rupees.
+  const [discount, setDiscount] = useState<BillDiscount>(noDiscount())
   const [closing, setClosing] = useState({ status: 'discharged', discharged_at: nowLocal() })
   const { user } = useAuth()
   // The open tab is kept in the address, so a link can open the case at it: a notice that a discharge summary is
@@ -95,7 +99,7 @@ export function IpdCase() {
 
   const apply = (next: Admission) => {
     setAdmission(next)
-    setDiscount(String(next.discount))
+    setDiscount({ mode: 'amount', typed: next.discount ? String(next.discount) : '' })
     setBedId(next.bed ? String(next.bed.id) : '')
     setError('')
     api.get<OutstandingBill[]>(`/ipd/admissions/${next.id}/outstanding`).then((res) => setOutstanding(res.data))
@@ -123,6 +127,9 @@ export function IpdCase() {
   const unbilled = (admission.charges ?? []).filter((c) => !c.admission_bill_id)
   const unbilledUpTo = unbilled.filter((c) => !billUpTo || c.charged_on <= billUpTo)
   const canEdit = Boolean(user?.can_ipd)
+  // The discount being typed, in rupees, and whether it is more than the stay's charges (it cannot be applied then).
+  const discountNow = discountRupees(discount, admission.total)
+  const discountTooBig = discount.mode === 'percent' ? Number(discount.typed || 0) > 100 : Number(discount.typed || 0) > admission.total
 
   // Sends one change, then shows the updated case or the reason it was refused. One at a time: while a change is on
   // its way the buttons show it, and a second press (a double click on Record payment, Enter twice) sends nothing.
@@ -758,35 +765,43 @@ export function IpdCase() {
       <aside className="stack panel">
         <div className="card">
           <h2>Bill</h2>
-          <dl className="totals">
-            <dt>Total charges</dt>
-            <dd>{rupees(admission.total)}</dd>
-            <dt>Discount</dt>
-            <dd>
-              <form
-                className="row"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  run(() => api.put(url, { discount: discount || 0 }))
-                }}
-              >
-                <input className="qty" type="number" min={0} step="0.01" value={discount} disabled={billLocked} onChange={(e) => setDiscount(e.target.value)} aria-label="Discount" />
-                <button className="btn ghost" disabled={billLocked || Number(discount || 0) === admission.discount}>
-                  Apply
-                </button>
-              </form>
-            </dd>
-            <dt className="strong">Net bill</dt>
-            <dd className="strong">{rupees(admission.net)}</dd>
-            <dt>Received</dt>
-            <dd>{rupees(admission.paid)}</dd>
-            <dt className="strong">{admission.due < 0 ? 'Advance left' : 'Due'}</dt>
-            <dd className={`strong ${admission.due > 0 ? 'due' : 'settled'}`}>{rupees(Math.abs(admission.due))}</dd>
-          </dl>
+          {/* What changes the bill is typed here, apart from the figures below, which only read what is saved. */}
+          <form
+            className="discount-row"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void run(() => api.put(url, { discount: discountNow }))
+            }}
+          >
+            <span className="field-label">Discount on the stay</span>
+            <BillDiscountBox value={discount} onChange={setDiscount} subtotal={admission.total} disabled={billLocked} />
+            <button className="btn ghost" disabled={busy || billLocked || discountTooBig || discountNow === admission.discount}>
+              {discountNow === 0 && admission.discount > 0 ? 'Take the discount off' : 'Apply discount'}
+            </button>
+          </form>
+          <BillSummary
+            overLabel="Advance left"
+            money={{
+              charges: admission.total,
+              discount: admission.discount,
+              total: admission.net,
+              paid: admission.paid,
+              refunded: (admission.payments ?? []).filter((p) => p.type === 'refund').reduce((sum, p) => sum + p.amount, 0),
+              due: admission.due,
+            }}
+          />
           <div className="row gap-top">
             <span className="grow">{billLocked ? <span className="pill ok">Bill approved</span> : <span className="muted small">Bill not yet approved</span>}</span>
             {user?.can_approve_ipd && (
-              <button className="btn ghost small-btn" onClick={() => run(() => api.post(`${url}/approve-bill`, { approved: !billLocked }), billLocked ? 'Approval withdrawn; the bill can be changed again.' : 'Bill approved and locked.')}>
+              <button
+                className="btn ghost small-btn"
+                disabled={busy}
+                onClick={async () => {
+                  // Approving locks the charges and the discount: it is asked first, with the total it locks.
+                  if (!billLocked && !(await ask({ title: `Approve and lock the bill for ${admission.patient.name}?`, sub: `${admission.ipd_no} · net bill ${rupees(admission.net)}`, body: 'Charges and the discount cannot be changed until the approval is withdrawn. Payments can still be taken.', yes: 'Approve the bill', no: 'Go back' }))) return
+                  void run(() => api.post(`${url}/approve-bill`, { approved: !billLocked }), billLocked ? 'Approval withdrawn; the bill can be changed again.' : 'Bill approved and locked.')
+                }}
+              >
                 {billLocked ? 'Withdraw approval' : 'Approve bill'}
               </button>
             )}

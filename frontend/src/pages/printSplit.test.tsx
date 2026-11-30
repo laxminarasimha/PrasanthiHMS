@@ -540,8 +540,10 @@ describe('the inpatient bill print', () => {
     const page = await open('/ipd/5/print', '/ipd/:id/print', <IpdPrint />)
     await printsAfter(300)
     expect(page.outer()).toBe('receipt prescription')
-    page.shows('Inpatient interim bill', 'Patient\'s GSTIN: 00PATIENT000Z0', 'Bill to: Sample Company', 'General Ward · Bed 3', 'Hospital GSTIN: 00SAMPLE0000Z0', 'Sample Ceftriaxone 1 g', 'Advance ₹1,000 by Cash', 'Balance due', 'Sample footer line')
-    expect(page.print()).toBe('ebdae460')
+    page.shows('Inpatient interim bill', 'Patient\'s GSTIN: 00PATIENT000Z0', 'Bill to: Sample Company', 'General Ward · Bed 3', 'Hospital GSTIN: 00SAMPLE0000Z0', 'Sample Ceftriaxone 1 g', 'Advance ₹1,000 by Cash', 'Bill total', 'Due', 'Sample footer line')
+    // Changed on purpose: the money at the foot is the shared bill summary now (Charges, Discount, Bill total,
+    // Paid, Due), read the same as the front desk's and the pharmacy's bills.
+    expect(page.print()).toBe('3f771108')
   })
 
   it('leaves room for the hospital’s letterhead when bills go on it', async () => {
@@ -551,7 +553,8 @@ describe('the inpatient bill print', () => {
     expect(page.root.querySelector('style')?.textContent).toBe('@media print { @page { margin: 40mm 12mm 20mm; } }')
     page.shows('Space left for the letterhead (40 mm)')
     expect(page.root.querySelector('header')?.className).toBe('on-letterhead')
-    expect(page.print()).toBe('f6553001')
+    // Changed on purpose, as above: the shared bill summary at the foot.
+    expect(page.print()).toBe('b743a659')
   })
 
   it('names the room with the bed where the hospital numbers rooms', async () => {

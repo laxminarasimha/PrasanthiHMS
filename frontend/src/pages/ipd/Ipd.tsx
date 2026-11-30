@@ -1,8 +1,11 @@
 import { Popup } from '../../components/Popup'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLoadOnChange } from '../../loading'
+import { useListCards } from '../../listCards'
+import { useFreshness } from '../../freshness'
+import { FreshnessNote } from '../../components/FreshnessNote'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { api, fieldErrors, type FieldErrors } from '../../api'
+import { api, fieldErrors, type FieldErrors, shownOnScreen } from '../../api'
 import { chartsIpd, onWard } from '../../access'
 import { useAuth } from '../../auth'
 import { SelectField, TextField } from '../../components/Field'
@@ -68,6 +71,8 @@ const startView = (user: User | null, asked: string | null): View => {
 }
 
 export function Ipd() {
+  // Narrower than a laptop's list (a phone, a tablet), each case is a card instead of a squeezed row.
+  const [listBox, cards] = useListCards()
   const navigate = useNavigate()
   const { user } = useAuth()
   const [status, setStatus] = useState('admitted')
@@ -105,13 +110,16 @@ export function Ipd() {
   // The Ward view goes with the people admitted now, as the board does; a search or another filter shows the list.
   const wardShown = view === 'ward' && status === 'admitted' && query.trim() === ''
 
+  // How current the list of cases is, for the status and search chosen: a failed load says so over the list.
+  const fresh = useFreshness(`${status}|${query.trim()}`)
+  const { track } = fresh
   const load = useCallback(() => {
     // The Ward view asks for its own short list; the cases, the beds and the money are not read while it shows.
     if (wardShown) return
-    api.get<Admission[]>('/ipd/admissions', { params: { status, q: query.trim() || undefined } }).then((res) => setCases(res.data))
+    void track(api.get<Admission[]>('/ipd/admissions', { params: { status, q: query.trim() || undefined }, ...shownOnScreen }).then((res) => setCases(res.data)))
     api.get<Bed[]>('/ipd/beds').then((res) => setBeds(res.data))
     api.get<AdmitAdvice[]>('/ipd/advised').then((res) => setAdvised(res.data)).catch(() => setAdvised([]))
-  }, [status, query, wardShown])
+  }, [status, query, wardShown, track])
 
   // At once when the screen opens; after a short pause when a search or filter changes.
   useLoadOnChange(load)
@@ -453,8 +461,10 @@ export function Ipd() {
             {inUse.length === 0 && noBed.length === 0 && <p className="muted when-loaded">No beds are set up yet. Add them under Beds, services &amp; templates.</p>}
           </div>
         ) : (
-          <div className="table-wrap">
-            <table className="fit-table">
+          <>
+          <FreshnessNote fresh={fresh} what="the list of cases" onRetry={load} />
+          <div ref={listBox} className={`table-wrap ${cards ? 'as-cards' : 'sticky-head'}`}>
+            <table className="fit-table ipd-table">
               <thead>
                 <tr>
                   <th>IPD no.</th>
@@ -467,27 +477,28 @@ export function Ipd() {
                   <th>Status</th>
                 </tr>
               </thead>
-              <tbody>
-                {cases?.map((c) => (
+              {/* A list loaded for another status or search is dimmed while this one loads, and not shown if it fails. */}
+              <tbody className={fresh.showingOther ? 'stale' : ''} aria-busy={fresh.showingOther}>
+                {(fresh.hideRows ? [] : cases)?.map((c) => (
                   <tr key={c.id} className={c.status === 'admitted' ? '' : 'done'} onClick={() => navigate(`/ipd/${c.id}`)}>
-                    <td className="mono">
+                    <td className="mono ipdno">
                       <strong>{c.ipd_no}</strong>
                     </td>
-                    <td className="fit-wrap">
+                    <td className="fit-wrap who">
                       <strong>{c.patient.name}</strong>
                       <small className="muted block">
                         {c.patient.uhid} · {c.patient.age_label} / {c.patient.gender.charAt(0).toUpperCase()}
                       </small>
                     </td>
-                    <td className="wrap">
+                    <td className="wrap bed-cell" data-label="Bed">
                       {c.bed ? bedName(c.bed) : '—'}
                       {c.is_day_care && <small className="muted block">Day care</small>}
                     </td>
-                    <td className="wrap">
+                    <td className="wrap doctor" data-label="Doctor">
                       <DoctorLink id={c.doctor.id}>{c.doctor.name}</DoctorLink>
                       {c.payer && <small className="muted block">{c.payer.name}</small>}
                     </td>
-                    <td className="wrap">
+                    <td className="wrap stay" data-label="Stay">
                       {longDate(c.admitted_at)} <span className="muted">{clock(c.admitted_at)}</span>
                       <small className="muted block">
                         {c.discharged_at ? `to ${longDate(c.discharged_at)} · ` : 'Day '}
@@ -495,12 +506,12 @@ export function Ipd() {
                         {c.discharged_at ? ` day${stayDays(c.admitted_at, c.discharged_at) === 1 ? '' : 's'}` : ''}
                       </small>
                     </td>
-                    <td className="num">
+                    <td className="num bill" data-label="Bill">
                       {rupees(c.net)}
                       <small className="muted block">{rupees(c.paid)} paid</small>
                     </td>
-                    <td className={`num ${c.due > 0 ? 'due' : ''}`}>{c.due < 0 ? `${rupees(-c.due)} advance` : rupees(c.due)}</td>
-                    <td>
+                    <td className={`num due-cell ${c.due > 0 ? 'due' : ''}`} data-label="Due">{c.due < 0 ? `${rupees(-c.due)} advance` : rupees(c.due)}</td>
+                    <td className="status">
                       <span className={`pill ${c.status === 'admitted' ? 'status-ongoing' : c.status === 'discharged' ? 'ok' : 'off'}`}>{ADMISSION_STATUS[c.status]}</span>
                       {c.is_mlc && (
                         <>
@@ -511,14 +522,29 @@ export function Ipd() {
                     </td>
                   </tr>
                 ))}
-                {cases && cases.length === 0 && (
+                {cases && !fresh.hideRows && cases.length === 0 && (
                   <tr className="empty">
-                    <td colSpan={8}>{status === 'admitted' ? 'No patients are admitted right now.' : 'No cases found.'}</td>
+                    <td colSpan={8}>
+                      {/* Nothing matching what was typed is not the same as nobody admitted. */}
+                      {query.trim() ? (
+                        <>
+                          No case matches “{query.trim()}”.{' '}
+                          <button type="button" className="link" onClick={() => setQuery('')}>
+                            Clear the search
+                          </button>
+                        </>
+                      ) : status === 'admitted' ? (
+                        'No patients are admitted right now.'
+                      ) : (
+                        'No cases found.'
+                      )}
+                    </td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
+          </>
         )}
       </section>
 

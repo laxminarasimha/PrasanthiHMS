@@ -2269,6 +2269,16 @@ th.sortable button:focus-visible { outline: 3px solid var(--ring); outline-offse
 .as-cards .queue-table td.visits { grid-area: visits; text-align: right; }
 .as-cards .queue-table td.act { grid-area: act; }
 .as-cards .queue-table td.act .btn { display: flex; width: 100%; max-width: 360px; margin-left: auto; align-items: center; justify-content: center; }
+/* The IPD list as cards: who and the IPD number, the bed and the status, the doctor and the stay, the bill and what is due. */
+.as-cards .ipd-table tbody tr { grid-template-areas: "who ipdno" "bed status" "doctor stay" "bill due"; }
+.as-cards .ipd-table td.who { grid-area: who; min-width: 0; }
+.as-cards .ipd-table td.ipdno { grid-area: ipdno; text-align: right; }
+.as-cards .ipd-table td.bed-cell { grid-area: bed; }
+.as-cards .ipd-table td.status { grid-area: status; text-align: right; }
+.as-cards .ipd-table td.doctor { grid-area: doctor; }
+.as-cards .ipd-table td.stay { grid-area: stay; text-align: right; }
+.as-cards .ipd-table td.bill { grid-area: bill; }
+.as-cards .ipd-table td.due-cell { grid-area: due; text-align: right; }
 
 /* A cell that holds a name or other free text is marked fit-wrap in every list: it breaks onto more lines instead of
    pushing the table wider than the screen. (td.wrap does the same for long sentences, with a width limit.)

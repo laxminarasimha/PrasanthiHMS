@@ -35,8 +35,10 @@ export type BillMoney = {
  * words what it is (a minus sign for what is taken off or given back), so nothing depends on colour alone. It only
  * reads figures: whatever changes a bill (a discount, a payment) is typed in its own box elsewhere.
  */
-export function BillSummary({ money, paidBy, draft }: {
+export function BillSummary({ money, paidBy, draft, overLabel = 'Paid over the bill' }: {
   money: BillMoney
+  /** What money paid beyond the bill is: on an IPD case, an advance left (to use or to give back). */
+  overLabel?: string
   /** How it was paid, on a printed bill: "Paid (Cash)". */
   paidBy?: string
   /** A bill still being written (the pharmacy counter): the figures stop at its total, shown large. */
@@ -102,7 +104,7 @@ export function BillSummary({ money, paidBy, draft }: {
               <dd>{rupees(m.onIpd!)}</dd>
             </>
           )}
-          <dt className="strong sum-line">{m.due < 0 ? 'Paid over the bill' : 'Due'}</dt>
+          <dt className="strong sum-line">{m.due < 0 ? overLabel : 'Due'}</dt>
           <dd className={`strong sum-line ${m.due > 0 ? 'due' : 'settled'}`}>
             {m.due > 0 ? rupees(m.due) : m.due < 0 ? rupees(-m.due) : nothingCharged ? 'Nothing · no charge' : (m.onIpd ?? 0) > 0 ? 'Nothing · on the IPD bill' : 'Nothing · paid in full'}
           </dd>
