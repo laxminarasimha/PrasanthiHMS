@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Enums\Role;
+use App\Models\Appointment;
 use App\Models\AuditLog;
 use App\Models\Bill;
 use App\Models\BillItem;
@@ -31,10 +33,15 @@ class BillController extends Controller
             'q' => ['nullable', 'string', 'max:100'],
             'kind' => ['nullable', Rule::in(['appointment', 'lab', 'other'])],
             'due' => ['sometimes', 'boolean'],
+            // Consultations billed with no visit, on every date: the list the desk works through to make each a visit.
+            'loose' => ['sometimes', 'boolean'],
         ]);
         $term = trim((string) ($filters['q'] ?? ''));
         $from = Carbon::parse($filters['from'] ?? today())->startOfDay();
         $to = Carbon::parse($filters['to'] ?? $filters['from'] ?? today())->endOfDay();
+        if ($request->boolean('loose')) {
+            return response()->json($this->looseConsultations());
+        }
 
         return response()->json(
             Bill::query()
@@ -231,6 +238,81 @@ class BillController extends Controller
             $service?->id,
             $discount,
         );
+    }
+
+    /**
+     * Every bill that carries a consultation and belongs to no visit, newest first, each with the consultation on it
+     * and the doctor it is plainly for (a doctor's own consultation), so the desk can make it a visit.
+     *
+     * @return \Illuminate\Support\Collection<int, Bill>
+     */
+    private function looseConsultations(): \Illuminate\Support\Collection
+    {
+        $bills = Bill::query()->looseConsultations()
+            ->with(['patient:id,uhid,title,name,mobile', 'items:id,bill_id,service_id,description,amount', 'labOrder:id,bill_id,order_no'])
+            ->withIpdTransfers()->latest()->latest('id')->limit(500)->get();
+        $services = Service::where('type', 'appointment')->whereIn('id', $bills->flatMap(fn (Bill $b) => $b->items->pluck('service_id'))->filter()->unique())->with('doctor:id,name')->get()->keyBy('id');
+
+        return $bills->each(function (Bill $bill) use ($services) {
+            $line = $bill->items->first(fn (BillItem $i) => $services->has($i->service_id));
+            $service = $services[$line->service_id];
+            $bill->setAttribute('consultation', ['name' => $line->description, 'amount' => (float) $line->amount, 'doctor' => $service->doctor_id ? ['id' => $service->doctor_id, 'name' => $service->doctor?->name] : null]);
+            $bill->setAttribute('appointment', null);
+            $bill->makeHidden('items');
+        });
+    }
+
+    /**
+     * Makes a consultation that was billed with no visit into a visit to its doctor: on the day and at the time of the
+     * bill, which becomes that visit's bill. The patient is then on that doctor's list for the day, the consultation
+     * is counted as theirs, and the days of a free follow-up run from it. A visit the patient already has with that
+     * doctor that day takes the bill instead of a second one being made.
+     */
+    public function makeVisit(Request $request, Bill $bill): JsonResponse
+    {
+        abort_unless($request->user()->allows('canWorkFrontDesk'), 403, 'You are not allowed to make a bill into a visit.');
+        $bill = $this->forChange($request, $bill);
+        $data = $request->validate(['doctor_id' => ['required', Rule::exists('users', 'id')->where('role', Role::Doctor->value)->where('is_active', true)]]);
+
+        if ($bill->kind !== 'other' || $bill->appointment_id) {
+            throw ValidationException::withMessages(['bill' => $bill->appointment_id ? 'This bill already belongs to a visit.' : 'Only a bill of other services can be made into a visit.']);
+        }
+        BillOnIpd::refuseChange($bill, 'bill', 'it cannot be made into an OPD visit');
+        $consultation = Service::where('type', 'appointment')->whereIn('id', $bill->items()->whereNotNull('service_id')->pluck('service_id'))->orderByDesc('doctor_id')->first();
+        if (! $consultation) {
+            throw ValidationException::withMessages(['bill' => 'There is no consultation on this bill, so there is no visit to make of it.']);
+        }
+        // One doctor's own consultation does not become another doctor's visit.
+        try {
+            DoctorFee::fits($consultation->id, (int) $data['doctor_id']);
+        } catch (ValidationException $e) {
+            throw ValidationException::withMessages(['doctor_id' => "“{$consultation->name}” on this bill is {$consultation->doctor?->name}’s own consultation. Choose that doctor."]);
+        }
+
+        $at = $bill->created_at;
+        $visit = DB::transaction(function () use ($bill, $data, $consultation, $at, $request) {
+            $visit = Appointment::where('patient_id', $bill->patient_id)->where('doctor_id', $data['doctor_id'])->whereDate('scheduled_at', $at->toDateString())
+                ->where('status', '!=', 'cancelled')->oldest('scheduled_at')->oldest('id')->lockForUpdate()->first();
+            if ($visit) {
+                // The visit was there, booked with nothing charged or as a free follow-up: it was charged, so it is a consultation.
+                $visit->forceFill(['is_follow_up' => false, 'service_id' => $visit->service_id ?? $consultation->id])->save();
+            } else {
+                $visit = Appointment::create([
+                    'branch_id' => $bill->branch_id, 'patient_id' => $bill->patient_id, 'doctor_id' => $data['doctor_id'], 'service_id' => $consultation->id,
+                    'scheduled_at' => $at->format('Y-m-d H:i'), 'duration_minutes' => 15,
+                    // Today's patient may still be waiting, so goes on the doctor's list as arrived; an earlier day's was seen.
+                    'status' => $at->isToday() ? 'arrived' : 'reviewed', 'arrived_at' => $at->format('Y-m-d H:i'), 'is_follow_up' => false,
+                    'token_no' => (int) Appointment::where('doctor_id', $data['doctor_id'])->whereDate('scheduled_at', $at->toDateString())->lockForUpdate()->max('token_no') + 1,
+                    'notes' => "Made from bill {$bill->bill_no}, which was billed with no visit.", 'created_by' => $request->user()->id,
+                ]);
+            }
+            $bill->forceFill(['appointment_id' => $visit->id, 'kind' => 'appointment'])->save();
+
+            return $visit;
+        });
+        AuditLog::record('bill.made_visit', $bill->patient_id, $bill, "Bill {$bill->bill_no} · made a visit to ".$visit->doctor?->name.' on '.$at->format('j M Y').': its consultation was billed with no visit');
+
+        return response()->json($this->present($bill));
     }
 
     /**

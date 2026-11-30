@@ -87,6 +87,7 @@ class AuditLog extends Model
         'setup.nursing_times' => 'Changed the nursing times',
         'setup.consent_wording' => 'Changed the consent wording',
         'bill.discount' => 'Changed a bill’s discount',
+        'bill.made_visit' => 'Made a bill’s consultation into a visit',
         'expense.added' => 'Entered an expense',
         'expense.changed' => 'Changed an expense',
         'expense.cancelled' => 'Cancelled an expense',

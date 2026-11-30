@@ -221,6 +221,10 @@ class ToDoList
                 $visits->where('status', 'booked')->filter(fn (Appointment $a) => $a->scheduled_at->lt(now()))->map($visit)),
             self::item('desk_dues', 'Today’s bills with money due', 'Collect before the patient leaves.', '/front-desk', $todays->map($bill), true),
             self::item('desk_old_dues', 'Earlier bills still unpaid', 'From the last '.self::DAYS.' days. Collect, or give a discount for what will not come.', '/front-desk/bills', $older->map($bill)),
+            // Billed as a plain service before that was refused: on no doctor's list, counted for no one. Each opens ready to be made a visit.
+            self::item('desk_loose_consultations', 'Consultations billed with no visit', 'They are on no doctor’s list and are counted for no one. Make each a visit to its doctor.', '/front-desk/bills?loose=1',
+                Bill::query()->looseConsultations()->with('patient:id,uhid,title,name')->latest()->latest('id')->limit(60)->get()
+                    ->map(fn (Bill $b) => ['text' => "{$b->bill_no} · ".self::who($b->patient), 'detail' => self::rupees((float) $b->total).' · '.$b->created_at->format('j M Y'), 'to' => "/front-desk/bills?loose=1&make={$b->id}"])),
             self::item('follow_ups', 'Asked to come back, not come', 'Patients a doctor asked to return in the last '.self::DAYS.' days who have not been seen since.', '/front-desk',
                 $late->map(fn (array $r) => ['text' => self::who($r['patient'] ?? null), 'detail' => 'Was due '.Carbon::parse($r['follow_up_on'])->format('j M').(($r['doctor'] ?? null) ? ' · '.$r['doctor']->name : ''), 'to' => isset($r['patient']) ? '/front-desk?book='.$r['patient']->id : null])),
         ];

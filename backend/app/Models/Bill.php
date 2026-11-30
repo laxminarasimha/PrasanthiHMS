@@ -60,6 +60,17 @@ class Bill extends Model
         return $this->hasMany(Payment::class);
     }
 
+    /**
+     * Bills of other services, with no visit, that carry a consultation. Until a consultation was refused on a loose
+     * bill (DoctorFee::onVisit, 2026-11-30) the desk could bill one this way: the patient was then on no doctor's list
+     * and the visit was counted for no one. These are the bills that can still be made into a visit.
+     */
+    public function scopeLooseConsultations($query): void
+    {
+        $query->where('kind', 'other')->whereNull('appointment_id')->whereNull('cancelled_at')
+            ->whereHas('items', fn ($items) => $items->whereIn('service_id', Service::where('type', 'appointment')->select('id')));
+    }
+
     /** Adds `moved_to_ipd`: the part of the bill that will be collected through an IPD bill. */
     public function scopeWithIpdTransfers($query): void
     {

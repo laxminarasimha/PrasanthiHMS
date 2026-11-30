@@ -2730,6 +2730,10 @@ tr.cancelled td { color: var(--muted); }
 
 /* The booking form saying a visit is a free follow-up, and its mark on the day list. */
 .no-fee-note { margin: -6px 0 0; }
+/* Consultations billed with no visit: what the list is, above it; and what one of them is, in its small window. */
+.loose-note { margin: 8px 0 12px; }
+.make-visit-what { margin: 0 0 12px; }
+.make-visit-btn { display: block; margin-top: 6px; }
 /* A consultation among the things found for a bill: it is given with a doctor, not added as a loose line. */
 .pill.consult { background: var(--accent-soft); color: var(--brand); border: 1px solid var(--accent-line); }
 /* The chosen patient at a glance, under their name where an appointment is given: review or new, last visits, dues. */

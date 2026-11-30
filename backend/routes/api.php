@@ -237,6 +237,7 @@ Route::middleware(['auth:sanctum', 'actor:staff', 'limits', 'activity', 'money']
     Route::delete('/bills/{bill}/items/{item}', [BillController::class, 'removeItem']);
     Route::post('/bills/{bill}/payments', [BillController::class, 'addPayment']);
     Route::post('/bills/{bill}/cancel', [BillController::class, 'cancel']);
+    Route::post('/bills/{bill}/make-visit', [BillController::class, 'makeVisit']);
     Route::put('/bills/{bill}/payments/{payment}', [BillController::class, 'updatePayment']);
 
     // Day-to-day expenses, written down by whoever keeps the cash.
