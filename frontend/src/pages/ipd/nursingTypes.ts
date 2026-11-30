@@ -403,7 +403,10 @@ export type NoteFigures = NonNullable<AdmissionNote['figures']>
 
 /** The vitals line: base = the last round with T, P and R, the admission, or the reopening; N hours from settings. */
 export type WardVitals = {
+  /** The last round with T, P and R since the stay began or was reopened; null when there is none. */
   last_at: string | null
+  /** With no round since a reopening, when the case was reopened ("since the case was reopened at 9:00 AM"). */
+  reopened_at?: string | null
   by: string | null
   /** base + N: the pill "Vitals 10:10" from an hour before. */
   due_at: string
@@ -411,8 +414,10 @@ export type WardVitals = {
   late_from: string
   /** base + 2N: urgent. */
   urgent_from: string
-  /** What the last round since base lacked of T, P and R ("temperature_f"), with that round. */
+  /** What of T, P and R ("temperature_f") no round since the last full round (or the start) has charted, said with the latest round. */
   missing: string[]
+  /** Nothing is missing, but T, P and R were never taken together since then: "not taken together since …". */
+  apart?: boolean
   latest_partial?: { at: string; readings: string[] } | null
 }
 export type WardFallRisk = {
@@ -457,6 +462,11 @@ export type WardNursing = {
   /** A fact that could not be worked out: "check by hand", never "nothing due". */
   failed: { vitals: boolean; fall_risk: boolean; handover: boolean }
 }
+/**
+ * What GET /ipd/ward adds beside the beds for the login reading it: the shift handovers ("YYYY-MM-DD HH:mm") of which it
+ * took any note, on any stay (one gone home since included). Left out when it could not be worked out.
+ */
+export type WardForViewer = { took?: string[] }
 
 /** GET /ipd/nursing-times; PUT the same (fluid_day_starts may only be sent as it is: fixed in this release). */
 export type NursingTimes = {

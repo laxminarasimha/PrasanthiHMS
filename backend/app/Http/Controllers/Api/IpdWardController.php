@@ -62,7 +62,9 @@ class IpdWardController extends Controller
     /**
      * Every admitted patient, in bed order, with what is due now: the medicines (DoseSlots) and the nursing checks
      * (WardNursing, the reader To do uses too). A patient with no bed comes last. Each bed's handover notes still to be
-     * taken are those this person may take, by the rule of the Taken button and of To do's line.
+     * taken are those this person may take, by the rule of the Taken button and of To do's line. Beside the beds, the
+     * shift handovers this person took any note of (`took`, on any stay; left out when it could not be worked out): a
+     * card asks this person to write no note for those handovers, and To do asks none.
      */
     public function show(Request $request): JsonResponse
     {
@@ -77,6 +79,8 @@ class IpdWardController extends Controller
         $times = NursingTimes::settings();
         $read = DoseSlots::safely(fn () => WardNursing::read($cases, $now, $times), null);
         $nursing = $read === null ? [] : DoseSlots::safely(fn () => self::forViewer($read, $request->user(), $now, $times), []);
+        // The shift handovers this person took any note of, on any stay: no card asks them to write those handovers' notes.
+        $took = $read === null ? null : DoseSlots::safely(fn () => self::tookBy($read, $request->user()), null);
         $unknown = WardNursing::unknown($now);
         $toConfirm = $cases->isEmpty() ? collect() : AdmissionOrder::query()->whereIn('admission_id', $cases->pluck('id'))->where('kind', 'medicine')
             ->whereNotNull('telephone_doctor_id')->whereNull('confirmed_at')
@@ -103,7 +107,22 @@ class IpdWardController extends Controller
             'doctor' => $a->doctor ? ['id' => $a->doctor->id, 'name' => $a->doctor->name] : null,
         ] + ($due[$a->id] ?? $empty) + ['to_confirm' => (int) ($toConfirm[$a->id] ?? 0), 'nursing' => $nursing[$a->id] ?? $unknown])->values();
 
-        return response()->json(['now' => $now->format('Y-m-d H:i'), 'columns' => $settings['columns'], 'beds' => $beds]);
+        return response()->json(['now' => $now->format('Y-m-d H:i'), 'columns' => $settings['columns'], 'beds' => $beds] + ($took === null ? [] : ['took' => $took]));
+    }
+
+    /**
+     * The shift handovers ("Y-m-d H:i") of which this person took any note, across every stay WardNursing read (one gone
+     * home since included), as To do's "to write" line reckons them.
+     *
+     * @param  array{took: array<string, list<int>>}  $read
+     * @return list<string>
+     */
+    private static function tookBy(array $read, User $viewer): array
+    {
+        $took = array_keys(array_filter($read['took'], fn (array $takers) => in_array((int) $viewer->id, $takers, true)));
+        sort($took);
+
+        return array_map('strval', $took);
     }
 
     /**

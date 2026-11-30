@@ -5,7 +5,7 @@ import { ARRIVED } from '../../notices'
 import type { Admission } from '../../types'
 import { Ipd } from './Ipd'
 import type { Ward, WardBed } from './marTypes'
-import type { WardNursing } from './nursingTypes'
+import type { WardForViewer, WardNursing } from './nursingTypes'
 
 const get = vi.fn()
 vi.mock('../../api', () => ({
@@ -65,7 +65,7 @@ const bed = (over: Partial<WardBed> = {}): WardBed => ({
 const ward = (beds: WardBed[]): Ward => ({ now: '2026-11-29 09:30', columns: ['06:00', '10:00', '14:00', '18:00', '22:00'], beds })
 
 /** The server: the ward for the Ward view (or a refusal), an empty list for everything else. */
-const answers = (wardAnswer: Ward | 'refused' = ward([bed()])) =>
+const answers = (wardAnswer: (Ward & WardForViewer) | 'refused' = ward([bed()])) =>
   get.mockImplementation((url: string) => (url !== '/ipd/ward' ? Promise.resolve({ data: [] }) : wardAnswer === 'refused' ? Promise.reject({ response: { status: 403 } }) : Promise.resolve({ data: wardAnswer })))
 
 function Where() {
@@ -300,6 +300,16 @@ describe('the nursing checks on the Ward view', () => {
     expect(card.getAttribute('title')).toBe('Read the handover note to take of IPD-0031')
     fireEvent.click(card)
     expect(screen.getByTestId('where').textContent).toBe('/ipd/31?tab=notes&note=71')
+  })
+
+  it('asks no note to write of one who took a note of that handover on any stay, a patient gone home since included', async () => {
+    // The server names the 8 AM handover as taken by this login: the note was a patient's who has left the ward.
+    answers({ ...nursingWard(), took: ['2026-11-29 08:00'] })
+    openWard('/ipd?view=ward')
+    await screen.findByText('Vitals not recorded since 2:10 AM · last by Sample Nurse A')
+    expect(screen.queryByText('Handover note to write · For the 8 AM handover')).toBeNull()
+    // The rest of the cards stand.
+    expect(screen.getByText('Fall risk to assess · Due again: last scored yesterday at 9:00 AM (daily)')).toBeTruthy()
   })
 
   it('says a nursing check could not be worked out, and lists the bed under that choice', async () => {

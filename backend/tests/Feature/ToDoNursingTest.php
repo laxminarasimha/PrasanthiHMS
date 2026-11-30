@@ -149,7 +149,8 @@ class ToDoNursingTest extends TestCase
         $this->assertSame('Temperature not recorded since 6:10 AM (10:00 AM round: BP, pulse, RR, SpO₂)', $this->rowOf($this->line('vitals_due', at: '2026-11-29 11:10'), $stay));
         $this->travelTo('2026-11-29 11:20');
         $this->round($stay, '2026-11-29 11:20', ['bp_systolic' => 128, 'bp_diastolic' => 80]);
-        $this->assertSame('Temperature, pulse and RR not recorded since 6:10 AM (11:20 AM round: BP)', $this->rowOf($this->line('vitals_due'), $stay));
+        // Pulse and RR were charted at 10:00 AM: only the temperature is still missing since the last full round.
+        $this->assertSame('Temperature not recorded since 6:10 AM (11:20 AM round: BP)', $this->rowOf($this->line('vitals_due'), $stay));
 
         // The round charted on the chart's own form, with all three: the line goes, and the next round is due 4 hours on.
         $this->travelTo('2026-11-29 11:25');
@@ -158,6 +159,28 @@ class ToDoNursingTest extends TestCase
         $this->assertNull($this->line('vitals_due'));
         $this->assertNull($this->line('vitals_due', at: '2026-11-29 16:24'));
         $this->assertSame('Vitals not recorded since 11:25 AM · last by Sample Nurse A', $this->rowOf($this->line('vitals_due', at: '2026-11-29 16:25'), $stay));
+    }
+
+    public function test_a_reading_charted_in_an_earlier_round_since_is_never_said_to_be_missing(): void
+    {
+        $stay = $this->stay($this->bed('General Ward', '3'), 'Sample Patient', '2026-11-29 06:00');
+        $this->full($stay, '2026-11-29 06:10');
+        // Temperature and pulse at 10 AM, a BP check alone at 11 AM: only the breathing rate is still to be taken.
+        $this->round($stay, '2026-11-29 10:00', ['temperature_f' => 99.1, 'pulse' => 84]);
+        $this->round($stay, '2026-11-29 11:00', ['bp_systolic' => 130, 'bp_diastolic' => 84]);
+
+        $this->assertSame('RR not recorded since 6:10 AM (11:00 AM round: BP)', $this->rowOf($this->line('vitals_due', at: '2026-11-29 13:30'), $stay));
+        Sanctum::actingAs($this->nurse);
+        $vitals = $this->getJson('/api/ipd/ward')->assertOk()->json('beds.0.nursing.vitals');
+        $this->assertSame([['resp_rate'], false, ['at' => '2026-11-29 11:00', 'readings' => ['bp']]], [$vitals['missing'], $vitals['apart'], $vitals['latest_partial']]);
+
+        // The breathing rate at 1:40 PM: each of the three is charted, never together, so the hours still run from 6:10.
+        $this->travelTo('2026-11-29 13:40');
+        $this->round($stay, '2026-11-29 13:40', ['resp_rate' => 20]);
+        $this->assertSame('Temperature, pulse and RR not taken together since 6:10 AM (1:40 PM round: RR)', $this->rowOf($this->line('vitals_due'), $stay));
+        $vitals = $this->getJson('/api/ipd/ward')->assertOk()->json('beds.0.nursing.vitals');
+        $this->assertSame([[], true, '2026-11-29 06:10'], [$vitals['missing'], $vitals['apart'], $vitals['last_at']]);
+        $this->assertTrue($this->line('vitals_due', at: '2026-11-29 14:10')['urgent']);
     }
 
     public function test_with_no_round_since_admission_the_hours_run_from_when_the_stay_was_entered(): void
@@ -293,6 +316,43 @@ class ToDoNursingTest extends TestCase
         $this->assertNotNull($this->rowOf($this->line('handover_take', $this->other), $one));
     }
 
+    public function test_a_handover_given_or_taken_on_a_stay_gone_home_since_still_says_who_is_going_off_and_who_is_coming_on(): void
+    {
+        $home = $this->stay($this->bed('General Ward', '5'), 'Sample Gone Home');
+        $staying = $this->stay($this->bed('General Ward', '6'), 'Sample Staying');
+        $third = $this->stay($this->bed('General Ward', '8'), 'Sample Third');
+        $nurseC = User::factory()->create(['role' => 'nurse', 'name' => 'Sample Nurse C']);
+        $nurseD = User::factory()->create(['role' => 'nurse', 'name' => 'Sample Nurse D']);
+        // Marked as the endpoints mark them, the times as Carbon values.
+        $give = function (Admission $stay, User $by, string $at): AdmissionNote {
+            $this->travelTo($at);
+            $note = AdmissionNote::create(['admission_id' => $stay->id, 'kind' => 'nursing', 'noted_at' => $at, 'body' => 'Sample handover: settled, drip running.', 'created_by' => $by->id]);
+            $note->forceFill(['handover_for' => Carbon::parse('2026-11-29 20:00'), 'handover_kind' => 'shift', 'handover_at' => Carbon::parse($at)])->save();
+
+            return $note->fresh();
+        };
+        $mine = $give($home, $this->nurse, '2026-11-29 19:45');
+        $theirs = $give($staying, $nurseC, '2026-11-29 19:46');
+        $this->travelTo('2026-11-29 20:05');
+        $this->taken($mine, $this->other, '2026-11-29 20:05');
+        // Bed 5 goes home at 8:10 PM, its note given by Sample Nurse A and taken by Sample Nurse B.
+        $home->update(['status' => 'discharged', 'discharged_at' => '2026-11-29 20:10']);
+        $this->travelTo('2026-11-29 20:15');
+
+        // Sample Nurse A gave an 8 PM handover: she is going off duty, and is not asked to take bed 6's note, on To do,
+        // on the Ward card, or by the Taken button.
+        $this->assertNull($this->rowOf($this->line('handover_take'), $staying));
+        $this->assertSame([], collect($this->getJson('/api/ipd/ward')->assertOk()->json('beds'))->firstWhere('admission_id', $staying->id)['nursing']['to_take']);
+        $this->assertSame([], collect($this->getJson("/api/ipd/admissions/{$staying->id}/notes")->assertOk()->json())->firstWhere('id', $theirs->id)['handover_actions']);
+        // Sample Nurse B took an 8 PM note: she is coming on duty, and is not asked to write bed 8's; the Ward view says so.
+        $this->assertNull($this->rowOf($this->line('handover_write', $this->other), $third));
+        $this->assertSame(['2026-11-29 20:00'], $this->getJson('/api/ipd/ward')->assertOk()->json('took'));
+        // Anyone else is asked as before.
+        $this->assertNotNull($this->rowOf($this->line('handover_take', $nurseD), $staying));
+        $this->assertSame([], $this->getJson('/api/ipd/ward')->assertOk()->json('took'));
+        $this->assertNotNull($this->rowOf($this->line('handover_write', $nurseC), $third));
+    }
+
     public function test_a_note_marked_for_8_pm_is_still_to_take_after_the_times_change_at_7_55_pm(): void
     {
         $stay = $this->stay($this->bed('General Ward', '3'), 'Sample Patient');
@@ -390,6 +450,46 @@ class ToDoNursingTest extends TestCase
         $this->assertSame('Due again: last scored yesterday at 8:10 AM (daily)', $this->rowOf($this->line('fall_risk', at: '2026-11-29 08:10'), $daily));
     }
 
+    public function test_a_fall_written_up_after_the_last_score_with_a_time_before_it_makes_the_score_due_from_when_it_was_recorded(): void
+    {
+        $night = $this->stay($this->bed('General Ward', '5'), 'Sample Night Fall');
+        $known = $this->stay($this->bed('General Ward', '6'), 'Sample Fall Known');
+        // Bed 6's fall was on record at 3 AM, before its score; its note's words are mended after the score.
+        $this->travelTo('2026-11-30 03:00');
+        $before = AdmissionNote::create(['admission_id' => $known->id, 'kind' => 'nursing', 'noted_at' => '2026-11-30 03:00', 'body' => 'Sample: found on the floor.', 'created_by' => $this->nurse->id]);
+        $before->forceFill(['fell_at' => Carbon::parse('2026-11-30 02:40')])->save();
+        // The daily scores at 7:30 AM, History of falls No: nothing was on record yet about bed 5's night.
+        $this->travelTo('2026-11-30 07:30');
+        foreach ([$night, $known] as $stay) {
+            AdmissionScore::create(['admission_id' => $stay->id, 'scored_at' => '2026-11-30 07:30', 'items' => [['key' => 'falls', 'answer' => 'no', 'points' => 0]], 'total' => 15, 'band' => 'low', 'scored_by' => $this->other->id]);
+        }
+        // At 7:45 AM the night nurse writes her note: the patient fell at 2:40 AM.
+        $this->travelTo('2026-11-30 07:45');
+        $note = AdmissionNote::create(['admission_id' => $night->id, 'kind' => 'nursing', 'noted_at' => '2026-11-30 07:45', 'body' => 'Sample: fell at night, no injury seen.', 'created_by' => $this->nurse->id]);
+        $note->forceFill(['fell_at' => Carbon::parse('2026-11-30 02:40')])->save();
+        $this->travelTo('2026-11-30 08:05');
+        $before->update(['body' => 'Sample: found on the floor, helped back to bed.']);
+
+        // Due again from the moment the fall was recorded, and pressing at once, as a fall timed after the score is.
+        $line = $this->line('fall_risk', at: '2026-11-30 09:00');
+        $this->assertSame('Due again: fell at 2:40 AM (recorded 7:45 AM, after the last score)', $this->rowOf($line, $night));
+        $this->assertTrue($line['urgent']);
+        // A fall on record before the score was entered is not asked again, however late its note's words were mended.
+        $this->assertNull($this->rowOf($line, $known));
+        Sanctum::actingAs($this->nurse);
+        $ward = collect($this->getJson('/api/ipd/ward')->assertOk()->json('beds'))->firstWhere('admission_id', $night->id)['nursing']['fall_risk'];
+        $this->assertSame(['fall', '2026-11-30 07:45', '2026-11-30 07:45'], [$ward['occasion'], $ward['due_from'], $ward['urgent_from']]);
+        // The fall-risk part says why, and a score saved now is filed under the fall; then nothing is due until tomorrow.
+        $url = "/api/ipd/admissions/{$night->id}/chart/scores";
+        $this->assertSame(['why' => 'Due again: fell at 2:40 AM (recorded 7:45 AM, after the last score)', 'occasion' => 'fall'], $this->getJson($url)->assertOk()->json('due'));
+        $this->assertNull($this->getJson("/api/ipd/admissions/{$known->id}/chart/scores")->assertOk()->json('due'));
+        $answers = ['falls' => 'yes', 'secondary' => 'no', 'aid' => 'none', 'iv' => 'no', 'gait' => 'normal', 'mental' => 'oriented'];
+        $this->postJson($url, ['answers' => $answers])->assertCreated();
+        $this->assertSame('fall', AdmissionScore::query()->where('admission_id', $night->id)->latest('id')->value('occasion'));
+        $this->assertNull($this->rowOf($this->line('fall_risk'), $night));
+        $this->assertNull($this->rowOf($this->line('fall_risk', at: '2026-12-01 08:59'), $night));
+    }
+
     public function test_the_doubled_bed_rows_from_before_29_november_are_no_move(): void
     {
         $bed = $this->bed('General Ward', '6');
@@ -426,7 +526,14 @@ class ToDoNursingTest extends TestCase
         $line = $this->line('fall_risk', at: '2026-11-29 11:00');
         $this->assertSame('Not assessed since the case was reopened at 9:00 AM', $this->rowOf($line, $own));
         $this->assertSame('Not assessed since the case was reopened at 9:00 AM', $this->rowOf($line, $taken));
-        $this->assertSame('Vitals not recorded since 9:00 AM', $this->rowOf($this->line('vitals_due', at: '2026-11-29 14:00'), $taken));
+        // No round since the reopening: said as the reopening, never as a round charted at 9:00 AM.
+        $line = $this->line('vitals_due', at: '2026-11-29 14:00');
+        $this->assertSame('Vitals not recorded since the case was reopened at 9:00 AM', $this->rowOf($line, $taken));
+        $this->assertSame('Vitals not recorded since the case was reopened at 9:00 AM', $this->rowOf($line, $own));
+        $vitals = collect($this->getJson('/api/ipd/ward')->assertOk()->json('beds'))->firstWhere('admission_id', $taken->id)['nursing']['vitals'];
+        $this->assertSame([null, '2026-11-29 09:00', null], [$vitals['last_at'], $vitals['reopened_at'], $vitals['by']]);
+        // The next day it says which day.
+        $this->assertSame('Vitals not recorded since the case was reopened yesterday at 9:00 AM', $this->rowOf($this->line('vitals_due', at: '2026-11-30 08:00'), $taken));
     }
 
     // ---- Who sees the lines, how many, in what order ----

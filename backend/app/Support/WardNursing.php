@@ -56,7 +56,8 @@ final class WardNursing
 
     /**
      * The same facts, with the handover notes still to be taken as they were read (To do asks NursingTimes::toTake() of
-     * each, the rule the Taken button follows), and who gave or took each shift handover, by its time.
+     * each, the rule the Taken button follows), and who gave or took each shift handover, by its time, on any stay (one
+     * gone home since included).
      *
      * @param  Collection<int, Admission>  $admitted
      * @param  array<string, mixed>  $settings
@@ -92,7 +93,11 @@ final class WardNursing
             ];
         }
 
-        [$gave, $took] = $notes === null ? [[], []] : self::shiftHands($notes);
+        // Who gave and who took each shift handover, over every stay that may hold one still to be taken, those gone home
+        // since included: a nurse whose only note for 8 PM was on a patient who has left is still the one going off (or
+        // coming on), as the Taken button reckons it. Should that read fail, the admitted stays' own notes stand in.
+        [$gave, $took] = DoseSlots::safely(fn () => self::shiftHands(self::shiftNotes($now)), null)
+            ?? ($notes === null ? [[], []] : self::shiftHands($notes));
 
         return ['beds' => $beds, 'notes' => $notes === null ? collect() : $notes->keyBy('id'), 'gave' => $gave, 'took' => $took];
     }
@@ -138,8 +143,9 @@ final class WardNursing
 
     /**
      * The latest Morse score of each stay, by admission id, in one query whatever the number of stays: the latest by
-     * when it was scored, the later entry of two at the same minute. Callers read it inside DoseSlots::safely(), so a
-     * database not given the scores yet loses only what is read from them.
+     * when it was scored, the later entry of two at the same minute, with when it was entered (a fall written up after
+     * that was not on record for it). Callers read it inside DoseSlots::safely(), so a database not given the scores
+     * yet loses only what is read from them.
      *
      * @param  list<int>  $ids
      * @return array<int, AdmissionScore>
@@ -156,7 +162,7 @@ final class WardNursing
                 ->whereColumn('t.admission_id', 's.admission_id')->where('t.scale', 'morse')
                 ->where(fn ($newer) => $newer->whereColumn('t.scored_at', '>', 's.scored_at')
                     ->orWhere(fn ($same) => $same->whereColumn('t.scored_at', 's.scored_at')->whereColumn('t.id', '>', 's.id'))))
-            ->get(['s.id', 's.admission_id', 's.scored_at', 's.total', 's.band', 's.occasion', 's.scored_by'])
+            ->get(['s.id', 's.admission_id', 's.scored_at', 's.total', 's.band', 's.occasion', 's.scored_by', 's.created_at'])
             ->keyBy(fn (AdmissionScore $s) => (int) $s->admission_id)->all();
     }
 
@@ -177,22 +183,32 @@ final class WardNursing
 
     /**
      * The vitals line in words, the same on the Ward card (wardDue.ts) and in To do: what was not recorded, since when,
-     * and, when the last round lacked part of temperature, pulse and breathing rate, what that round did hold.
-     * "Vitals not recorded since 6:10 AM · last by Sample Nurse A"; "Temperature not recorded since 6:10 AM (10:00 AM
-     * round: BP, pulse, RR, SpO₂)"; "Vitals not recorded since admission at 9:00 AM" ("… yesterday at 9:00 AM").
+     * and, when rounds since then held only part of temperature, pulse and breathing rate, what is still missing (or
+     * that the three were never taken together) and what the latest round did hold. "Vitals not recorded since 6:10 AM
+     * · last by Sample Nurse A"; "Temperature not recorded since 6:10 AM (10:00 AM round: BP, pulse, RR, SpO₂)";
+     * "Temperature, pulse and RR not taken together since 6:10 AM (1:40 PM round: RR)"; "Vitals not recorded since
+     * admission at 9:00 AM" ("… yesterday at 9:00 AM"); "Vitals not recorded since the case was reopened at 9:00 AM".
      *
      * @param  array<string, mixed>  $vitals  one bed's vitals from ward()
      */
     public static function vitalsWords(array $vitals, ?string $admittedAt, string $today): string
     {
-        $since = $vitals['last_at'] !== null ? self::said(CarbonImmutable::parse($vitals['last_at']), $today)
-            : 'admission'.($admittedAt ? ' '.self::saidAt(CarbonImmutable::parse($admittedAt), $today) : '');
+        $reopened = $vitals['reopened_at'] ?? null;
+        $since = match (true) {
+            $vitals['last_at'] !== null => self::said(CarbonImmutable::parse($vitals['last_at']), $today),
+            $reopened !== null => 'the case was reopened '.self::saidAt(CarbonImmutable::parse($reopened), $today),
+            default => 'admission'.($admittedAt ? ' '.self::saidAt(CarbonImmutable::parse($admittedAt), $today) : ''),
+        };
         $partial = $vitals['latest_partial'] ?? null;
-        if ($vitals['missing'] !== [] && is_array($partial)) {
-            $missing = array_map(fn (string $key) => self::READING_WORDS[$key] ?? $key, $vitals['missing']);
-            $held = array_map(fn (string $key) => self::READING_WORDS[$key] ?? $key, $partial['readings']);
-
-            return ucfirst(self::listed($missing)).' not recorded since '.$since.' ('.self::said(CarbonImmutable::parse($partial['at']), $today).' round: '.implode(', ', $held).')';
+        $words = fn (array $keys) => array_map(fn (string $key) => self::READING_WORDS[$key] ?? $key, $keys);
+        if (is_array($partial)) {
+            $round = ' ('.self::said(CarbonImmutable::parse($partial['at']), $today).' round: '.implode(', ', $words($partial['readings'])).')';
+            if ($vitals['missing'] !== []) {
+                return ucfirst(self::listed($words($vitals['missing']))).' not recorded since '.$since.$round;
+            }
+            if ($vitals['apart'] ?? false) {
+                return ucfirst(self::listed($words(AdmissionVital::ROUND_NEEDS))).' not taken together since '.$since.$round;
+            }
         }
 
         return 'Vitals not recorded since '.$since.($vitals['by'] ? ' · last by '.$vitals['by'] : '');
@@ -228,11 +244,12 @@ final class WardNursing
     // ---- The reads, one query (or two) for each fact, whatever the number of beds ----
 
     /**
-     * Each stay's last round with temperature, pulse and breathing rate together, and its latest row with any TPR
-     * reading (with the readings of every row at that moment). A sugar-, urine- or pain-only row is no round.
+     * Each stay's last round with temperature, pulse and breathing rate together, its latest row with any TPR reading
+     * (with the readings of every row at that moment), and when each of temperature, pulse and breathing rate was last
+     * charted, in any row. A sugar-, urine- or pain-only row is no round.
      *
      * @param  list<int>  $ids
-     * @return array<int, array{full?: array{at: CarbonImmutable, by: ?int}, latest?: array{at: CarbonImmutable, readings: list<string>, full: bool}}>
+     * @return array<int, array{full?: array{at: CarbonImmutable, by: ?int}, latest?: array{at: CarbonImmutable, readings: list<string>, full: bool}, each?: array<string, CarbonImmutable|null>}>
      */
     private static function vitalRows(array $ids): array
     {
@@ -242,13 +259,17 @@ final class WardNursing
             $full->whereNotNull("{$t}.{$column}");
         }
         $fullAt = $full->groupBy("{$t}.admission_id")->selectRaw("{$t}.admission_id as stay, MAX({$t}.recorded_at) as latest")->pluck('latest', 'stay')->all();
-        $tprAt = AdmissionVital::query()->whereIn("{$t}.admission_id", $ids)
+        // Grouped by the stay alone, each reading's latest time beside the latest of any: one query, as strict MySQL allows.
+        $each = implode(', ', array_map(fn (string $c) => "MAX(CASE WHEN {$t}.{$c} IS NOT NULL THEN {$t}.recorded_at END) as {$c}_at", AdmissionVital::ROUND_NEEDS));
+        $tpr = AdmissionVital::query()->whereIn("{$t}.admission_id", $ids)
             ->where(function (Builder $q) use ($t) {
                 foreach (AdmissionVital::TPR_READINGS as $column) {
                     $q->orWhereNotNull("{$t}.{$column}");
                 }
             })
-            ->groupBy("{$t}.admission_id")->selectRaw("{$t}.admission_id as stay, MAX({$t}.recorded_at) as latest")->pluck('latest', 'stay')->all();
+            ->groupBy("{$t}.admission_id")->selectRaw("{$t}.admission_id as stay, MAX({$t}.recorded_at) as latest, {$each}")->toBase()->get()
+            ->keyBy(fn (object $row) => (int) $row->stay);
+        $tprAt = $tpr->map(fn (object $row) => $row->latest)->all();
         $times = array_values(array_unique(array_map('strval', [...array_values($fullAt), ...array_values($tprAt)])));
         $rows = $times === [] ? collect() : AdmissionVital::query()->whereIn("{$t}.admission_id", $ids)->whereIn("{$t}.recorded_at", $times)->orderBy("{$t}.id")
             ->get(array_map(fn (string $c) => "{$t}.{$c}", ['id', 'admission_id', 'recorded_at', 'recorded_by', ...AdmissionVital::TPR_READINGS]));
@@ -278,6 +299,12 @@ final class WardNursing
                     ];
                 }
             }
+            $last = $tpr->get($id);
+            if ($last !== null) {
+                foreach (AdmissionVital::ROUND_NEEDS as $c) {
+                    $out[$id]['each'][$c] = self::moment($last->{"{$c}_at"});
+                }
+            }
         }
 
         return $out;
@@ -289,7 +316,7 @@ final class WardNursing
      * bed), and the falls and operation notes of its notes. Null when any of them could not be read.
      *
      * @param  list<int>  $ids
-     * @return array{scores: array<int, AdmissionScore>, moves: array<int, list<array{at: CarbonImmutable, to: string}>>, falls: array<int, list<CarbonImmutable>>, operations: array<int, list<CarbonImmutable>>}|null
+     * @return array{scores: array<int, AdmissionScore>, moves: array<int, list<array{at: CarbonImmutable, to: string}>>, falls: array<int, list<array{at: CarbonImmutable, written: CarbonImmutable|null}>>, operations: array<int, list<CarbonImmutable>>}|null
      */
     private static function fallInputs(array $ids): ?array
     {
@@ -327,35 +354,42 @@ final class WardNursing
     }
 
     /**
-     * Each stay's recorded falls (a nursing note's "Patient fell", at the fall's own time) and its operation notes (by
-     * the time each note gives), oldest first.
+     * Each stay's recorded falls (a nursing note's "Patient fell", at the fall's own time, with when its note was
+     * written: a fall is often written up hours after it) and its operation notes (by the time each note gives), oldest
+     * first.
      *
      * @param  list<int>  $ids
-     * @return array{falls: array<int, list<CarbonImmutable>>, operations: array<int, list<CarbonImmutable>>}
+     * @return array{falls: array<int, list<array{at: CarbonImmutable, written: CarbonImmutable|null}>>, operations: array<int, list<CarbonImmutable>>}
      */
     private static function fallsAndOperations(array $ids): array
     {
         $t = 'admission_notes';
         $rows = AdmissionNote::query()->whereIn("{$t}.admission_id", $ids)
             ->where(fn (Builder $q) => $q->whereNotNull("{$t}.fell_at")->orWhere("{$t}.kind", 'ot'))
-            ->get(["{$t}.id", "{$t}.admission_id", "{$t}.kind", "{$t}.noted_at", "{$t}.fell_at"]);
+            ->get(["{$t}.id", "{$t}.admission_id", "{$t}.kind", "{$t}.noted_at", "{$t}.fell_at", "{$t}.created_at"]);
         $falls = [];
         $operations = [];
         foreach ($rows as $note) {
             if ($note->fell_at !== null) {
-                $falls[(int) $note->admission_id][] = CarbonImmutable::instance($note->fell_at);
+                // When the note was written, never when its words were last saved: mending a note does not record its fall again.
+                $falls[(int) $note->admission_id][] = ['at' => CarbonImmutable::instance($note->fell_at), 'written' => self::moment($note->created_at)];
             }
             if ($note->kind === 'ot' && $note->noted_at !== null) {
                 $operations[(int) $note->admission_id][] = CarbonImmutable::instance($note->noted_at);
             }
         }
-        $oldestFirst = fn (array $lists) => array_map(function (array $list) {
+        $falls = array_map(function (array $list) {
+            usort($list, fn (array $x, array $y) => $x['at'] <=> $y['at']);
+
+            return $list;
+        }, $falls);
+        $operations = array_map(function (array $list) {
             usort($list, fn (CarbonImmutable $x, CarbonImmutable $y) => $x <=> $y);
 
             return $list;
-        }, $lists);
+        }, $operations);
 
-        return ['falls' => $oldestFirst($falls), 'operations' => $oldestFirst($operations)];
+        return ['falls' => $falls, 'operations' => $operations];
     }
 
     /**
@@ -373,6 +407,26 @@ final class WardNursing
             ->whereNotNull("{$t}.handover_for")->where("{$t}.handover_for", '>=', $now->subHours(self::TAKE_LOOK_HOURS)->format('Y-m-d H:i:s'))
             ->orderBy("{$t}.handover_for")->orderBy("{$t}.id")
             ->get(array_map(fn (string $c) => "{$t}.{$c}", ['id', 'admission_id', 'kind', 'noted_at', 'body', 'details', 'fell_at', 'created_by', 'updated_by', 'handover_for', 'handover_kind', 'handover_at', 'taken_by', 'taken_at', 'taken_mark']));
+    }
+
+    /**
+     * The shift handover notes of the last TAKE_LOOK_HOURS on every stay admitted now or gone home within them, for who
+     * gave and who took each (never what they say), in one query whatever the number of stays. The stays are named by a
+     * subquery, so the notes are found by their (stay, handover) index.
+     *
+     * @return Collection<int, AdmissionNote>
+     */
+    private static function shiftNotes(CarbonImmutable $now): Collection
+    {
+        $t = 'admission_notes';
+        $from = $now->subHours(self::TAKE_LOOK_HOURS)->format('Y-m-d H:i:s');
+
+        return AdmissionNote::query()
+            ->whereIn("{$t}.admission_id", fn ($stays) => $stays->select('admissions.id')->from('admissions')
+                ->where(fn ($q) => $q->where('admissions.status', 'admitted')->orWhere('admissions.discharged_at', '>=', $from)))
+            ->where("{$t}.kind", 'nursing')->whereNotNull("{$t}.handover_for")->where("{$t}.handover_for", '>=', $from)
+            ->where(fn (Builder $q) => $q->whereNull("{$t}.handover_kind")->orWhere("{$t}.handover_kind", 'shift'))
+            ->get(array_map(fn (string $c) => "{$t}.{$c}", ['handover_for', 'handover_kind', 'created_by', 'taken_by']));
     }
 
     /**
@@ -402,7 +456,7 @@ final class WardNursing
     // ---- Each stay ----
 
     /**
-     * @param  array{full?: array{at: CarbonImmutable, by: ?int}, latest?: array{at: CarbonImmutable, readings: list<string>, full: bool}}  $rows
+     * @param  array{full?: array{at: CarbonImmutable, by: ?int}, latest?: array{at: CarbonImmutable, readings: list<string>, full: bool}, each?: array<string, CarbonImmutable|null>}  $rows
      * @param  array<string, mixed>  $settings
      * @param  array<int, string>  $names
      * @return array<string, mixed>
@@ -419,16 +473,27 @@ final class WardNursing
         // The hours run from the last such round, or from when the stay was entered (a back-dated admission is not late
         // the moment it is entered), or from the reopening, whichever is latest.
         $base = self::latestOf([$round['at'] ?? null, self::entered($a), $isReopened ? $reopened : null]) ?? $now;
+        $since = $round['at'] ?? $start;
         $latest = $rows['latest'] ?? null;
-        $partial = $latest !== null && ! $latest['full'] && $latest['at']->gt($round['at'] ?? $start) ? $latest : null;
+        $partial = $latest !== null && ! $latest['full'] && $latest['at']->gt($since) ? $latest : null;
+        // What of temperature, pulse and breathing rate has not been charted in any row since: one charted in an earlier
+        // round since is not missing. When none is, the three were charted, but never together in one round.
+        $missing = $partial === null ? [] : array_values(array_filter(AdmissionVital::ROUND_NEEDS, function (string $c) use ($rows, $since) {
+            $at = $rows['each'][$c] ?? null;
+
+            return $at === null || ! $at->gt($since);
+        }));
 
         return [
-            'last_at' => $round !== null ? self::fmt($round['at']) : ($isReopened ? self::fmt($reopened) : null),
+            // The last round's time; with none since a reopening, the reopening apart, so it is never read as a round.
+            'last_at' => $round !== null ? self::fmt($round['at']) : null,
+            'reopened_at' => $round === null && $isReopened ? self::fmt($reopened) : null,
             'by' => $round !== null && $round['by'] !== null ? ($names[$round['by']] ?? null) : null,
             'due_at' => self::fmt($base->addHours($hours)),
             'late_from' => self::fmt($base->addHours($hours)->addMinutes(60)),
             'urgent_from' => self::fmt($base->addHours(2 * $hours)),
-            'missing' => $partial === null ? [] : array_values(array_diff(['temperature_f', 'pulse', 'resp_rate'], $partial['readings'])),
+            'missing' => $missing,
+            'apart' => $partial !== null && $missing === [],
             'latest_partial' => $partial === null ? null : ['at' => self::fmt($partial['at']), 'readings' => $partial['readings']],
         ];
     }
@@ -481,12 +546,21 @@ final class WardNursing
                 }
             }
         }
-        // A fall since the last score (or, with none, since the stay began) makes it due at once, and pressing.
-        foreach ($fall['falls'][$id] ?? [] as $at) {
+        // A fall since the last score (or, with none, since the stay began) makes it due at once, and pressing. So does a
+        // fall timed before the last score but written up after that score was entered, which the score could not count:
+        // due, and pressing, from when it was written (the note's own entry, never a later change of its words).
+        $entered = $score instanceof AdmissionScore ? (self::moment($score->created_at) ?? $scoredAt) : null;
+        foreach ($fall['falls'][$id] ?? [] as ['at' => $at, 'written' => $written]) {
             if (self::after($at, $anchor ?? $start, $now)) {
                 $reasons[] = [
                     'occasion' => 'fall', 'asked_from' => $at, 'due_from' => $at, 'urgent_from' => $at,
                     'why' => $anchor !== null ? 'Due again: fell '.self::saidAt($at, $today) : 'Fell '.self::saidAt($at, $today).'; not assessed since '.($isReopened ? 'the case was reopened ' : 'admission ').self::saidAt($start, $today),
+                ];
+            } elseif ($anchor !== null && $entered !== null && $written !== null && $written->gt($entered) && $written->lte($now)
+                && self::minute($at) <= self::minute($anchor) && self::minute($at) >= self::minute($start)) {
+                $reasons[] = [
+                    'occasion' => 'fall', 'asked_from' => $written, 'due_from' => $written, 'urgent_from' => $written,
+                    'why' => 'Due again: fell '.self::saidAt($at, $today).' (recorded '.self::said($written, $today).', after the last score)',
                 ];
             }
         }
@@ -762,7 +836,7 @@ final class WardNursing
     {
         $at = self::fmt($now);
 
-        return ['last_at' => null, 'by' => null, 'due_at' => $at, 'late_from' => $at, 'urgent_from' => $at, 'missing' => [], 'latest_partial' => null];
+        return ['last_at' => null, 'reopened_at' => null, 'by' => null, 'due_at' => $at, 'late_from' => $at, 'urgent_from' => $at, 'missing' => [], 'apart' => false, 'latest_partial' => null];
     }
 
     /** @return array<string, mixed> */
