@@ -436,6 +436,19 @@ describe('the diabetic part around the round', () => {
     await waitFor(() => expect(del).toHaveBeenCalledWith(`${URL}/vitals/3`))
   })
 
+  it('says "not marked insulin" of a medicine recorded under "Another medicine…" too, and nothing of one marked insulin', async () => {
+    const given = (doseId: number, title: string, group: 'insulin' | 'other', dose: string) => ({ dose_id: doseId, order_id: doseId, title, group, dose_given: null, dose, route: 'SC', status: 'given' as const, remarks: null, given_by: A, at: '2026-11-29 06:10', removable: false })
+    const rows: SugarRow[] = [
+      { at: '2026-11-29 06:10', vital_id: 4, grbs: 180, grbs_mark: null, urine_sugar: null, urine_ketones: null, by: A, insulin: [given(61, 'Inj Sample premix', 'other', '18 units')], removable: false },
+      { at: '2026-11-29 06:00', vital_id: 3, grbs: 190, grbs_mark: null, urine_sugar: null, urine_ketones: null, by: A, insulin: [given(62, 'Inj Sample glargine', 'insulin', '10 units')], removable: false },
+    ]
+    show(chartOf(), sheet(rows))
+    const table = await screen.findByRole('table')
+    const [other, marked] = within(table).getAllByRole('row').slice(1)
+    expect(within(other).getByText('(not marked insulin)')).toBeTruthy()
+    expect(within(marked).queryByText('(not marked insulin)')).toBeNull()
+  })
+
   it('says when the log could not be read, and offers to try again', async () => {
     show(chartOf(), () => Promise.reject({ response: undefined }))
     expect(await screen.findByText('The diabetic chart’s list could not be loaded.')).toBeTruthy()

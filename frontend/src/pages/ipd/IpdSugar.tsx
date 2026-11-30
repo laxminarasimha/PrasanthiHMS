@@ -431,7 +431,7 @@ export function IpdSugar({ chart, url, offset, write, send, quiet, fromLink }: C
                     {r.insulin.map((i) => (
                       <span key={i.dose_id} className={`block${i.status !== 'given' ? ' mar-warn' : ''}`}>
                         {insulinLine(i, today)}
-                        {i.group === 'not_marked' && <small className="muted"> (not marked insulin)</small>}
+                        {i.group !== 'insulin' && <small className="muted"> (not marked insulin)</small>}
                         {write && i.removable && (
                           <button type="button" className="link danger mar-inline-btn" disabled={busy !== null} onClick={() => void take(`dose-${i.dose_id}`, () => api.delete(`${url}/doses/${i.dose_id}`), { title: 'Remove this insulin entry?', sub: insulinLine(i, today), yes: 'Remove the entry' })}>
                             {busy === `dose-${i.dose_id}` ? 'Removing…' : 'Remove'}

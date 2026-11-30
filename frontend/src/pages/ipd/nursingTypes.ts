@@ -280,12 +280,16 @@ export type SugarBody = {
   confirm_repeat?: boolean
 }
 
-/** An insulin dose of a sugar reading. `group`: marked insulin by the doctor, or an older dose decided at each time "not marked insulin". */
+/**
+ * An insulin dose of a sugar reading. `group`: marked insulin by the doctor; an older dose decided at each time "not
+ * marked insulin" (not_marked); or another medicine chosen at a sugar round (other), not marked insulin, its dose not
+ * decided at each time.
+ */
 export type SugarInsulin = {
   dose_id: number
   order_id: number
   title: string
-  group: 'insulin' | 'not_marked'
+  group: 'insulin' | 'not_marked' | 'other'
   dose_given: string | null
   dose: string | null
   route: string | null

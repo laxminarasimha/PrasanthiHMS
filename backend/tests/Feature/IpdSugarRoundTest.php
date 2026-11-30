@@ -299,6 +299,27 @@ class IpdSugarRoundTest extends TestCase
         $this->assertNotContains($drip, collect($sheet['rows'])->flatMap(fn (array $r) => array_column($r['insulin'], 'order_id'))->all());
     }
 
+    public function test_a_medicine_recorded_under_another_medicine_is_never_said_to_be_decided_at_each_time(): void
+    {
+        $this->travelTo('2026-11-28 20:00');
+        // Written before the mark: a premixed insulin at a fixed dose, the insulin mark left empty.
+        $premix = AdmissionOrder::create(['admission_id' => $this->case->id, 'kind' => 'medicine', 'title' => 'Inj Sample premix', 'dose' => '18 units', 'route' => 'SC', 'frequency' => 'BD', 'slots' => ['06:00', '18:00'], 'prn' => false, 'stat' => false, 'dose_each_time' => false, 'started_at' => '2026-11-28 09:00', 'ordered_by' => $this->doctor->id]);
+        // A new order the doctor left unticked for insulin.
+        $tablet = $this->write(['title' => 'Tab Sample-glipizide 5 mg', 'dose' => '5 mg', 'route' => 'Oral', 'frequency' => 'OD', 'slots' => ['06:00'], 'prn' => false, 'stat' => false, 'dose_each_time' => false, 'insulin' => false]);
+        // Written before the mark with its dose decided at each time: "not marked insulin", as the owner said.
+        $older = AdmissionOrder::create(['admission_id' => $this->case->id, 'kind' => 'medicine', 'title' => 'Inj Sample older scale', 'route' => 'SC', 'frequency' => 'TDS', 'slots' => ['06:00', '14:00', '22:00'], 'prn' => false, 'stat' => false, 'dose_each_time' => true, 'started_at' => '2026-11-28 09:00', 'ordered_by' => $this->doctor->id]);
+        $this->travelTo('2026-11-29 06:10');
+        $this->round(['blood_sugar' => 180, 'insulin' => ['order_id' => $premix->id, 'status' => 'given', 'slot' => '06:00', 'slot_on' => '2026-11-29']])->assertCreated();
+        $this->round(['blood_sugar' => 210, 'insulin' => ['order_id' => $tablet, 'status' => 'given', 'slot' => '06:00', 'slot_on' => '2026-11-29']])->assertCreated();
+        $this->round(['blood_sugar' => 230, 'insulin' => ['order_id' => $older->id, 'status' => 'given', 'slot' => '06:00', 'slot_on' => '2026-11-29', 'dose_given' => '6 units']])->assertCreated();
+
+        $insulin = collect($this->getJson("{$this->url}/sugar")->assertOk()->json('rows'))->flatMap(fn (array $r) => $r['insulin']);
+        $this->assertSame(
+            [['Inj Sample premix', 'other', '18 units'], ['Tab Sample-glipizide 5 mg', 'other', '5 mg'], ['Inj Sample older scale', 'not_marked', '6 units']],
+            $insulin->map(fn (array $i) => [$i['title'], $i['group'], $i['dose_given'] ?? $i['dose']])->all(),
+        );
+    }
+
     public function test_the_diabetes_is_chosen_with_use_kept_as_a_pointer_and_read_live_with_the_regular_medicines(): void
     {
         $patient = $this->case->patient_id;

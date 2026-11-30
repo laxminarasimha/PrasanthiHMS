@@ -20,7 +20,8 @@ use Illuminate\Support\Collection;
  * their own; the insulin drip running at each reading, as the bottle and its rate changes say, never turned into units;
  * and the diabetes and the regular medicines as the health summary has them, read live and labelled, never copied onto
  * the stay. Only an order the doctor marked insulin is insulin; an older one whose dose is decided at each time is in a
- * group of its own, "not marked insulin". Writes nothing.
+ * group of its own, "not marked insulin", and any other medicine recorded at a sugar round is in another ("other"),
+ * never said to be decided at each time. Writes nothing.
  */
 final class SugarChart
 {
@@ -138,8 +139,9 @@ final class SugarChart
             'dose_id' => $d->id,
             'order_id' => $order->id,
             'title' => (string) $order->title,
-            // Marked insulin by the doctor; anything else recorded at a sugar round is not called insulin.
-            'group' => $order->insulinGroup() === 'insulin' ? 'insulin' : 'not_marked',
+            // Marked insulin by the doctor; an older dose decided at each time, not marked (not_marked); or (other) a
+            // medicine chosen under "Another medicine…": not marked insulin, and its dose not decided at each time.
+            'group' => $order->insulinGroup() ?? 'other',
             'dose_given' => $d->dose_given,
             'dose' => $order->dose_each_time === true ? null : $order->dose,
             'route' => $order->route,

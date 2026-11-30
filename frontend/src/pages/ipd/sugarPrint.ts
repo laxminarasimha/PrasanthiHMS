@@ -7,8 +7,8 @@ import type { DmBlock, SugarInsulin, SugarRow } from './nursingTypes'
  * read live from the health summary and said to be from there, then the log of each sugar or urine reading with the
  * insulin given on it. A reading and a dose share a row only when the server linked them (the dose was recorded on
  * that reading): they are never paired by a nearby time. Only an order the doctor marked insulin is called insulin; an
- * older order whose dose is decided at each time prints under its own name, said to be not marked insulin. No dose
- * is ever worked out or suggested.
+ * older order whose dose is decided at each time prints under its own name, said to be not marked insulin, and so does
+ * any other medicine recorded at a sugar round. No dose is ever worked out or suggested.
  */
 
 /** The booklet's drug table has five lines to write on when the health summary lists no regular medicine. */
@@ -41,7 +41,7 @@ export type SugarPrintRow = {
   grbs: string
   grbsMark: boolean
   insulin: string
-  /** "dose decided at each time, not marked insulin". */
+  /** "dose decided at each time, not marked insulin" (an older order), or "not marked insulin" (another medicine). */
   insulinNote: string | null
   dose: string
   /** Not given or refused: ringed, with its reason under it. */
@@ -118,7 +118,7 @@ export function sugarPrint(rows: SugarRow[]): SugarPrintRow[] {
         marks: first ? marks : [],
         ...(first ? readingCells : { urineSugar: '', urineKetones: '', grbs: '', grbsMark: false }),
         insulin: dose.title,
-        insulinNote: dose.group === 'not_marked' ? 'dose decided at each time, not marked insulin' : null,
+        insulinNote: dose.group === 'not_marked' ? 'dose decided at each time, not marked insulin' : dose.group === 'other' ? 'not marked insulin' : null,
         dose: given.dose,
         omitted: given.omitted,
         doseNote: given.note,
