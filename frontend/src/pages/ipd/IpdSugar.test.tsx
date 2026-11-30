@@ -322,6 +322,22 @@ describe('the sugar round: the insulin given for it (owner answer 6, A14, A15)',
     expect(inDialog('Doctor said hold')).toBeTruthy()
   })
 
+  it('asks which time a timed insulin is for when two of its times can take it, neither chosen, and names that time', async () => {
+    const cells = { '06:00': cell('2026-11-29 06:00', { state: 'overdue', window_to: '2026-11-29 13:00', chase_until: '2026-11-29 13:00' }), '14:00': cell('2026-11-29 14:00'), '22:00': cell('2026-11-29 22:00') }
+    show(chartOf(mar('2026-11-29 11:00', ORDERS, cells)))
+    await typeGrbs('240')
+    fireEvent.click(within(await form()).getByRole('button', { name: 'Inj Sample actrapid' }))
+    const which = within(dialog()).getByRole('group', { name: 'Which time is this dose for?' })
+    expect(within(which).getAllByRole('button').map((b) => b.textContent)).toEqual(['The 6 AM dose (overdue)', 'The 2 PM dose, given early (2 PM is then done)'])
+    expect(within(dialog()).queryByRole('button', { name: 'Given now' })).toBeNull()
+    fireEvent.click(within(which).getByRole('button', { name: 'The 6 AM dose (overdue)' }))
+    fireEvent.change(within(dialog()).getByLabelText(/Amount given/), { target: { value: '6' } })
+    fireEvent.click(inDialog('units'))
+    post.mockResolvedValue({ data: chartOf() })
+    fireEvent.click(inDialog('Record as given now'))
+    await waitFor(() => expect(post).toHaveBeenCalledWith(SUGAR, { blood_sugar: 240, insulin: { order_id: 1, status: 'given', remarks: null, slot: '06:00', slot_on: '2026-11-29', dose_given: '6 units' } }))
+  })
+
   it('asks the reading before an insulin window opens, and with no medicine chart writes the insulin with its time (trap 40)', async () => {
     show(chartOf(null))
     fireEvent.click(within(await form()).getByRole('button', { name: 'Inj Sample aspart' }))
@@ -423,5 +439,24 @@ describe('the diabetic part around the round', () => {
   it('says when the log could not be read, and offers to try again', async () => {
     show(chartOf(), () => Promise.reject({ response: undefined }))
     expect(await screen.findByText('The diabetic chart’s list could not be loaded.')).toBeTruthy()
+  })
+
+  it('never lets a look asked before a reading was saved take it off the log again (A34)', async () => {
+    let stale: (answer: { data: SugarSheet }) => void = () => undefined
+    let calls = 0
+    const saved: SugarRow = { at: '2026-11-29 06:00', vital_id: 9, grbs: 286, grbs_mark: null, urine_sugar: null, urine_ketones: null, by: A, insulin: [], removable: true }
+    show(chartOf(), () => {
+      calls += 1
+      return calls === 1 ? new Promise<{ data: SugarSheet }>((done) => (stale = done)) : Promise.resolve({ data: sheet([saved]) })
+    })
+    await typeGrbs('286')
+    post.mockResolvedValue({ data: chartOf() })
+    fireEvent.click(within(await form()).getByRole('button', { name: 'Save the reading' }))
+    const table = await screen.findByRole('table')
+    expect(within(table).getByText('286')).toBeTruthy()
+    // The first look, asked before the reading was saved, answers now with no reading: it is not shown.
+    stale({ data: sheet([]) })
+    await new Promise((done) => setTimeout(done, 30))
+    expect(within(screen.getByRole('table')).getByText('286')).toBeTruthy()
   })
 })

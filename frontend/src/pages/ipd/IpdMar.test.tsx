@@ -1560,6 +1560,22 @@ describe('a bottle on the medicine chart (the IV chart’s orders)', () => {
     expect(within(dialog()).queryByRole('button', { name: /the whole bottle/ })).toBeNull()
   })
 
+  it('says a running bottle in the plain list when the medicine chart could not be worked out, and finishes it from the chart’s own list', async () => {
+    const chart = ivBedside(ivMar('2026-11-29 09:00', { '06:00': six() }))
+    chart.mar = null
+    showChart(chart)
+    expect(await screen.findByText('The medicine chart could not be worked out. Refresh; if it stays, tell the office.')).toBeTruthy()
+    // With no medicine chart the server's clock is not known here, so the bottle's day may be said with its time.
+    const line = /^Running since (.+ )?6:05 AM · 100 ml\/hr · Sample Nurse$/
+    expect(screen.getByText(line)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Finished…' }))
+    expect(within(dialog()).getByText(line)).toBeTruthy()
+    post.mockResolvedValue({ data: { ...chart, orders: chart.orders.map((o) => ({ ...o, doses: [chartBottle({ ended_at: '2026-11-29 09:01' })] })) } })
+    fireEvent.click(inDialog('Record Finished'))
+    await waitFor(() => expect(post).toHaveBeenCalledWith(END, {}))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Finished…' })).toBeNull())
+  })
+
   it('lists a stopped order’s bottle still running apart when its row is not on the day shown', async () => {
     const mar = bdMar('2026-11-29 09:30')
     const chart = bedside(mar)
@@ -1699,6 +1715,54 @@ describe('the bottles’ buttons on a phone', () => {
     fireEvent.click(inDialog('Finished…'))
     check(inDialog('500 ml (the whole bottle, as ordered)'), 'the volume chip')
     for (const chip of Array.from(dialog().querySelectorAll('.choice-chips .chip'))) check(chip, `${chip.textContent} chip`)
+    expect(short).toEqual([])
+  })
+
+  it('gives the IV and sugar parts’ buttons, chips and links 44 px or more', async () => {
+    const insulin = marOrder({ id: 2, title: 'Inj Sample actrapid', dose: null, route: 'SC', timing: 'prn', ticks: [], frequency: 'SOS', reason_needed: true, dose_each_time: true, insulin: true })
+    const mar = ivMar('2026-11-29 09:00', { '06:00': six() })
+    mar.orders = [...mar.orders, insulin]
+    const chart = ivBedside(mar)
+    const ivRow = {
+      dose_id: 70, order_id: 1, title: 'IVF Sample NS 500 ml', dose: '500 ml', route: 'IV', instructions: null, side: 'fluid', started_at: '2026-11-29 06:05', started_by: NURSE, rate: '100 ml/hr', rates: [],
+      ended_at: '2026-11-29 08:00', ended_by: NURSE, volume_ml: 500, intake_id: null, remarks: null, removable: true, end_removable: true, intake_addable: true,
+    }
+    const reading = { at: '2026-11-29 06:00', vital_id: 7, grbs: 286, grbs_mark: null, urine_sugar: null, urine_ketones: null, by: NURSE, insulin: [], removable: true }
+    const dmBlock = { since: { item_id: 3, title: 'Type 2 diabetes', since: '2018' }, home: [], conditions: [{ id: 3, title: 'Type 2 diabetes', since: '2018', names_diabetes: true }] }
+    get.mockImplementation((url: string) => {
+      if (url.endsWith('/chart/iv')) return Promise.resolve({ data: { rows: [ivRow], open: true, now: '2026-11-29 09:00' } })
+      if (url.endsWith('/chart/sugar')) return Promise.resolve({ data: { dm: dmBlock, rows: [reading], open: true, now: '2026-11-29 09:00' } })
+      return Promise.resolve({ data: url.endsWith('/chart/mar') ? chart.mar : chart })
+    })
+    render(
+      <MemoryRouter initialEntries={['/ipd/5?tab=charts&part=iv']}>
+        <IpdCharts admissionId={5} userId={9} canChart canOrder={false} canTelephone usualPart="medicines" caseDoctor={{ id: 2, name: 'Dr Sample Rao' }} />
+        <AskHost />
+      </MemoryRouter>,
+    )
+    const short: string[] = []
+    const check = (el: Element, name: string) => {
+      if (phoneMinHeight(el) < 44) short.push(`${name} (${phoneMinHeight(el)} px)`)
+    }
+    for (const b of within(await screen.findByRole('list', { name: 'Infusions' })).getAllByRole('button')) check(b, `${b.textContent} on the IV part`)
+    const ivLog = await screen.findByRole('table')
+    // A phone shows the log as cards.
+    ivLog.parentElement!.classList.add('as-cards')
+    const logButtons = within(ivLog).getAllByRole('button')
+    expect(logButtons.map((b) => b.textContent)).toEqual(['Add to intake…', 'Take back the end', 'Remove'])
+    for (const b of logButtons) check(b, `${b.textContent} in the IV log`)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sugar' }))
+    const roundForm = await screen.findByRole('form', { name: 'Sugar round' })
+    const formButtons = within(roundForm).getAllByRole('button')
+    expect(formButtons.length).toBeGreaterThan(15)
+    for (const b of formButtons) check(b, `${b.textContent} on the sugar round`)
+    const block = (await screen.findByText('From the health summary: diabetes and regular medicines')).closest('details')!
+    check(block.querySelector('summary')!, 'the health summary’s fold')
+    check(within(block).getByRole('button', { name: 'Not this one' }), 'Not this one')
+    const sugarLog = await screen.findByRole('table')
+    sugarLog.parentElement!.classList.add('as-cards')
+    check(within(sugarLog).getByRole('button', { name: 'Remove' }), 'Remove in the sugar log')
     expect(short).toEqual([])
   })
 })

@@ -237,6 +237,34 @@ class IpdSugarRoundTest extends TestCase
         $this->assertSame(2, AdmissionOrder::where('title', 'Inj Sample insulin')->count());
     }
 
+    public function test_a_dose_recorded_on_the_medicine_chart_holds_its_orders_first_too_insulin_or_any_medicine(): void
+    {
+        $scale = $this->scale();
+        $this->write(['title' => 'Inj Sample insulin', 'frequency' => 'SOS', 'prn' => true, 'slots' => [], 'dose_each_time' => true]);
+        $plain = $this->write(['title' => 'Inj Sample ceftriaxone 1 g', 'dose' => '1 g', 'route' => 'IV', 'frequency' => 'BD', 'slots' => ['06:00', '22:00'], 'prn' => false, 'stat' => false]);
+        $this->travelTo('2026-11-29 06:10');
+        foreach ([
+            [$scale, ['status' => 'given', 'slot' => '06:00', 'slot_on' => '2026-11-29', 'dose_given' => '6 units']],
+            [$plain, ['status' => 'given', 'slot' => '06:00', 'slot_on' => '2026-11-29']],
+            [$plain, ['status' => 'given', 'slot' => '06:00', 'slot_on' => '2026-11-29', 'confirm_repeat' => true]],
+        ] as [$order, $body]) {
+            $this->steps = [];
+            $this->recording = true;
+            $this->postJson("{$this->url}/orders/{$order}/doses", $body)->assertCreated();
+            $this->recording = false;
+            $step = collect($this->steps)->first(fn (array $s) => collect($s)->contains(fn (string $sql) => str_starts_with($sql, 'insert into "admission_doses"')));
+            $this->assertNotNull($step);
+            $this->assertMatchesRegularExpression(self::ORDER_HELD, $step[0], "The dose's step read something before holding the orders:\n".implode("\n", $step));
+        }
+        // The second dose of the same time was asked about first, holding the same rows: nothing was written then.
+        $this->steps = [];
+        $this->recording = true;
+        $this->postJson("{$this->url}/orders/{$plain}/doses", ['status' => 'given', 'slot' => '06:00', 'slot_on' => '2026-11-29'])->assertStatus(422)->assertJsonValidationErrors('confirm_repeat');
+        $this->recording = false;
+        $this->assertMatchesRegularExpression(self::ORDER_HELD, $this->steps[0][0]);
+        $this->assertSame(3, AdmissionDose::count());
+    }
+
     public function test_the_diabetic_chart_reads_each_reading_with_its_insulin_and_the_insulin_given_on_its_own_never_paired_by_time(): void
     {
         $this->travelTo('2026-11-28 20:00');
