@@ -26,11 +26,14 @@ use App\Support\AdmitAdvice;
 use App\Support\BedCharges;
 use App\Support\BillOnIpd;
 use App\Support\ConsentWording;
+use App\Support\DoseSlots;
 use App\Support\EarlierDay;
 use App\Support\PatientParticulars;
 use App\Support\PharmacyOnIpd;
 use App\Support\PhoneNotice;
 use App\Support\StayLabOrders;
+use App\Support\WardNursing;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -199,7 +202,7 @@ class IpdController extends Controller
         BedCharges::sweep();
         $term = trim((string) ($filters['q'] ?? ''));
 
-        return response()->json(
+        return response()->json($this->withFallRisk(
             Admission::query()
                 ->when($status !== 'all', fn ($q) => $q->where('status', $status))
                 // Patients still in a bed always show, whenever they came in.
@@ -216,7 +219,24 @@ class IpdController extends Controller
                 ->latest('admitted_at')->latest('id')
                 ->limit(300)
                 ->get()
-        );
+        ));
+    }
+
+    /**
+     * Each case's latest fall-risk score, for the High pill on the bed board and the list: one query of its own, guarded,
+     * so a database not given the scores yet loses only the pill, never the list.
+     *
+     * @param  EloquentCollection<int, Admission>  $cases
+     * @return EloquentCollection<int, Admission>
+     */
+    private function withFallRisk(EloquentCollection $cases): EloquentCollection
+    {
+        $risks = $cases->isEmpty() ? [] : DoseSlots::safely(fn () => WardNursing::latestScores($cases->pluck('id')->map(fn ($id) => (int) $id)->all()), null);
+        if ($risks !== null) {
+            $cases->each(fn (Admission $a) => $a->setAttribute('fall_risk', WardNursing::riskOut($risks[$a->id] ?? null)));
+        }
+
+        return $cases;
     }
 
     /** Whether each day's bed charge is added to the bill by the app, and since when. */
@@ -1148,6 +1168,12 @@ class IpdController extends Controller
         $admission->setRelation('deleted_charges', AdmissionCharge::onlyTrashed()->where('admission_id', $admission->id)->with('deleter:id,name')->orderByDesc('deleted_at')->get());
         // The admission papers, for those who may read a patient's documents; null for anyone else.
         $admission->setAttribute('papers', AdmissionPapers::state($admission, request()->user()));
+        // The stay's latest fall-risk score, for the header's High pill: a query of its own, guarded, so a database not
+        // given the scores yet loses only the pill, never the case or a money write's answer.
+        $risk = DoseSlots::safely(fn () => WardNursing::latestScores([(int) $admission->id]), null);
+        if ($risk !== null) {
+            $admission->setAttribute('fall_risk', WardNursing::riskOut($risk[$admission->id] ?? null));
+        }
         // Read into the papers above, and not sent a second time.
         $admission->unsetRelation('documents')->unsetRelation('papersPrinter')->unsetRelation('papersSigner');
 

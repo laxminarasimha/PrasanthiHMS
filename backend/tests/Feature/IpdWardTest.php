@@ -4,14 +4,19 @@ namespace Tests\Feature;
 
 use App\Models\Admission;
 use App\Models\AdmissionDose;
+use App\Models\AdmissionNote;
 use App\Models\AdmissionOrder;
+use App\Models\AdmissionScore;
+use App\Models\AdmissionVital;
 use App\Models\AuditLog;
 use App\Models\Bed;
 use App\Models\Patient;
 use App\Models\Setting;
 use App\Models\User;
+use App\Support\BedCharges;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
@@ -94,7 +99,8 @@ class IpdWardTest extends TestCase
         $this->assertSame([$one->id, $two->id, $ten->id, $none->id], array_column($ward['beds'], 'admission_id'));
 
         $bed = $ward['beds'][1];
-        $this->assertSame(['admission_id', 'ipd_no', 'admitted_at', 'bed', 'patient', 'doctor', 'stat', 'overdue', 'due', 'untimed', 'next', 'failed', 'to_confirm'], array_keys($bed));
+        // The nursing chart adds one key, the bed's nursing checks (vitals, fall risk, handover): changed on purpose.
+        $this->assertSame(['admission_id', 'ipd_no', 'admitted_at', 'bed', 'patient', 'doctor', 'stat', 'overdue', 'due', 'untimed', 'next', 'failed', 'to_confirm', 'nursing'], array_keys($bed));
         $this->assertSame(['ward' => 'General Ward', 'room' => null, 'bed_no' => '2'], $bed['bed']);
         $this->assertSame(['Sample Allergic', 'Penicillin'], [$bed['patient']['name'], $bed['patient']['allergies']]);
         $this->assertSame([$stat->id, 'STAT', 'due', '2026-11-30 09:10'], [$bed['stat'][0]['order_id'], $bed['stat'][0]['slot'], $bed['stat'][0]['state'], $bed['stat'][0]['chase_until']]);
@@ -121,12 +127,18 @@ class IpdWardTest extends TestCase
 
     public function test_the_ward_is_read_in_the_same_few_queries_however_many_beds_are_full(): void
     {
-        $fill = function (int $from, int $to) {
+        // Every bed, in both fills, holds every nursing fact the cards name someone for (A36): a round by one nurse and
+        // a partial one, a Morse by another, a handover given by one nurse and taken by another, a note changed after it
+        // was taken, a fall, an operation note and a bed move; and one bed of each fill is a reopened case.
+        $other = User::factory()->create(['role' => 'nurse', 'name' => 'Sample Nurse Two']);
+        $fill = function (int $from, int $to) use ($other) {
             for ($n = $from; $n <= $to; $n++) {
-                $stay = $this->stay(Bed::create(['ward' => 'General Ward', 'bed_no' => (string) $n, 'daily_charge' => 800]), "Sample Patient {$n}");
+                $bed = Bed::create(['ward' => 'General Ward', 'bed_no' => (string) $n, 'daily_charge' => 800]);
+                $stay = $this->stay($bed, "Sample Patient {$n}");
                 $order = $this->order($stay, ['frequency' => 'TDS', 'telephone_doctor_id' => $this->doctor->id]);
                 AdmissionDose::create(['admission_order_id' => $order->id, 'given_at' => '2026-11-29 06:05', 'status' => 'given', 'slot' => '06:00', 'slot_on' => '2026-11-29', 'given_by' => $this->nurse->id]);
                 AdmissionDose::create(['admission_order_id' => $order->id, 'given_at' => '2026-11-28 22:05', 'status' => 'held', 'remarks' => 'Asleep', 'slot' => '22:00', 'slot_on' => '2026-11-28', 'given_by' => $this->nurse->id]);
+                $this->nursingFacts($stay, $bed, $other, $n === $from);
             }
         };
         $queries = function () {
@@ -143,6 +155,87 @@ class IpdWardTest extends TestCase
         $fill(3, 8);
 
         $this->assertSame($few, $queries());
+    }
+
+    /** Every nursing fact on one bed: rounds, a score, handovers given, taken and changed, a fall, an operation, a move. */
+    private function nursingFacts(Admission $stay, Bed $bed, User $other, bool $reopened): void
+    {
+        // Entered when admitted, as on the ward (a stay entered later than its admission time is given its grace).
+        $stay->forceFill(['created_at' => '2026-11-28 08:00'])->save();
+        BedCharges::moveTo($stay, $bed->id, Carbon::parse('2026-11-28 08:00'), $this->nurse->id);
+        BedCharges::moveTo($stay, Bed::create(['ward' => 'ICU', 'bed_no' => 'I'.$bed->bed_no, 'daily_charge' => 2000])->id, Carbon::parse('2026-11-29 07:10'), $this->nurse->id);
+        AdmissionVital::create(['admission_id' => $stay->id, 'recorded_at' => '2026-11-29 06:00', 'temperature_f' => 98.6, 'pulse' => 80, 'resp_rate' => 18, 'recorded_by' => $this->nurse->id]);
+        AdmissionVital::create(['admission_id' => $stay->id, 'recorded_at' => '2026-11-29 08:30', 'bp_systolic' => 120, 'bp_diastolic' => 80, 'recorded_by' => $other->id]);
+        AdmissionScore::create(['admission_id' => $stay->id, 'scored_at' => '2026-11-28 09:00', 'items' => [], 'total' => 50, 'band' => 'high', 'occasion' => 'admission', 'scored_by' => $other->id]);
+        $note = fn (array $marks, array $more = []) => tap(AdmissionNote::create($more + ['admission_id' => $stay->id, 'kind' => 'nursing', 'noted_at' => '2026-11-29 07:40', 'body' => 'Sample handover words.', 'created_by' => $this->nurse->id]))
+            ->forceFill($marks)->save();
+        $taken = AdmissionNote::create(['admission_id' => $stay->id, 'kind' => 'nursing', 'noted_at' => '2026-11-29 07:45', 'body' => 'Sample taken words.', 'created_by' => $this->nurse->id]);
+        $taken->forceFill(['handover_for' => '2026-11-29 08:00', 'handover_kind' => 'shift', 'handover_at' => '2026-11-29 07:45', 'taken_by' => $other->id, 'taken_at' => '2026-11-29 08:05'])->save();
+        $taken->forceFill(['taken_mark' => $taken->fresh()->fingerprint()])->save();
+        $note(['handover_for' => '2026-11-29 08:00', 'handover_kind' => 'shift', 'handover_at' => '2026-11-29 07:50', 'taken_by' => $other->id, 'taken_at' => '2026-11-29 08:06', 'taken_mark' => 'changed since']);
+        $note(['fell_at' => '2026-11-29 02:40']);
+        AdmissionNote::create(['admission_id' => $stay->id, 'kind' => 'ot', 'noted_at' => '2026-11-28 11:00', 'body' => 'Sample operation.', 'created_by' => $this->doctor->id]);
+        if ($reopened) {
+            $stay->update(['reopened_at' => '2026-11-28 20:00']);
+        }
+    }
+
+    public function test_each_bed_carries_its_nursing_checks_from_the_reader_to_do_uses(): void
+    {
+        $bed = Bed::create(['ward' => 'General Ward', 'bed_no' => '4', 'daily_charge' => 800]);
+        $stay = $this->stay($bed, 'Sample Patient');
+        $other = User::factory()->create(['role' => 'nurse', 'name' => 'Sample Nurse Two']);
+        $this->nursingFacts($stay, $bed, $other, false);
+
+        Sanctum::actingAs($this->nurse);
+        $nursing = $this->getJson('/api/ipd/ward')->assertOk()->json('beds.0.nursing');
+        $this->assertSame(['vitals', 'fall_risk', 'handover', 'to_take', 'failed'], array_keys($nursing));
+        $this->assertSame(['vitals' => false, 'fall_risk' => false, 'handover' => false], $nursing['failed']);
+        // The 6 AM round had temperature, pulse and breathing rate; the 8:30 one only a BP.
+        $this->assertSame(['2026-11-29 06:00', 'Sample Nurse', '2026-11-29 10:00', '2026-11-29 11:00', '2026-11-29 14:00', ['temperature_f', 'pulse', 'resp_rate']], [
+            $nursing['vitals']['last_at'], $nursing['vitals']['by'], $nursing['vitals']['due_at'], $nursing['vitals']['late_from'], $nursing['vitals']['urgent_from'], $nursing['vitals']['missing'],
+        ]);
+        $this->assertSame(['at' => '2026-11-29 08:30', 'readings' => ['bp']], $nursing['vitals']['latest_partial']);
+        // Scored High yesterday at 9 AM; then an operation noted at 11 AM, a fall at 2:40 AM and a move to the ICU at
+        // 7:10 AM: due since the operation, pressing since the 8 PM handover after it, and the fall is the reason named.
+        $this->assertSame(['high', 50, '2026-11-28 09:00', 'Sample Nurse Two', 'fall', 'Due again: fell at 2:40 AM', '2026-11-28 11:00', '2026-11-28 20:00'], [
+            $nursing['fall_risk']['band'], $nursing['fall_risk']['total'], $nursing['fall_risk']['scored_at'], $nursing['fall_risk']['by'], $nursing['fall_risk']['occasion'], $nursing['fall_risk']['why'], $nursing['fall_risk']['due_from'], $nursing['fall_risk']['urgent_from'],
+        ]);
+        // The 8 AM handover's line is open: two notes given, one taken as it stands, one changed after it was taken.
+        $this->assertSame(['2026-11-29 08:00', '2026-11-29 07:00', '2026-11-29 10:00', '2026-11-29 08:00', '2026-11-29 19:00'], [
+            $nursing['handover']['for'], $nursing['handover']['opens_at'], $nursing['handover']['write_until'], $nursing['handover']['urgent_from'], $nursing['handover']['until'],
+        ]);
+        $this->assertSame([[false, 'Sample Nurse Two'], [true, 'Sample Nurse Two']], array_map(fn (array $n) => [$n['changed'], $n['taken_by']['name']], $nursing['handover']['written']));
+        // Taken is offered from half an hour before the handover, or from the marking when that is later.
+        $this->assertSame([['id' => $this->nurse->id, 'name' => 'Sample Nurse'], '2026-11-29 07:45', '2026-11-29 08:30', '2026-11-29 19:00'], [
+            $nursing['handover']['written'][0]['given_by'], $nursing['handover']['written'][0]['take_from'], $nursing['handover']['written'][0]['urgent_from'], $nursing['handover']['written'][0]['until'],
+        ]);
+        // Still to be taken: only the note changed after it was taken (by its taker, the screen decides).
+        $this->assertSame([true], array_column($nursing['to_take'], 'changed'));
+
+        // Outside every window: no handover, the notes still to take kept until 7 PM.
+        $this->travelTo('2026-11-29 13:00');
+        $nursing = $this->getJson('/api/ipd/ward')->assertOk()->json('beds.0.nursing');
+        $this->assertNull($nursing['handover']);
+        $this->assertCount(1, $nursing['to_take']);
+        $this->travelTo('2026-11-29 19:00');
+        $this->assertSame([], $this->getJson('/api/ipd/ward')->assertOk()->json('beds.0.nursing.to_take'));
+    }
+
+    public function test_a_nursing_fact_that_cannot_be_read_says_check_by_hand_and_the_ward_still_answers(): void
+    {
+        $stay = $this->stay(Bed::create(['ward' => 'General Ward', 'bed_no' => '5', 'daily_charge' => 800]), 'Sample Patient');
+        $this->order($stay, ['frequency' => 'BD']);
+        Exceptions::fake();
+        Schema::drop('admission_scores');
+
+        Sanctum::actingAs($this->nurse);
+        $bed = $this->getJson('/api/ipd/ward')->assertOk()->json('beds.0');
+        // The medicines still stand, and so do the vitals and the handover: only the fall risk is to be checked by hand.
+        $this->assertFalse($bed['failed']);
+        $this->assertSame(['vitals' => false, 'fall_risk' => true, 'handover' => false], $bed['nursing']['failed']);
+        $this->assertNull($bed['nursing']['fall_risk']['why']);
+        Exceptions::assertReported(QueryException::class);
     }
 
     public function test_the_ward_is_read_by_those_who_read_the_chart(): void

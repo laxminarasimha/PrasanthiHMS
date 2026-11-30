@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Enums\Role;
 use App\Models\Admission;
+use App\Models\AdmissionNote;
 use App\Models\AdmissionOrder;
 use App\Models\Appointment;
 use App\Models\Bed;
@@ -32,6 +33,7 @@ use App\Workforce\Models\Payslip;
 use App\Workforce\Support\Access;
 use App\Workforce\Support\Period;
 use App\Workforce\Support\Settings;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -69,6 +71,12 @@ class ToDoList
     private const MEDICINES_NOT_WORKED_OUT = 'The medicines could not be worked out: open the chart and check by hand.';
 
     /**
+     * The most rows each nursing line lists, pressing first: on a full ward the rest are on the Ward view, under that
+     * line's choice, where its "and N more" goes.
+     */
+    private const NURSING_LIST = 10;
+
+    /**
      * @return list<array{key: string, label: string, items: list<array<string, mixed>>}>
      */
     public static function for(User $user): array
@@ -100,18 +108,18 @@ class ToDoList
     /**
      * One kind of waiting work. `urgent` is for what should not wait until later in the day. `count` is how much is
      * waiting, which may be more than one thing to a row (the medicines of one patient, say); `more` is how many rows
-     * are left out of the list.
+     * are left out of the list. `limit` is how many rows are listed (LIST unless said).
      *
      * @param  iterable<array{text: string, detail: ?string, to: ?string}>  $rows
      * @return array<string, mixed>
      */
-    private static function item(string $key, string $label, string $help, string $to, iterable $rows, bool $urgent = false, ?int $count = null): array
+    private static function item(string $key, string $label, string $help, string $to, iterable $rows, bool $urgent = false, ?int $count = null, int $limit = self::LIST): array
     {
         $rows = collect($rows)->values();
 
         return [
             'key' => $key, 'label' => $label, 'help' => $help, 'to' => $to, 'urgent' => $urgent, 'count' => $count ?? $rows->count(),
-            'more' => max(0, $rows->count() - self::LIST), 'rows' => $rows->take(self::LIST)->all(),
+            'more' => max(0, $rows->count() - $limit), 'rows' => $rows->take($limit)->all(),
         ];
     }
 
@@ -420,8 +428,9 @@ class ToDoList
         $gone = Admission::where('discharged_at', '>=', today()->subDays(self::DAYS))->with($with)->latest('discharged_at')->get();
 
         $items = [
-            // First for those who give the ward's medicines: what the medicine chart says is due now.
-            ...($user->onWard() ? self::guarded(fn () => self::medicinesDue($admitted)) : []),
+            // First for those who give the ward's medicines: what the medicine chart says is due now, then the nursing
+            // checks (vitals, the handover, the fall risk).
+            ...($user->onWard() ? [...self::guarded(fn () => self::medicinesDue($admitted)), ...self::nursing($user, $admitted)] : []),
             self::item('advised', 'Advised admission, not admitted yet', 'A doctor advised admission at an OPD visit in the last '.AdmitAdvice::DAYS.' days. Admit the patient, or mark that they are not coming.', '/ipd',
                 AdmitAdvice::waiting()->map(fn ($c) => ['text' => self::who($c->patient), 'detail' => trim(($c->doctor?->name ?? 'Doctor').' · '.$c->admit_advised_at->format('j M').($c->admit_reason ? ' · '.$c->admit_reason : '')), 'to' => '/ipd']), true),
             // The two money lines open the case at its bill: those on the ward open a case at its chart.
@@ -496,7 +505,7 @@ class ToDoList
             if (! isset($ward[$a->id])) {
                 continue;
             }
-            [$detail, $listed, $pressing] = DoseSlots::safely(fn () => self::medicinesOf($ward[$a->id], $today), [self::MEDICINES_NOT_WORKED_OUT, 1, true]);
+            [$detail, $listed, $pressing] = DoseSlots::safely(fn () => self::medicinesOf($ward[$a->id], $today, $now), [self::MEDICINES_NOT_WORKED_OUT, 1, true]);
             if ($listed === 0) {
                 continue;
             }
@@ -522,19 +531,24 @@ class ToDoList
 
     /**
      * One patient's medicines on the line, in this order: STATs still within their 30 minutes, STATs not recorded
-     * after them, STATs held, times overdue, times due now; four of them, then how many more; then the medicines with
-     * no set times, which are never due themselves. Also how many are listed (a STAT held counts), and whether any of
-     * it presses: a time overdue, or a STAT not recorded.
+     * after them, STATs held, bottles of stopped orders still running, times overdue, bottles with no set times and no
+     * end recorded for a day, times due now; four of them, then how many more; then the medicines with no set times,
+     * which are never due themselves (a bottle of one running, by when it started). Also how many are listed (a STAT
+     * held counts), and whether any of it presses: a time overdue, a STAT not recorded, or a bottle to check.
+     *
+     * The bottles' fields (bottles_stopped on the bed, running_since and check_from on a medicine with no set times,
+     * open_bottle on a time) come from the IV chart's part of DoseSlots, and only when there is something to say.
      *
      * @param  array<string, mixed>  $bed  one stay from DoseSlots::ward()
      * @return array{0: string, 1: int, 2: bool}
      */
-    private static function medicinesOf(array $bed, string $today): array
+    private static function medicinesOf(array $bed, string $today, ?CarbonInterface $now = null): array
     {
         if ($bed['failed']) {
             return [self::MEDICINES_NOT_WORKED_OUT, 1, true];
         }
-        $said = ['stat_due' => [], 'stat_late' => [], 'stat_held' => [], 'overdue' => [], 'due' => []];
+        $now ??= now();
+        $said = ['stat_due' => [], 'stat_late' => [], 'stat_held' => [], 'stopped' => [], 'overdue' => [], 'unended' => [], 'due' => []];
         foreach ($bed['stat'] as $i) {
             if ($i['state'] === 'not_given') {
                 // The reason whole, as the Ward card says it.
@@ -545,8 +559,27 @@ class ToDoList
                 $said['stat_due'][] = 'STAT: '.$i['title'].self::besides($i, $today);
             }
         }
+        // A bottle still running on an order the doctor stopped: taken down and recorded Finished, then it goes.
+        foreach ($bed['bottles_stopped'] ?? [] as $b) {
+            $said['stopped'][] = 'Stopped '.WardNursing::saidAt(Carbon::parse($b['stopped_at']), $today).(filled($b['stopped_by'] ?? null) ? ' by '.$b['stopped_by'] : '')
+                .' while running (since '.self::momentAt($b['started_at'], $today).'): '.$b['title'].', take it down, then record Finished';
+        }
         foreach ($bed['overdue'] as $i) {
             $said['overdue'][] = 'Overdue since '.self::chartTimeAt($i['late_from'], $today).', nothing recorded: '.$i['title'].self::besides($i, $today);
+        }
+        $untimed = [];
+        $running = [];
+        foreach ($bed['untimed'] as $u) {
+            $since = $u['running_since'] ?? null;
+            $check = $u['check_from'] ?? null;
+            if (filled($since) && filled($check) && $now->format('Y-m-d H:i') >= $check) {
+                // A bottle with no set times recorded as running for a day: asked about, as an overdue time is.
+                $said['unended'][] = 'No end recorded since '.self::momentAt($since, $today).' ('.(int) floor(Carbon::parse($since)->diffInMinutes($now) / 60).' h): '.$u['title'].', check it';
+            } elseif (filled($since)) {
+                $running[] = 'Running since '.self::momentAt($since, $today).': '.$u['title'];
+            } else {
+                $untimed[] = $u['title'];
+            }
         }
         foreach ($bed['due'] as $i) {
             $said['due'][] = 'Due '.self::chartTimeAt($i['at'], $today).': '.$i['title'].self::besides($i, $today);
@@ -555,18 +588,19 @@ class ToDoList
         if ($items === []) {
             return ['', 0, false];
         }
-        $untimed = array_column($bed['untimed'], 'title');
 
         return [
-            implode(' · ', array_slice($items, 0, 4)).(count($items) > 4 ? ' and '.(count($items) - 4).' more' : '').($untimed !== [] ? ' · Times not set: '.self::names($untimed) : ''),
+            implode(' · ', array_slice($items, 0, 4)).(count($items) > 4 ? ' and '.(count($items) - 4).' more' : '')
+                .($running !== [] ? ' · '.implode(' · ', $running) : '').($untimed !== [] ? ' · Times not set: '.self::names($untimed) : ''),
             count($items),
-            $said['stat_due'] !== [] || $said['stat_late'] !== [] || $said['overdue'] !== [],
+            $said['stat_due'] !== [] || $said['stat_late'] !== [] || $said['stopped'] !== [] || $said['overdue'] !== [] || $said['unended'] !== [],
         ];
     }
 
     /**
      * What is said after a medicine on the line: the same medicine given under another of its orders near this time,
-     * and a course whose last day has gone by while the order still runs.
+     * a course whose last day has gone by while the order still runs, and an earlier bottle of the order still
+     * recorded as running.
      *
      * @param  array<string, mixed>  $item  one medicine from DoseSlots::ward()
      */
@@ -574,9 +608,231 @@ class ToDoList
     {
         $other = $item['other_order_dose'] ?? null;
         $ended = $item['course_ended_on'] ?? null;
+        $open = $item['open_bottle'] ?? null;
 
         return (is_array($other) ? ' (given '.self::momentAt($other['at'], $today).' under another order, check first)' : '')
-            .($ended ? ' (course ended '.Carbon::parse($ended)->format('j M').', ask the doctor)' : '');
+            .($ended ? ' (course ended '.Carbon::parse($ended)->format('j M').', ask the doctor)' : '')
+            .(is_array($open) ? ' ('.self::bottleOf($open['at'], $today).' is still recorded as running: check it)' : '');
+    }
+
+    /** "the 9:00 AM bottle"; "the bottle started yesterday 9:00 PM" when it was not started today. */
+    private static function bottleOf(string $at, string $today): string
+    {
+        return Carbon::parse($at)->toDateString() === $today ? 'the '.self::momentAt($at, $today).' bottle' : 'the bottle started '.self::momentAt($at, $today);
+    }
+
+    // ---- The nursing checks ----
+
+    /**
+     * For those who give the ward's medicines, the nursing checks, from the reader the Ward view uses too
+     * (WardNursing), so the two never disagree: vitals not recorded, the handover notes to write and to take, and the
+     * fall risk to assess. Each line lists at most NURSING_LIST rows, pressing first, then in bed order; its "and N
+     * more" goes to the Ward view showing that line's beds. Inside a handover's window the two handover lines come
+     * first. A patient whose facts could not be worked out is listed on each line to be checked by hand, never left
+     * out; when nothing could be read at all, each line says so once.
+     *
+     * @param  EloquentCollection<int, Admission>  $admitted
+     * @return list<array<string, mixed>>
+     */
+    private static function nursing(User $user, EloquentCollection $admitted): array
+    {
+        $now = now();
+        $settings = NursingTimes::settings();
+        $read = DoseSlots::safely(fn () => WardNursing::read($admitted->loadMissing('bed:id,ward,bed_no,room'), $now, $settings), null);
+        $current = NursingTimes::current($now, $settings);
+        $hours = (int) $settings['vitals_hours'];
+        $times = WardNursing::listed(array_map(fn (string $t) => self::chartTimeAt(today()->toDateString().' '.$t, today()->toDateString()), (array) $settings['handover_times']));
+        $lines = [
+            'vitals' => self::nursingLine('vitals_due', 'Vitals not recorded in '.$hours.' hour'.($hours === 1 ? '' : 's'),
+                'Temperature, pulse and breathing rate, taken together in one round, are due every '.$hours.' hour'.($hours === 1 ? '' : 's').'; a BP or SpO₂ check alone does not count. A patient is listed an hour after they fell due, and presses at '.(2 * $hours).' hours. Record the round on the TPR and I/O chart.',
+                'vitals', $read, fn () => self::vitalsRows($admitted, $read, $now)),
+            'write' => self::nursingLine('handover_write', 'Handover notes to write',
+                "Before each handover ({$times}), the nurse going off duty writes a nursing note for each patient, marked as the handover. Listed from an hour before the handover; presses from its time.",
+                // Outside every window nothing is written for a handover: no rows, nor any "check by hand".
+                'handover', $current === null ? ['beds' => []] : $read, fn () => $current === null ? [] : self::writeRows($user, $admitted, $read, $now)),
+            'take' => self::nursingLine('handover_take', 'Handover notes to take',
+                'Handover notes given for your patients: read each and press Taken on it (never your own). Presses '.(int) $settings['handover_take_urgent_minutes'].' minutes after the handover.',
+                'handover', $read, fn () => self::takeRows($user, $admitted, $read, $now, $settings)),
+            'fall' => self::nursingLine('fall_risk', 'Fall risk to assess',
+                'The Morse fall-risk score: at admission, every day, and again after a bed move, a fall or an operation, or when a case is reopened. Score it on the chart’s Fall risk part.',
+                'fall_risk', $read, fn () => self::fallRows($admitted, $read, $now)),
+        ];
+        $order = $current !== null ? ['write', 'take', 'vitals', 'fall'] : ['vitals', 'write', 'take', 'fall'];
+
+        return array_map(fn (string $key) => $lines[$key], $order);
+    }
+
+    /**
+     * One nursing line. Its rows come from `$rows`, in a guard of its own: should they fail, or should nothing have
+     * been read at all, the line says once that the checks could not be worked out, pressing, never nothing.
+     *
+     * @param  array<string, mixed>|null  $read  WardNursing::read(), null when it failed whole
+     * @param  callable(): list<array<string, mixed>>  $rows
+     * @return array<string, mixed>
+     */
+    private static function nursingLine(string $key, string $label, string $help, string $show, ?array $read, callable $rows): array
+    {
+        $to = "/ipd?view=ward&show={$show}";
+        $unknown = [['pressing' => true, 'order' => [0], 'row' => ['text' => 'The admitted patients', 'detail' => WardNursing::NOT_WORKED_OUT, 'to' => $to]]];
+        $listed = $read === null ? $unknown : DoseSlots::safely(function () use ($rows) {
+            $all = $rows();
+            usort($all, fn (array $x, array $y) => $x['order'] <=> $y['order']);
+
+            return $all;
+        }, $unknown);
+
+        return self::item($key, $label, $help, $to, array_column($listed, 'row'), in_array(true, array_column($listed, 'pressing'), true), null, self::NURSING_LIST);
+    }
+
+    /**
+     * Vitals not recorded: listed an hour after they fell due, pressing from twice the hours.
+     *
+     * @param  EloquentCollection<int, Admission>  $admitted
+     * @param  array<string, mixed>  $read
+     * @return list<array<string, mixed>>
+     */
+    private static function vitalsRows(EloquentCollection $admitted, array $read, CarbonInterface $now): array
+    {
+        $at = $now->format('Y-m-d H:i');
+        $rows = [];
+        foreach ($admitted->values() as $place => $a) {
+            $facts = $read['beds'][$a->id] ?? null;
+            if ($facts === null) {
+                continue;
+            }
+            $to = "/ipd/{$a->id}?tab=charts&part=vitals";
+            if ($facts['failed']['vitals']) {
+                $rows[] = self::stayRow($a, $place, WardNursing::NOT_WORKED_OUT, $to, true);
+            } elseif ($at >= $facts['vitals']['late_from']) {
+                $rows[] = self::stayRow($a, $place, WardNursing::vitalsWords($facts['vitals'], $a->admitted_at?->format('Y-m-d H:i'), $now->toDateString()), $to, $at >= $facts['vitals']['urgent_from']);
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * The fall risk to assess: listed from when it fell due, pressing after a fall at once, otherwise from the first
+     * handover the shift should have scored it by. Each opens the score's window.
+     *
+     * @param  EloquentCollection<int, Admission>  $admitted
+     * @param  array<string, mixed>  $read
+     * @return list<array<string, mixed>>
+     */
+    private static function fallRows(EloquentCollection $admitted, array $read, CarbonInterface $now): array
+    {
+        $at = $now->format('Y-m-d H:i');
+        $rows = [];
+        foreach ($admitted->values() as $place => $a) {
+            $facts = $read['beds'][$a->id] ?? null;
+            if ($facts === null) {
+                continue;
+            }
+            $to = "/ipd/{$a->id}?tab=charts&part=morse&assess=1";
+            $risk = $facts['fall_risk'];
+            if ($facts['failed']['fall_risk']) {
+                $rows[] = self::stayRow($a, $place, WardNursing::NOT_WORKED_OUT, $to, true);
+            } elseif ($risk['due_from'] !== null && $at >= $risk['due_from']) {
+                $rows[] = self::stayRow($a, $place, (string) $risk['why'], $to, $risk['urgent_from'] !== null && $at >= $risk['urgent_from']);
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * The handover notes to write, inside a handover's window: each patient with no note marked for it, once the stay
+     * has been entered half an hour; pressing from the handover's time. A nurse who has taken any note for this
+     * handover is the one coming on duty, and is not asked to write.
+     *
+     * @param  EloquentCollection<int, Admission>  $admitted
+     * @param  array<string, mixed>  $read
+     * @return list<array<string, mixed>>
+     */
+    private static function writeRows(User $user, EloquentCollection $admitted, array $read, CarbonInterface $now): array
+    {
+        $at = $now->format('Y-m-d H:i');
+        $rows = [];
+        foreach ($admitted->values() as $place => $a) {
+            $facts = $read['beds'][$a->id] ?? null;
+            if ($facts === null) {
+                continue;
+            }
+            $to = "/ipd/{$a->id}?tab=notes&write=handover";
+            $h = $facts['handover'];
+            if ($facts['failed']['handover']) {
+                $rows[] = self::stayRow($a, $place, WardNursing::NOT_WORKED_OUT, $to, true);
+            } elseif ($h !== null && $h['written'] === [] && $at >= $h['opens_at'] && $at < $h['write_until'] && ! in_array((int) $user->id, $read['took'][$h['for']] ?? [], true)) {
+                $rows[] = self::stayRow($a, $place, 'For the '.self::chartTimeAt($h['for'], $now->toDateString()).' handover', $to, $at >= $h['urgent_from']);
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * The handover notes to take: one row for each note this login may take now (NursingTimes::toTake(), the Taken
+     * button's own rule: never its author, until the next handover's line opens, and again after a change only for its
+     * taker), from the handover's time; pressing from half an hour after it. A nurse who gave any note for a handover
+     * is the one going off duty, and is not asked to take that handover's notes.
+     *
+     * @param  EloquentCollection<int, Admission>  $admitted
+     * @param  array<string, mixed>  $read
+     * @param  array<string, mixed>  $settings
+     * @return list<array<string, mixed>>
+     */
+    private static function takeRows(User $user, EloquentCollection $admitted, array $read, CarbonInterface $now, array $settings): array
+    {
+        $at = $now->format('Y-m-d H:i');
+        $today = $now->toDateString();
+        $rows = [];
+        foreach ($admitted->values() as $place => $a) {
+            $facts = $read['beds'][$a->id] ?? null;
+            if ($facts === null) {
+                continue;
+            }
+            if ($facts['failed']['handover']) {
+                $rows[] = self::stayRow($a, $place, WardNursing::NOT_WORKED_OUT, "/ipd/{$a->id}?tab=notes", true);
+
+                continue;
+            }
+            foreach ($facts['to_take'] as $n) {
+                $note = $read['notes']->get($n['id']);
+                if (! $note instanceof AdmissionNote || $at < $n['for'] || ! NursingTimes::toTake($note, $user, $now, $settings)) {
+                    continue;
+                }
+                if ($n['kind'] === 'shift' && in_array((int) $user->id, $read['gave'][$n['for']] ?? [], true)) {
+                    continue;
+                }
+                $given = 'given by '.($n['given_by']['name'] ?? 'someone');
+                $detail = match (true) {
+                    $n['changed'] => 'Changed after you took it '.WardNursing::saidAt(Carbon::parse((string) $n['taken_at']), $today).': read it again',
+                    $n['kind'] === 'other' => 'Handover '.WardNursing::saidAt(Carbon::parse($n['for']), $today).' · '.$given,
+                    $n['kind'] === 'move' => 'Handover for a bed move '.WardNursing::saidAt(Carbon::parse($n['for']), $today).' · '.$given,
+                    default => 'For the '.self::chartTimeAt($n['for'], $today).' handover · '.$given.' '.WardNursing::saidAt(Carbon::parse($n['given_at']), $today),
+                };
+                $rows[] = self::stayRow($a, $place, $detail, "/ipd/{$a->id}?tab=notes&note={$n['id']}", $at >= $n['urgent_from']);
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * One patient's row of a nursing line, with what puts it in order: anything pressing first; then as the bed board
+     * lists them (ward, then bed number; no bed yet, last), as the medicines line does.
+     *
+     * @return array{order: list<mixed>, pressing: bool, row: array{text: string, detail: string, to: string}}
+     */
+    private static function stayRow(Admission $a, int $place, string $detail, string $to, bool $pressing): array
+    {
+        $bed = $a->bed;
+
+        return [
+            'order' => [$pressing ? 0 : 1, $bed ? 0 : 1, $bed ? mb_strtolower((string) $bed->ward) : '', $bed ? strlen((string) $bed->bed_no) : 0, $bed ? (string) $bed->bed_no : '', $place],
+            'pressing' => $pressing,
+            'row' => ['text' => ($bed ? Bed::label($bed->ward, $bed->room, $bed->bed_no) : 'No bed yet').' · '.self::who($a->patient), 'detail' => $detail, 'to' => $to],
+        ];
     }
 
     /**
