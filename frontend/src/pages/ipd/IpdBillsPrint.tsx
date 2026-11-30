@@ -9,6 +9,7 @@ import {
   choiceParams,
   count,
   fitScale,
+  issuedOn,
   pharmacyBills,
   readChoice,
   round2,
@@ -72,7 +73,11 @@ export function IpdBillsPrint() {
   const choice = readChoice(params, pharmacy, kinds)
   const choose = (next: BillChoice) => setParams(choiceParams(next, pharmacy, kinds), { replace: true })
   const has = (part: BillPart) => choice.parts.indexOf(part) !== -1
-  const issued = today()
+  const issuedDay = issuedOn(choice.issued, a.admitted_at, today())
+  const issued = issuedDay.day
+  // Today is said by leaving the day out of the address.
+  const issueOn = (day: string) => choose({ ...choice, issued: day && day !== today() ? day : null })
+  const leftOn = a.discharged_at ? a.discharged_at.slice(0, 10) : null
 
   // The bills ticked, in the order they print.
   const sheets: Sheet[] = []
@@ -188,6 +193,24 @@ export function IpdBillsPrint() {
           label="Every charge, one long list"
           note="Every charge with its date, the medicines under each pharmacy bill, payments and what is due: the bill as it printed before."
         />
+        <div className="bill-issued">
+          <label htmlFor="bill-issued">
+            <strong>Issued on</strong>
+          </label>
+          <input id="bill-issued" type="date" value={issued} min={a.admitted_at.slice(0, 10)} max={today()} onChange={(e) => issueOn(e.target.value)} />
+          {leftOn && leftOn !== issued && (
+            <button type="button" className="link" onClick={() => issueOn(leftOn)}>
+              Day of discharge, {longDate(leftOn)}
+            </button>
+          )}
+          {issued !== today() && (
+            <button type="button" className="link" onClick={() => issueOn(today())}>
+              Today
+            </button>
+          )}
+          <small className="muted">The day printed as Issued on the final bill and the break-up. An earlier day is for bills handed over after the patient has gone.</small>
+          {!issuedDay.ok && <small className="form-error">That day is not between the admission and today, so today is printed.</small>}
+        </div>
         <p className="muted small">{sheets.length === 0 ? 'Tick what to print.' : sheets.length === 1 ? 'One bill to print.' : `${count(sheets.length, 'bill')} to print, each on a new page.`}</p>
       </div>
       <PaperBar paper={paper} />

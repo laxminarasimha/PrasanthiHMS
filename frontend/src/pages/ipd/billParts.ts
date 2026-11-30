@@ -242,19 +242,43 @@ export function stayDays(admittedAt: string, dischargedAt: string | null, now = 
 
 export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
-/** What is ticked to print: the parts, the pharmacy bills and the kinds chosen, and whether each kind has a page of its own. */
+/**
+ * What is ticked to print: the parts, the pharmacy bills and the kinds chosen, whether each kind has a page of its own,
+ * and the day printed as Issued when it is not today (YYYY-MM-DD, as asked: see issuedOn).
+ */
 export type BillChoice = {
   parts: BillPart[]
   sales: number[]
   kinds: string[]
   apart: boolean
+  issued: string | null
+}
+
+/** A day written as YYYY-MM-DD that is a real day of the calendar (read as UTC, so the hospital's own time zone cannot shift it). */
+function isDay(day: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false
+  const at = new Date(`${day}T00:00:00Z`)
+  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === day
+}
+
+/**
+ * The day printed as Issued on the final bill and the break-up of services: today, or an earlier day chosen for bills
+ * handed over after the patient has gone (the owner, 2026-11-30: "some times we give those bills a few days later the
+ * patient got discharged . so i also want an option to change the date of issued on . to previous dates"). Never before
+ * the day of admission and never after today: a day outside that is not taken (`ok` false), and today is printed.
+ * Nothing is saved; it is the print's own choice, like the ticks.
+ */
+export function issuedOn(asked: string | null, admittedAt: string, todayIs: string): { day: string; ok: boolean } {
+  if (!asked) return { day: todayIs, ok: true }
+  const ok = isDay(asked) && asked >= admittedAt.slice(0, 10) && asked <= todayIs
+  return { day: ok ? asked : todayIs, ok }
 }
 
 /**
  * The choice kept in the page's address, so a reload or a second print keeps it: `show` names the parts (the final bill
  * on one page alone when nothing is said: the owner's "single page summary"), `sale` and `kind` each pharmacy bill and
- * kind when only some are ticked (none said: all of them), `apart` a page for each kind. A part with nothing to print
- * is left out.
+ * kind when only some are ticked (none said: all of them), `apart` a page for each kind, `issued` the day printed as
+ * Issued when it is not today. A part with nothing to print is left out.
  */
 export function readChoice(params: URLSearchParams, pharmacy: PharmacyBill[], kinds: ServiceKind[]): BillChoice {
   const said = params.get('show')
@@ -277,6 +301,7 @@ export function readChoice(params: URLSearchParams, pharmacy: PharmacyBill[], ki
     sales: parts.indexOf('pharmacy') === -1 ? [] : pickedSales.length > 0 ? sales.filter((id) => pickedSales.indexOf(id) !== -1) : sales,
     kinds: parts.indexOf('services') === -1 ? [] : pickedKinds.length > 0 ? keys.filter((key) => pickedKinds.indexOf(key) !== -1) : keys,
     apart: params.get('apart') === '1',
+    issued: /^\d{4}-\d{2}-\d{2}$/.test(params.get('issued') ?? '') ? params.get('issued') : null,
   }
 }
 
@@ -287,6 +312,7 @@ export function choiceParams(choice: BillChoice, pharmacy: PharmacyBill[], kinds
   if (choice.parts.indexOf('pharmacy') !== -1 && choice.sales.length < pharmacy.length) for (const id of choice.sales) params.append('sale', String(id))
   if (choice.parts.indexOf('services') !== -1 && choice.kinds.length < kinds.length) for (const key of choice.kinds) params.append('kind', key)
   if (choice.apart) params.set('apart', '1')
+  if (choice.issued) params.set('issued', choice.issued)
   return params
 }
 

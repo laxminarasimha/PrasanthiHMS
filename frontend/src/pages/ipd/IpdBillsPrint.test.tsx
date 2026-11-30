@@ -3,7 +3,7 @@ import { useEffect, type ReactElement } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Admission, AdmissionCharge } from '../../types'
-import { BED_KIND, choiceParams, fitScale, kindOf, OTHER_KIND, pharmacyBills, readChoice, serviceKinds, stayDays, summaryLines, tickOne, tickPart, type PharmacyBillFacts } from './billParts'
+import { BED_KIND, choiceParams, fitScale, issuedOn, kindOf, OTHER_KIND, pharmacyBills, readChoice, serviceKinds, stayDays, summaryLines, tickOne, tickPart, type PharmacyBillFacts } from './billParts'
 import { IpdBillsPrint } from './IpdBillsPrint'
 import { IpdPrint } from './IpdPrint'
 
@@ -275,10 +275,14 @@ describe('the parts of an inpatient bill', () => {
     const pharmacy = pharmacyBills(charges(), facts())
     const kinds = serviceKinds(charges())
     const read = (query: string) => readChoice(new URLSearchParams(query), pharmacy, kinds)
-    expect(read('')).toEqual({ parts: ['summary'], sales: [], kinds: [], apart: false })
-    expect(read('show=pharmacy,summary&sale=45&sale=99')).toEqual({ parts: ['summary', 'pharmacy'], sales: [45], kinds: [], apart: false })
+    expect(read('')).toEqual({ parts: ['summary'], sales: [], kinds: [], apart: false, issued: null })
+    expect(read('show=pharmacy,summary&sale=45&sale=99')).toEqual({ parts: ['summary', 'pharmacy'], sales: [45], kinds: [], apart: false, issued: null })
     expect(read('show=services&apart=1').kinds).toEqual(kinds.map((k) => k.key))
-    expect(read('show=')).toEqual({ parts: [], sales: [], kinds: [], apart: false })
+    expect(read('show=')).toEqual({ parts: [], sales: [], kinds: [], apart: false, issued: null })
+    // The day printed as Issued, when it is not today: kept as asked, a day in any other form left out.
+    expect(read('issued=2026-11-25').issued).toBe('2026-11-25')
+    expect(read('issued=25-11-2026').issued).toBeNull()
+    expect(choiceParams({ ...read('issued=2026-11-25'), parts: ['summary', 'pharmacy'], sales: [45] }, pharmacy, kinds).toString()).toBe('show=summary%2Cpharmacy&sale=45&issued=2026-11-25')
     expect(readChoice(new URLSearchParams('show=whole,pharmacy,services'), [], []).parts).toEqual(['whole'])
 
     // Ticking a part ticks all of it; unticking its last bill unticks it; all ticked again is said as the part alone.
@@ -295,6 +299,17 @@ describe('the parts of an inpatient bill', () => {
     expect(choiceParams({ ...choice, apart: true }, pharmacy, kinds).toString()).toBe('show=summary%2Cservices&apart=1')
     // The long list prints last, after the bills given apart.
     expect(tickPart(choice, 'whole', true, pharmacy, kinds).parts).toEqual(['summary', 'services', 'whole'])
+  })
+
+  it('prints as Issued today, or an earlier day of the stay chosen for bills handed over later; never before the admission or after today', () => {
+    const at = (asked: string | null) => issuedOn(asked, '2026-11-24 09:00', '2026-11-30')
+    expect(at(null)).toEqual({ day: '2026-11-30', ok: true })
+    expect(at('2026-11-26')).toEqual({ day: '2026-11-26', ok: true })
+    expect(at('2026-11-24')).toEqual({ day: '2026-11-24', ok: true })
+    // Before the admission, after today, or no such day: today is printed, and the page says so.
+    expect(at('2026-11-23')).toEqual({ day: '2026-11-30', ok: false })
+    expect(at('2026-12-01')).toEqual({ day: '2026-11-30', ok: false })
+    expect(at('2026-02-31')).toEqual({ day: '2026-11-30', ok: false })
   })
 
   it('counts days of stay as the bed is charged: 24 hours from admission, part of a day whole', () => {
@@ -521,6 +536,44 @@ describe('the inpatient bills print', () => {
     expect(root.querySelector('.bills-bar')?.textContent).toContain('Tick what to print.')
     expect(window.print).not.toHaveBeenCalled()
     expect(post).not.toHaveBeenCalled()
+  })
+
+  it('prints an earlier day as Issued on the final bill and the break-up, kept in the address as the ticks change', async () => {
+    answers['/ipd/admissions/5?pharmacy_bills=1'] = { ...admission({ status: 'discharged', discharged_at: '2026-11-25 11:00' }), pharmacy_bills: facts() }
+    const root = await open('/ipd/5/print?show=summary,services')
+    const issuedFact = () => [...sheets(root)[0].querySelectorAll('.final-meta dt')].find((dt) => dt.textContent === 'Issued')?.nextElementSibling?.textContent
+    const day = root.querySelector<HTMLInputElement>('#bill-issued') as HTMLInputElement
+    const button = (words: string) => [...root.querySelectorAll<HTMLButtonElement>('.bill-issued button')].find((b) => b.textContent?.indexOf(words) === 0)
+    // Today unless chosen, no earlier than the admission.
+    expect(issuedFact()).toBe('26 Nov 2026')
+    expect([day.value, day.min, day.max]).toEqual(['2026-11-26', '2026-11-24', '2026-11-26'])
+    expect(button('Today')).toBeUndefined()
+
+    // The bills are handed over a day after the patient left: the day of discharge is one click.
+    fireEvent.click(button('Day of discharge') as HTMLButtonElement)
+    await settle()
+    expect(address).toBe('/ipd/5/print?show=summary%2Cservices&issued=2026-11-25')
+    expect(issuedFact()).toBe('25 Nov 2026')
+    expect(sheets(root)[1].querySelector('.receipt-meta')?.textContent).toContain('Issued: 25 Nov 2026')
+    expect(button('Day of discharge')).toBeUndefined()
+
+    // Any other day of the stay can be typed; ticking another bill keeps it; Today puts it back.
+    fireEvent.change(day, { target: { value: '2026-11-24' } })
+    await settle()
+    await click(tick(root, 'Pharmacy bills'))
+    expect(address).toBe('/ipd/5/print?show=summary%2Cservices%2Cpharmacy&issued=2026-11-24')
+    expect(issuedFact()).toBe('24 Nov 2026')
+    fireEvent.click(button('Today') as HTMLButtonElement)
+    await settle()
+    expect(address).toBe('/ipd/5/print?show=summary%2Cservices%2Cpharmacy')
+    expect(issuedFact()).toBe('26 Nov 2026')
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('prints today as Issued, and says so, when the day in the address is not a day of the stay', async () => {
+    const root = await open('/ipd/5/print?issued=2026-11-20')
+    expect([...sheets(root)[0].querySelectorAll('.final-meta dt')].find((dt) => dt.textContent === 'Issued')?.nextElementSibling?.textContent).toBe('26 Nov 2026')
+    expect(root.querySelector('.bill-issued .form-error')?.textContent).toBe('That day is not between the admission and today, so today is printed.')
   })
 
   it('gives a stay with no pharmacy bills nothing to tick for them, and prints a pharmacy bill whose record did not come from its lines', async () => {
