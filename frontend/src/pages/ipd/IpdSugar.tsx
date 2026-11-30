@@ -11,18 +11,19 @@ import { useSendOnce } from '../../sendOnce'
 import { useUnsaved } from '../../unsaved'
 import { inputValue, serverMs, serverStamp, stamp, whenAt } from './chartClock'
 import { DoseWindow, type BottleStep } from './DoseWindow'
-import { isInfusion, logTime, openBottles, rateNow } from './ivRows'
+import { logTime, openBottles } from './ivRows'
 import { orderLine, serverDay, type BedsideChart, type DoseTarget, type Sent } from './marGrid'
-import { URINE_KETONES, URINE_SUGAR, type ChartPartProps, type SugarMark, type SugarRow, type SugarSheet, type UrineKetones, type UrineSugar } from './nursingTypes'
+import { URINE_KETONES, URINE_SUGAR, type ChartPartProps, type SugarMark, type SugarRow, type SugarRunning, type SugarSheet, type UrineKetones, type UrineSugar } from './nursingTypes'
 import {
   BLANK_SUGAR,
   draftLine,
   dripLine,
+  dripsNow,
   enteredLine,
   fromSummary,
   GROUP_WORDS,
   insulinLine,
-  latestSugar,
+  newestSugar,
   offeredInsulin,
   readingLine,
   sugarBody,
@@ -59,7 +60,7 @@ type Opened = { target: DoseTarget; bottle?: BottleStep; withReading: boolean }
  * them, labelled and read live; and the log of every reading with its insulin. The system never works out an insulin
  * dose: nothing typed here fills an amount, and no scale is offered but the doctor's own note, shown as written.
  */
-export function IpdSugar({ chart, url, offset, write, send, quiet, fromLink }: ChartPartProps) {
+export function IpdSugar({ chart, url, offset, write, send, reload, quiet, fromLink }: ChartPartProps) {
   const [deviceNow, setDeviceNow] = useState(0)
   const [draft, setDraft] = useState<SugarDraft>(BLANK_SUGAR)
   const [when, setWhen] = useState<'now' | 'at'>('now')
@@ -215,11 +216,29 @@ export function IpdSugar({ chart, url, offset, write, send, quiet, fromLink }: C
     }
   }
 
+  /**
+   * A drip's own step (its rate, or Finished). A bottle the log shows and the chart does not hold yet (started on another
+   * screen since the chart was read) is first read with the whole chart, so the window finds it.
+   */
+  const openDrip = async (d: SugarRunning, step: 'rate' | 'finish') => {
+    if (busy !== null) return
+    if (!chart.orders.some((o) => o.id === d.order_id && openBottles(o).some((b) => b.id === d.dose_id))) {
+      setBusy(`drip-${d.dose_id}`)
+      try {
+        await reload()
+      } finally {
+        setBusy(null)
+      }
+    }
+    setOpened({ target: { kind: 'start', orderId: d.order_id }, bottle: { doseId: d.dose_id, step }, withReading: false })
+  }
+
   // ---- What is shown ----
 
-  const latest = latestSugar(chart.vitals)
+  // The latest sugar and the drips, from the chart and the log's look together: whichever is newer (A13).
+  const latest = newestSugar(chart.vitals, sheet?.rows ?? null)
   // The insulin drips running (orders marked insulin and given as an infusion), at the rate the nurse last set.
-  const drips = chart.orders.filter((o) => o.insulin === true && isInfusion(o)).flatMap((o) => openBottles(o).map((b) => ({ o, b })))
+  const drips = dripsNow(chart, sheet)
   const offered = offeredInsulin(chart.orders)
   const groups = (['insulin', 'not_marked'] as const).map((g) => ({ g, orders: offered.filter((o) => o.group === g) })).filter((x) => x.orders.length > 0)
   const others = offered.filter((o) => o.group === 'other')
@@ -264,15 +283,15 @@ export function IpdSugar({ chart, url, offset, write, send, quiet, fromLink }: C
             <span className="muted">Not recorded yet</span>
           )}
         </p>
-        {drips.map(({ o, b }) => (
-          <div key={b.id} className="sugar-drip">
+        {drips.map((d) => (
+          <div key={d.dose_id} className="sugar-drip">
             <p>
-              <strong>{dripLine({ dose_id: b.id, title: o.title, rate: rateNow(b), since: b.rates && b.rates.length > 0 ? b.rates[b.rates.length - 1].changed_at : b.given_at, by: b.rates && b.rates.length > 0 ? b.rates[b.rates.length - 1].changer : b.giver }, today)}</strong>
-              <small className="block muted">{o.title}: its rate in ml/hr, never turned into units.</small>
+              <strong>{dripLine(d, today)}</strong>
+              <small className="block muted">{d.title}: its rate in ml/hr, never turned into units.</small>
             </p>
             {write && (
               <div className="mar-actions">
-                <button type="button" className="btn" onClick={() => setOpened({ target: { kind: 'start', orderId: o.id }, bottle: { doseId: b.id, step: 'rate' }, withReading: false })}>
+                <button type="button" className="btn" disabled={busy !== null} onClick={() => void openDrip(d, 'rate')}>
                   Change the drip’s rate…
                 </button>
               </div>

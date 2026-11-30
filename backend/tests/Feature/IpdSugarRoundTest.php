@@ -344,6 +344,43 @@ class IpdSugarRoundTest extends TestCase
         $this->assertNotContains($drip, collect($sheet['rows'])->flatMap(fn (array $r) => array_column($r['insulin'], 'order_id'))->all());
     }
 
+    public function test_the_diabetic_chart_sends_each_insulin_drip_running_now_with_its_rate_and_its_orders_stop(): void
+    {
+        $this->travelTo('2026-11-28 20:00');
+        $drip = $this->write(['title' => 'Inj Sample insulin drip', 'dose' => '50 units in 50 ml', 'frequency' => 'continuous', 'slots' => [], 'prn' => false, 'stat' => false, 'infusion' => 'drug', 'insulin' => true]);
+        // Not insulin drips: a bottle of fluid, and a medicine run in that is not marked insulin.
+        $saline = $this->write(['title' => 'IVF Sample NS 500 ml', 'dose' => '500 ml', 'route' => 'IV', 'frequency' => 'continuous', 'slots' => [], 'prn' => false, 'stat' => false, 'infusion' => 'fluid']);
+        $other = $this->write(['title' => 'Inj Sample pantoprazole drip', 'dose' => '80 mg in 50 ml', 'route' => 'IV', 'frequency' => 'continuous', 'slots' => [], 'prn' => false, 'stat' => false, 'infusion' => 'drug', 'insulin' => false]);
+        $this->assertSame([], $this->getJson("{$this->url}/sugar")->assertOk()->json('running'));
+
+        $this->travelTo('2026-11-28 22:00');
+        foreach ([[$drip, '5 ml/hr'], [$saline, '100 ml/hr'], [$other, '10 ml/hr']] as [$order, $rate]) {
+            $this->postJson("{$this->url}/orders/{$order}/doses", ['status' => 'given', 'rate' => $rate])->assertCreated();
+        }
+        $bottle = (int) AdmissionDose::where('admission_order_id', $drip)->value('id');
+        $running = fn () => $this->getJson("{$this->url}/sugar")->assertOk()->json('running');
+        $this->assertSame([['dose_id' => $bottle, 'order_id' => $drip, 'title' => 'Inj Sample insulin drip', 'rate' => '5 ml/hr', 'since' => '2026-11-28 22:00', 'by' => ['id' => $this->nurse->id, 'name' => 'Sample Nurse A'], 'started_at' => '2026-11-28 22:00', 'stopped_at' => null, 'stopped_by' => null]], $running());
+
+        // Its rate changed by another nurse: the rate it runs at now, since when, and who set it.
+        $nurseB = User::factory()->create(['role' => 'nurse', 'name' => 'Sample Nurse B']);
+        $this->travelTo('2026-11-29 00:30');
+        Sanctum::actingAs($nurseB);
+        $this->postJson("{$this->url}/doses/{$bottle}/rate", ['rate' => '3 ml/hr'])->assertOk();
+        Sanctum::actingAs($this->nurse);
+        $now = $running()[0];
+        $this->assertSame(['3 ml/hr', '2026-11-29 00:30', 'Sample Nurse B', '2026-11-28 22:00'], [$now['rate'], $now['since'], $now['by']['name'], $now['started_at']]);
+
+        // The doctor stops the order while the bottle runs: said, with who stopped it, until it is recorded as finished.
+        $this->travelTo('2026-11-29 03:10');
+        Sanctum::actingAs($this->doctor);
+        $this->postJson("{$this->url}/orders/{$drip}/stop")->assertOk();
+        Sanctum::actingAs($this->nurse);
+        $this->assertSame(['2026-11-29 03:10', ['id' => $this->doctor->id, 'name' => 'Dr Sample Doctor']], [$running()[0]['stopped_at'], $running()[0]['stopped_by']]);
+        $this->travelTo('2026-11-29 03:30');
+        $this->postJson("{$this->url}/doses/{$bottle}/end")->assertOk();
+        $this->assertSame([], $running());
+    }
+
     public function test_a_medicine_recorded_under_another_medicine_is_never_said_to_be_decided_at_each_time(): void
     {
         $this->travelTo('2026-11-28 20:00');

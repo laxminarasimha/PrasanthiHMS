@@ -7,7 +7,7 @@ import { serverMs, serverStamp } from './chartClock'
 import { IpdCharts } from './IpdCharts'
 import type { BedsideChart, ChartDose, ChartOrder, ChartVital } from './marGrid'
 import type { Mar, MarCell, MarOrder } from './marTypes'
-import type { DmBlock, SugarRow, SugarSheet } from './nursingTypes'
+import type { DmBlock, SugarRow, SugarRunning, SugarSheet } from './nursingTypes'
 
 const get = vi.fn()
 const post = vi.fn()
@@ -27,6 +27,7 @@ afterEach(() => {
   put.mockReset()
   del.mockReset()
   vi.restoreAllMocks()
+  delete (document as Partial<Document> & { visibilityState?: unknown }).visibilityState
 })
 
 // ---- A made-up diabetic patient's chart, in the server's shape, on the server's clock ----
@@ -34,6 +35,7 @@ afterEach(() => {
 const URL = '/ipd/admissions/5/chart'
 const SUGAR = `${URL}/sugar`
 const A = { id: 9, name: 'Sample Nurse A' }
+const B = { id: 10, name: 'Sample Nurse B' }
 const DR = { id: 2, name: 'Dr Sample Rao' }
 const SCALE = 'Sample scale: 151-200 4 units, 201-250 6 units, above 250 8 units'
 const plus = (stamp: string, minutes: number) => serverStamp(serverMs(stamp) + minutes * 60000)
@@ -146,6 +148,13 @@ const dm = (over: Partial<DmBlock> = {}): DmBlock => ({
   ...over,
 })
 const sheet = (rows: SugarRow[] = [], block: DmBlock | null = dm()): SugarSheet => ({ dm: block, rows, open: true, now: '2026-11-29 06:00' })
+/** The drip's bottle 80 running now, as the log's answer sends it. */
+const running = (over: Partial<SugarRunning> = {}): SugarRunning => ({ dose_id: 80, order_id: 6, title: 'Inj Sample insulin drip', rate: '5 ml/hr', since: '2026-11-28 22:00', by: A, started_at: '2026-11-28 22:00', stopped_at: null, stopped_by: null, ...over })
+/** The page shown again: the log's look. */
+const look = () => {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+  document.dispatchEvent(new Event('visibilitychange'))
+}
 
 const serve = (chart: BedsideChart, sugar: SugarSheet | (() => Promise<{ data: SugarSheet }>)) =>
   get.mockImplementation((url: string) => {
@@ -379,6 +388,42 @@ describe('the diabetic part around the round', () => {
     post.mockResolvedValue({ data: chartOf() })
     fireEvent.click(inDialog('Record the new rate'))
     await waitFor(() => expect(post).toHaveBeenCalledWith(`${URL}/doses/80/rate`, { rate: '3 ml/hr' }))
+  })
+
+  it('shows a HI recorded on another screen as the latest sugar as soon as the log’s look brings it (W2, A13)', async () => {
+    const tenPm: SugarRow = { at: '2026-11-28 22:00', vital_id: 2, grbs: 180, grbs_mark: null, urine_sugar: null, urine_ketones: null, by: A, insulin: [], removable: false }
+    const hi: SugarRow = { at: '2026-11-29 03:00', vital_id: 3, grbs: null, grbs_mark: 'HI', urine_sugar: null, urine_ketones: null, by: B, insulin: [], removable: false }
+    let answer = sheet([tenPm])
+    show(chartOf(mar('2026-11-29 06:00'), [vital({ id: 2, recorded_at: '2026-11-28 22:00', blood_sugar: 180 })]), () => Promise.resolve({ data: answer }))
+    expect(await within(await screen.findByLabelText('Latest sugar')).findByText('180 mg/dL')).toBeTruthy()
+    answer = { ...sheet([hi, tenPm]), now: '2026-11-29 06:02' }
+    look()
+    const latest = await within(screen.getByLabelText('Latest sugar')).findByText('HI (meter)')
+    expect(latest.className).toBe('due')
+    expect(within(screen.getByLabelText('Latest sugar')).queryByText('180 mg/dL')).toBeNull()
+  })
+
+  it('draws a drip from the log’s look once it is as new as the chart: a rate changed on another screen shows (W2)', async () => {
+    let answer: SugarSheet = { ...sheet(), running: [running()] }
+    show(chartOf(), () => Promise.resolve({ data: answer }))
+    expect(await screen.findByText('Insulin infusion running · 5 ml/hr since yesterday 10:00 PM, Sample Nurse A')).toBeTruthy()
+    answer = { ...sheet(), now: '2026-11-29 06:02', running: [running({ rate: '2 ml/hr', since: '2026-11-29 05:50', by: B })] }
+    look()
+    expect(await screen.findByText('Insulin infusion running · 2 ml/hr since 5:50 AM, Sample Nurse B')).toBeTruthy()
+    expect(screen.queryByText(/5 ml\/hr since yesterday/)).toBeNull()
+  })
+
+  it('reads the chart before opening a drip the log shows and the chart does not hold yet, so its window finds it (W2)', async () => {
+    const without = chartOf()
+    without.orders = without.orders.map((o) => (o.id === 6 ? { ...o, doses: [] } : o))
+    show(without, { ...sheet(), now: '2026-11-29 06:02', running: [running()] })
+    const change = await screen.findByRole('button', { name: 'Change the drip’s rate…' })
+    // The bottle was started on another screen: the chart read now holds it.
+    serve(chartOf(), { ...sheet(), now: '2026-11-29 06:02', running: [running()] })
+    get.mockClear()
+    fireEvent.click(change)
+    await waitFor(() => expect(get).toHaveBeenCalledWith(URL, { shownOnScreen: true }))
+    expect(await within(await screen.findByRole('dialog')).findByLabelText(/New rate/)).toBeTruthy()
   })
 
   it('chooses the diabetes with Use, a pointer read live, nothing chosen for the nurse, and lets it go', async () => {

@@ -1,8 +1,9 @@
 import { clock } from '../../format'
 import { shortDate, whenAt } from './chartClock'
-import type { ChartOrder, ChartVital } from './marGrid'
+import { isInfusion, openBottles, rateNow } from './ivRows'
+import type { BedsideChart, ChartOrder, ChartVital } from './marGrid'
 import type { MarOrder } from './marTypes'
-import type { SugarBody, SugarDrip, SugarInsulin, SugarMark, SugarRow, UrineKetones, UrineSugar } from './nursingTypes'
+import type { SugarBody, SugarDrip, SugarInsulin, SugarMark, SugarRow, SugarRunning, SugarSheet, UrineKetones, UrineSugar } from './nursingTypes'
 
 /**
  * The diabetic chart laid out for the screen: the sugar round's form as it is sent, the insulin orders offered for it,
@@ -78,6 +79,46 @@ export function latestSugar(vitals: ChartVital[]): { at: string; grbs: number | 
     if (!best || v.recorded_at > best.recorded_at || (v.recorded_at === best.recorded_at && v.id > best.id)) best = v
   }
   return best ? { at: best.recorded_at, grbs: best.blood_sugar_mark ? null : best.blood_sugar, mark: best.blood_sugar_mark ?? null } : null
+}
+
+/**
+ * The latest sugar of the chart's readings and the log's together, by its time and then the later entry: the newer of
+ * the two, so a HI or LO recorded on another screen shows as the latest once the log's look brings it (A13).
+ */
+export function newestSugar(vitals: ChartVital[], rows: SugarRow[] | null | undefined): { at: string; grbs: number | null; mark: SugarMark | null } | null {
+  const readings = [
+    ...vitals.map((v) => ({ at: v.recorded_at, id: v.id, grbs: v.blood_sugar, mark: v.blood_sugar_mark ?? null })),
+    ...(rows ?? []).map((r) => ({ at: r.at, id: r.vital_id ?? 0, grbs: r.grbs, mark: r.grbs_mark })),
+  ]
+  let best: (typeof readings)[number] | null = null
+  for (const r of readings) {
+    if (r.grbs === null && !r.mark) continue
+    if (!best || r.at > best.at || (r.at === best.at && r.id > best.id)) best = r
+  }
+  return best ? { at: best.at, grbs: best.mark ? null : best.grbs, mark: best.mark } : null
+}
+
+/** The insulin drips running, from the chart's own orders and doses: each open bottle at its rate now, as the log sends them. */
+export function runningFromChart(orders: ChartOrder[]): SugarRunning[] {
+  return orders
+    .filter((o) => o.insulin === true && isInfusion(o))
+    .flatMap((o) =>
+      openBottles(o).map((b) => {
+        const last = b.rates && b.rates.length > 0 ? b.rates[b.rates.length - 1] : null
+        return { dose_id: b.id, order_id: o.id, title: o.title, rate: rateNow(b), since: last ? last.changed_at : b.given_at, by: last ? last.changer : b.giver, started_at: b.given_at, stopped_at: o.stopped_at, stopped_by: o.stopper }
+      }),
+    )
+}
+
+/**
+ * The insulin drips the Diabetic part shows: the log's, once its answer is at least as new as the chart's (by the
+ * server's clock each carries), so a rate changed or an order stopped on another screen shows with the log's look; the
+ * chart's until then, and with a server that does not send them.
+ */
+export function dripsNow(chart: Pick<BedsideChart, 'orders' | 'now' | 'mar'>, sheet: Pick<SugarSheet, 'running' | 'now'> | null): SugarRunning[] {
+  const chartAt = chart.now ?? chart.mar?.now ?? null
+  if (sheet && sheet.running && (chartAt === null || sheet.now >= chartAt)) return sheet.running
+  return runningFromChart(chart.orders)
 }
 
 /** How the sugar round offers an order for the insulin given with it. */

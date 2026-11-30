@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import type { ChartOrder, ChartVital } from './marGrid'
+import type { BedsideChart, ChartOrder, ChartVital } from './marGrid'
 import type { SugarInsulin, SugarRow } from './nursingTypes'
 import {
   BLANK_SUGAR,
   draftLine,
   dripLine,
+  dripsNow,
   enteredLine,
   fromSummary,
   GROUP_WORDS,
@@ -12,10 +13,12 @@ import {
   insulinLine,
   latestSugar,
   mayBeNotNeeded,
+  newestSugar,
   NOT_NEEDED,
   offeredInsulin,
   readingLine,
   reasonFrom,
+  runningFromChart,
   sugarBody,
   sugarDays,
   sugarOut,
@@ -126,6 +129,18 @@ describe('the latest sugar and the red marks', () => {
     expect(latestSugar([vital({ id: 5, blood_sugar: 90 }), vital({ id: 6, blood_sugar: 95 })])?.grbs).toBe(95)
   })
 
+  it('takes the newer of the chart’s readings and the log’s, by time and then the later entry (W2)', () => {
+    const chart = [vital({ id: 2, recorded_at: '2026-11-28 22:00', blood_sugar: 180 })]
+    // A HI recorded on another screen, brought by the log's look.
+    expect(newestSugar(chart, [sugarRow({ at: '2026-11-29 03:00', vital_id: 3, grbs: null, grbs_mark: 'HI' }), sugarRow({ at: '2026-11-28 22:00', vital_id: 2, grbs: 180 })])).toEqual({ at: '2026-11-29 03:00', grbs: null, mark: 'HI' })
+    // A reading the chart holds that the log's older answer does not.
+    expect(newestSugar([vital({ id: 4, recorded_at: '2026-11-29 06:00', blood_sugar: 95 }), ...chart], [sugarRow({ at: '2026-11-28 22:00', vital_id: 2, grbs: 180 })])).toEqual({ at: '2026-11-29 06:00', grbs: 95, mark: null })
+    // The same minute: the later entry, wherever it was read; a dose's own row and a urine check are no sugar.
+    expect(newestSugar([vital({ id: 5, recorded_at: '2026-11-29 06:00', blood_sugar: 90 })], [sugarRow({ at: '2026-11-29 06:00', vital_id: 6, grbs: 96 })])?.grbs).toBe(96)
+    expect(newestSugar([], [sugarRow({ at: '2026-11-29 07:00', vital_id: null, grbs: null, insulin: [insulin()] }), sugarRow({ at: '2026-11-29 06:30', vital_id: 7, grbs: null, urine_sugar: '++' })])).toBeNull()
+    expect(newestSugar(chart, null)).toEqual({ at: '2026-11-28 22:00', grbs: 180, mark: null })
+  })
+
   it('shows red below 70, above 250, and a meter’s HI or LO always', () => {
     expect([sugarOut(69), sugarOut(70), sugarOut(250), sugarOut(251), sugarOut(null), sugarOut(null, 'LO'), sugarOut(120, 'HI')]).toEqual([true, false, false, true, false, true, true])
   })
@@ -189,6 +204,29 @@ describe('the diabetic log', () => {
     expect(insulinLine(insulin({ dose_given: null, dose: '10 units', remarks: 'GRBS 286 mg/dL' }), '2026-11-29')).toBe('Inj Sample insulin · 10 units · SC · GRBS 286 mg/dL · Sample Nurse A 6:10 AM')
     expect(insulinLine(insulin({ status: 'held', remarks: NOT_NEEDED, dose_given: null }), '2026-11-29')).toBe('Inj Sample insulin · Not given: Not needed (sugar in range) · Sample Nurse A 6:10 AM')
     expect(insulinLine(insulin({ status: 'refused', remarks: 'Patient refused', given_by: null, at: '2026-11-28 22:00' }), '2026-11-29')).toBe('Inj Sample insulin · Refused: Patient refused · yesterday 10:00 PM')
+  })
+
+  it('draws the drips running from the log once its answer is as new as the chart’s, else from the chart (W2)', () => {
+    const B = { id: 10, name: 'Sample Nurse B' }
+    const bottle = { id: 80, given_at: '2026-11-28 22:00', status: 'given' as const, remarks: null, giver: A, given_by: 9, created_at: '2026-11-28T16:30:00Z', rate: '5 ml/hr', ended_at: null }
+    const drip = order({ id: 6, title: 'Inj Sample insulin drip', infusion: 'drug', insulin: true, doses: [bottle, { ...bottle, id: 79, ended_at: '2026-11-28 21:50' }] })
+    const saline = order({ id: 7, title: 'IVF Sample NS 500 ml', infusion: 'fluid', doses: [{ ...bottle, id: 81 }] })
+    const fromChart = { dose_id: 80, order_id: 6, title: 'Inj Sample insulin drip', rate: '5 ml/hr', since: '2026-11-28 22:00', by: A, started_at: '2026-11-28 22:00', stopped_at: null, stopped_by: null }
+    expect(runningFromChart([drip, saline])).toEqual([fromChart])
+    // Its rate changed, and its order stopped: the rate now, since when and who set it; who stopped it.
+    const changed = order({ ...drip, stopped_at: '2026-11-29 03:10', stopper: { id: 2, name: 'Dr Sample Rao' }, doses: [{ ...bottle, rates: [{ id: 1, admission_dose_id: 80, changed_at: '2026-11-29 00:30', rate: '3 ml/hr', changed_by: 10, changer: B }] }] })
+    expect(runningFromChart([changed])).toEqual([{ ...fromChart, rate: '3 ml/hr', since: '2026-11-29 00:30', by: B, stopped_at: '2026-11-29 03:10', stopped_by: { id: 2, name: 'Dr Sample Rao' } }])
+
+    const logs = [{ ...fromChart, rate: '2 ml/hr', since: '2026-11-29 05:50', by: B }]
+    const chart = { orders: [drip], now: '2026-11-29 06:00', mar: null }
+    expect(dripsNow(chart, { now: '2026-11-29 06:00', running: logs })).toEqual(logs)
+    expect(dripsNow(chart, { now: '2026-11-29 06:02', running: [] })).toEqual([])
+    // The chart answered a write since the log was read; a server a release behind sends none; no log yet.
+    expect(dripsNow(chart, { now: '2026-11-29 05:58', running: logs })).toEqual([fromChart])
+    expect(dripsNow(chart, { now: '2026-11-29 06:02' })).toEqual([fromChart])
+    expect(dripsNow(chart, null)).toEqual([fromChart])
+    // With no time on the chart's answer but the medicine chart's.
+    expect(dripsNow({ orders: [drip], mar: { now: '2026-11-29 06:05' } as BedsideChart['mar'] }, { now: '2026-11-29 06:02', running: logs })).toEqual([fromChart])
   })
 
   it('reads a drip running at a reading from the bottle, its rate never turned into units (A14)', () => {

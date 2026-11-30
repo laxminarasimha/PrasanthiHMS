@@ -303,6 +303,13 @@ export type SugarInsulin = {
 /** An insulin drip running at a reading's time: "Insulin infusion running · 5 ml/hr since 10:00 PM, Sample Nurse A". */
 export type SugarDrip = { dose_id: number; title: string; rate: string | null; since: string; by: Who }
 
+/**
+ * A bottle of an insulin drip (an order given as an infusion and marked insulin) running now: the rate it runs at now
+ * (its last change, else the rate it was started at), since when and who set it, when it was started, and, when its
+ * order was stopped while it runs, when and by whom ("take it down").
+ */
+export type SugarRunning = SugarDrip & { order_id: number; started_at: string; stopped_at: string | null; stopped_by: Who }
+
 export type SugarRow = {
   at: string
   vital_id: number | null
@@ -335,6 +342,8 @@ export type SugarSheet = {
   /** Null: this login may not read the health summary. */
   dm: DmBlock | null
   rows: SugarRow[]
+  /** The insulin drips running now, read with the rows (a server one release behind sends none). */
+  running?: SugarRunning[]
   open: boolean
   now: string
 }
