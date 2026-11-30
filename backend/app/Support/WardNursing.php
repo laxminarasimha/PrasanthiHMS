@@ -241,14 +241,14 @@ final class WardNursing
         foreach (AdmissionVital::ROUND_NEEDS as $column) {
             $full->whereNotNull("{$t}.{$column}");
         }
-        $fullAt = $full->groupBy("{$t}.admission_id")->selectRaw("{$t}.admission_id as stay, MAX({$t}.recorded_at) as at")->pluck('at', 'stay')->all();
+        $fullAt = $full->groupBy("{$t}.admission_id")->selectRaw("{$t}.admission_id as stay, MAX({$t}.recorded_at) as latest")->pluck('latest', 'stay')->all();
         $tprAt = AdmissionVital::query()->whereIn("{$t}.admission_id", $ids)
             ->where(function (Builder $q) use ($t) {
                 foreach (AdmissionVital::TPR_READINGS as $column) {
                     $q->orWhereNotNull("{$t}.{$column}");
                 }
             })
-            ->groupBy("{$t}.admission_id")->selectRaw("{$t}.admission_id as stay, MAX({$t}.recorded_at) as at")->pluck('at', 'stay')->all();
+            ->groupBy("{$t}.admission_id")->selectRaw("{$t}.admission_id as stay, MAX({$t}.recorded_at) as latest")->pluck('latest', 'stay')->all();
         $times = array_values(array_unique(array_map('strval', [...array_values($fullAt), ...array_values($tprAt)])));
         $rows = $times === [] ? collect() : AdmissionVital::query()->whereIn("{$t}.admission_id", $ids)->whereIn("{$t}.recorded_at", $times)->orderBy("{$t}.id")
             ->get(array_map(fn (string $c) => "{$t}.{$c}", ['id', 'admission_id', 'recorded_at', 'recorded_by', ...AdmissionVital::TPR_READINGS]));
