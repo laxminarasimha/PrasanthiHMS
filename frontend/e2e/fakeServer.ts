@@ -33,7 +33,10 @@ const appointments = [
     id: 11, scheduled_at: `${TODAY} 10:00`, duration_minutes: 15, status: 'ongoing', token_no: 1, arrived_at: `${TODAY} 09:52`, notes: null, booked_via: null,
     patient: people[0], doctor: doctors[0], service: { id: 1, name: 'Consultation' },
     consultation: { id: 21, completed_at: null, tests_advised: null, follow_up_on: null, refer_to: null, medicines_count: 0 },
-    bills: [{ id: 31, bill_no: 'B000031', kind: 'appointment', total: 500, paid: 500, due: 0, moved_to_ipd: null, lab_order: null }],
+    bills: [
+      { id: 31, bill_no: 'B000031', kind: 'appointment', total: 500, paid: 500, due: 0, moved_to_ipd: null, lab_order: null },
+      { id: 33, bill_no: 'B000033', kind: 'lab', total: 900, paid: 0, due: 900, moved_to_ipd: null, lab_order: { id: 41, order_no: 'L000041', items: [{ id: 51 }, { id: 52 }, { id: 53 }] } },
+    ],
   },
   {
     id: 12, scheduled_at: `${TODAY} 10:15`, duration_minutes: 15, status: 'arrived', token_no: 2, arrived_at: `${TODAY} 10:05`, notes: null, booked_via: 'app',
@@ -81,7 +84,43 @@ const stock = Array.from({ length: 24 }, (_, i) => {
   }
 })
 
+// One patient's day and past, as the patient's window reads them (the same for whoever is opened).
+const dayBills = {
+  date: TODAY, patient: people[0], total: 1400, paid: 500, due: 900,
+  bills: [
+    { id: 31, bill_no: 'B000031', kind: 'appointment', order_no: null, lab_order_id: null, created_at: `${TODAY} 09:55`, appointment_id: 11, doctor: 'Dr Sample Rao', subtotal: 500, discount: 0, tax: 0, total: 500, paid: 500, due: 0, moved_to_ipd: 0, cancelled_at: null, cancel_reason: null, items: [{ id: 1, description: 'Consultation', quantity: 1, unit_price: 500, discount: 0, amount: 500 }], payments: [{ type: 'payment', mode: 'cash', amount: 500 }], tests: [] },
+    {
+      id: 33, bill_no: 'B000033', kind: 'lab', order_no: 'L000041', lab_order_id: 41, created_at: `${TODAY} 10:10`, appointment_id: 11, doctor: 'Dr Sample Rao', subtotal: 900, discount: 0, tax: 0, total: 900, paid: 0, due: 900, moved_to_ipd: 0, cancelled_at: null, cancel_reason: null,
+      items: [{ id: 2, description: 'Complete Blood Picture', quantity: 1, unit_price: 300, discount: 0, amount: 300 }, { id: 3, description: 'Fasting Blood Sugar', quantity: 1, unit_price: 300, discount: 0, amount: 300 }, { id: 4, description: 'Thyroid Profile (T3, T4, TSH)', quantity: 1, unit_price: 300, discount: 0, amount: 300 }],
+      payments: [],
+      tests: [{ id: 51, name: 'Complete Blood Picture', stage: 'approved', price: 300 }, { id: 52, name: 'Fasting Blood Sugar', stage: 'collected', price: 300 }, { id: 53, name: 'Thyroid Profile (T3, T4, TSH)', stage: 'booked', price: 300 }],
+    },
+  ],
+}
+const overview = {
+  patient: { ...people[0], date_of_birth: '1970-06-01', dob_estimated: true, mobile_alt: null, email: null, blood_group: 'B+', preferred_language: null, address: '12 Sample Street', city: 'Sample Town', pincode: '500001', care_of: null, allergies: 'Penicillin' },
+  outstanding: 900, deposit_balance: 0, deposits: [],
+  visits: [
+    { id: 11, scheduled_at: `${TODAY} 10:00`, status: 'ongoing', booked_via: null, doctor: doctors[0], service: { name: 'Consultation' }, consultation: { id: 21, diagnosis: null, completed_at: null } },
+    { id: 9, scheduled_at: '2026-11-02 11:15', status: 'reviewed', booked_via: null, doctor: doctors[0], service: { name: 'Consultation' }, consultation: { id: 19, diagnosis: 'Sample viral fever', completed_at: '2026-11-02 11:40' } },
+  ],
+  bills: [
+    { id: 33, bill_no: 'B000033', kind: 'lab', total: 900, paid: 0, due: 900, moved_to_ipd: null, created_at: '2026-11-30T04:40:00.000000Z', cancelled_at: null, lab_order: { order_no: 'L000041' } },
+    { id: 31, bill_no: 'B000031', kind: 'appointment', total: 500, paid: 500, due: 0, moved_to_ipd: null, created_at: '2026-11-30T04:25:00.000000Z', cancelled_at: null, lab_order: null },
+    { id: 20, bill_no: 'B000020', kind: 'appointment', total: 500, paid: 500, due: 0, moved_to_ipd: null, created_at: '2026-11-02T05:45:00.000000Z', cancelled_at: null, lab_order: null },
+  ],
+  lab_orders: [{ id: 41, order_no: 'L000041', status: 'partial', ordered_at: `${TODAY} 10:10`, items: [{ id: 51, test_name: 'Complete Blood Picture' }, { id: 52, test_name: 'Fasting Blood Sugar' }, { id: 53, test_name: 'Thyroid Profile (T3, T4, TSH)' }] }],
+  pharmacy_bills: [], admissions: [], attachments: [],
+}
+const received = [
+  { id: 71, at: `${TODAY} 09:56`, bill_id: 31, bill_no: 'B000031', kind: 'appointment', type: 'payment', mode: 'cash', amount: 500, reference: null, received_by: 'Sample Desk' },
+  { id: 60, at: '2026-11-02 11:16', bill_id: 20, bill_no: 'B000020', kind: 'appointment', type: 'payment', mode: 'upi', amount: 500, reference: 'UPI 1234', received_by: 'Sample Desk' },
+]
+
 const answers: Record<string, unknown> = {
+  '/api/front-desk/day-bills': dayBills,
+  '/api/front-desk/payments': received,
+  '/api/patients/1/overview': overview,
   '/api/me': user,
   '/api/doctors': doctors,
   '/api/appointments': { data: appointments, counts: { ongoing: 1, arrived: 1, booked: 1 } },

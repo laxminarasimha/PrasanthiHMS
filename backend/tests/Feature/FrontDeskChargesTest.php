@@ -159,8 +159,21 @@ class FrontDeskChargesTest extends TestCase
             ->assertJsonPath('paid', 1300)->assertJsonPath('due', 0)->assertJsonPath('bills.1.payments.0.mode', 'upi');
         $this->getJson("/api/front-desk/day-bills?patient_id={$patient->id}&date=".now()->subDays(3)->toDateString())->assertOk()->assertJsonCount(1, 'bills');
 
+        // A lab bill says which tests it is for and how far the lab has got; a services bill has none.
+        $this->assertSame([[], 'CBP', 'booked', 350], [$day['bills'][0]['tests'], $day['bills'][1]['tests'][0]['name'], $day['bills'][1]['tests'][0]['stage'], $day['bills'][1]['tests'][0]['price']]);
+        $this->assertNotNull($day['bills'][1]['lab_order_id']);
+        // The day list counts a visit's lab tests from the same order.
+        $this->getJson('/api/appointments?date='.now()->toDateString())->assertOk()->assertJsonCount(1, 'data.0.bills.1.lab_order.items');
+
+        // What has been received from the patient, newest first: one line for each bill the payment was shared over.
+        $this->getJson("/api/front-desk/payments?patient_id={$patient->id}")->assertOk()->assertJsonCount(3)
+            ->assertJsonPath('0.type', 'payment')->assertJsonPath('0.mode', 'upi')->assertJsonPath('0.kind', 'lab')
+            ->assertJsonPath('2.amount', 600)->assertJsonPath('2.bill_no', $day['bills'][0]['bill_no']);
+        $this->getJson("/api/front-desk/payments?patient_id={$other->id}")->assertOk()->assertJsonCount(0);
+
         Sanctum::actingAs(User::factory()->create(['role' => 'pharmacist']));
         $this->getJson("/api/front-desk/day-bills?patient_id={$patient->id}")->assertForbidden();
+        $this->getJson("/api/front-desk/payments?patient_id={$patient->id}")->assertForbidden();
     }
 
     public function test_the_lab_takes_one_payment_for_several_lab_bills_but_not_for_other_bills(): void

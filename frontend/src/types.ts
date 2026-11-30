@@ -174,7 +174,7 @@ export type Appointment = {
   service: { id: number; name: string } | null
   /** What the doctor decided, once the visit pad has been saved. */
   consultation?: { id: number; completed_at: string | null; tests_advised: string | null; follow_up_on: string | null; refer_to: string | null; admit_advised_at?: string | null; admit_reason?: string | null; medicines_count: number } | null
-  bills: { id: number; bill_no: string; kind: BillKind; total: number; paid: number; due: number; moved_to_ipd: number | null; lab_order: { id: number; order_no: string } | null }[]
+  bills: { id: number; bill_no: string; kind: BillKind; total: number; paid: number; due: number; moved_to_ipd: number | null; lab_order: { id: number; order_no: string; /** One entry for each test on the order, sent so the day list can count them. */ items?: { id: number }[] } | null }[]
 }
 
 /** Someone advised to come back whose date has passed without a visit. */

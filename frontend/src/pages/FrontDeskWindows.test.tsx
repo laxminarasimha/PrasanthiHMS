@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { today } from '../format'
@@ -38,6 +38,46 @@ afterEach(() => {
 })
 
 const where = () => screen.getByTestId('where').textContent
+
+describe('the front desk’s day list', () => {
+  it('opens a window for what was pressed: the name the patient, the time the appointment, the lab tests the lab’s progress', async () => {
+    const labBill = { id: 32, bill_no: 'B000032', kind: 'lab', total: 600, paid: 600, due: 0, moved_to_ipd: null, lab_order: { id: 41, order_no: 'L000041', items: [{ id: 1 }, { id: 2 }] } }
+    const dayBills = {
+      date: today(), patient: visit.patient, total: 600, paid: 600, due: 0,
+      bills: [{ ...labBill, order_no: 'L000041', lab_order_id: 41, created_at: `${today()} 10:50`, appointment_id: 1, doctor: doctor.name, subtotal: 600, discount: 0, tax: 0, moved_to_ipd: 0, cancelled_at: null, cancel_reason: null, items: [], payments: [], tests: [{ id: 1, name: 'Complete Blood Picture', stage: 'approved', price: 350 }, { id: 2, name: 'Fasting Blood Sugar', stage: 'booked', price: 250 }] }],
+    }
+    get.mockImplementation((url: string) => Promise.resolve({ data: url === '/appointments' ? { data: [{ ...visit, bills: [labBill] }], counts: { arrived: 1 } } : url === '/doctors' ? [doctor] : url === '/front-desk/day-bills' ? dayBills : [] }))
+    render(
+      <MemoryRouter initialEntries={['/front-desk']}>
+        <FrontDesk />
+      </MemoryRouter>,
+      { container: root },
+    )
+    const escape = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+
+    // The name: the patient's window, at the bill, with its tabs.
+    fireEvent.click(await screen.findByRole('button', { name: 'Sample Mother' }))
+    const patient = await screen.findByRole('dialog', { name: 'Sample Mother' })
+    expect(within(patient).getByRole('tab', { name: 'Add bill' }).getAttribute('aria-selected')).toBe('true')
+    expect(within(patient).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Add bill', 'Bills', 'Payments', 'Visits', 'Lab', 'Profile'])
+    escape()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    // The time: that appointment, to change.
+    fireEvent.click(screen.getByRole('button', { name: '10:45 AM' }))
+    expect(await screen.findByRole('dialog', { name: 'Edit appointment' })).toBeTruthy()
+    escape()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    // The lab tests: each with its price and how far the lab has got.
+    fireEvent.click(screen.getByRole('button', { name: '2 lab tests' }))
+    const lab = await screen.findByRole('dialog', { name: 'Lab tests for Sample Mother' })
+    expect(await within(lab).findByText('Ready')).toBeTruthy()
+    expect(within(lab).getByText('Sample to collect')).toBeTruthy()
+    expect(within(lab).getByText('1 of 2 ready', { exact: false })).toBeTruthy()
+    expect(within(lab).getByRole('link', { name: 'Print the report' }).getAttribute('href')).toBe('/lab/orders/41/print')
+  })
+})
 
 describe('the front desk’s New appointment and New bill windows', () => {
   it.each([

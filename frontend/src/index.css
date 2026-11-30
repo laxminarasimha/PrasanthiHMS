@@ -115,9 +115,9 @@ h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color
 .wf-today > div { display: grid; gap: 2px; }
 /* Each width is given twice: older Chrome on staff phones (before 79) skips min() and uses the plain width and max-width. */
 .modal.slim { width: 420px; max-width: 100%; width: min(420px, 100%); }
-.modal.popup { width: 560px; max-width: 100%; width: min(560px, 100%); }
-.modal.popup.slim { width: 440px; width: min(440px, 100%); }
-.modal.popup.wide { width: 780px; width: min(780px, 100%); }
+.modal.popup { width: 520px; max-width: 100%; width: min(520px, 100%); }
+.modal.popup.slim { width: 420px; width: min(420px, 100%); }
+.modal.popup.wide { width: 720px; width: min(720px, 100%); }
 .modal.popup .panel-foot { margin-top: 16px; gap: 8px; }
 .modal.popup .panel-head { display: flex; flex-wrap: nowrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .modal.popup .panel-head > div { min-width: 0; }
@@ -374,7 +374,7 @@ tbody tr.empty td { text-align: center; color: var(--muted); padding: 32px; whit
 .modal-back { position: fixed; top: 0; right: 0; bottom: 0; left: 0; inset: 0; z-index: 70; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-items: start; padding: 6vh 16px 24px; overflow-y: auto; overscroll-behavior: contain; background: rgba(31, 26, 36, 0.6); }
 /* While a window is open the page behind stays still (layers.ts pageBehind). */
 html.window-open { overflow: hidden; padding-right: var(--scroll-bar, 0px); }
-.modal { width: 780px; max-width: 100%; width: min(780px, 100%); min-width: 0; background: var(--surface); color: var(--text); border-radius: 14px; padding: 20px 22px; box-shadow: 0 24px 70px rgba(0, 0, 0, 0.3); outline: none; }
+.modal { width: 780px; max-width: 100%; width: min(780px, 100%); min-width: 0; background: var(--surface); color: var(--text); border-radius: 14px; padding: 16px 18px; box-shadow: 0 24px 70px rgba(0, 0, 0, 0.3); outline: none; }
 .modal .panel-head { margin-bottom: 12px; }
 .modal .tiles { margin-bottom: 4px; }
 .modal > .tabs { margin-bottom: 12px; }
@@ -392,6 +392,60 @@ html.window-open { overflow: hidden; padding-right: var(--scroll-bar, 0px); }
 .day-bill-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 18px; margin: 0; padding: 8px 12px; border-top: 1px solid var(--border); font-size: 0.9rem; }
 .day-collect { margin-top: 16px; padding-top: 12px; border-top: 2px solid var(--border); }
 .day-collect h3 { margin: 0 0 10px; }
+
+/* ---- The patient's window at the front desk (components/PatientWindow.tsx): a band with who it is, the visit pad and
+   the tabs; under it, adding to the bill beside the day's bills, or one of the patient's lists. ---- */
+.modal.popup.patient-window { width: 1040px; width: min(1040px, 100%); min-height: min(540px, 84vh); padding: 0 0 14px; font-size: 0.94rem; overflow: hidden; }
+.modal.popup.patient-window > .panel-head { margin: 0 0 12px; padding: 10px 14px; align-items: center; background: linear-gradient(120deg, var(--brand-dark), var(--brand)); color: #fff; border-radius: 14px 14px 0 0; }
+.modal.popup.patient-window > .panel-head h2 { margin: 0; font-size: 1.08rem; color: #fff; }
+.modal.popup.patient-window > .panel-head .muted { color: rgba(255, 255, 255, 0.82); font-size: 0.86rem; }
+.modal.popup.patient-window > .panel-head > .btn { background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.4); color: #fff; }
+.modal.popup.patient-window > .panel-head .popup-actions { flex: 1; flex-wrap: nowrap; justify-content: flex-end; min-width: 0; }
+.modal.popup.patient-window > :not(.panel-head) { margin-left: 16px; margin-right: 16px; }
+.btn.visit-pad { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; padding: 5px 12px; min-height: 32px; white-space: nowrap; }
+.pw-tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.pw-tabs::-webkit-scrollbar { display: none; }
+.pw-tabs button { flex: none; padding: 7px 12px; border: 0; border-radius: 8px; background: none; color: rgba(255, 255, 255, 0.86); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.pw-tabs button:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
+.pw-tabs button.active { background: #fff; color: var(--brand-dark); }
+.pw-tabs button:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+.pw-bill { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(300px, 0.9fr); gap: 16px; align-items: start; }
+.pw-bill .work-part { min-width: 0; }
+.day-part { min-width: 0; padding: 10px 12px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+.day-part-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; margin-bottom: 8px; }
+.day-part-head h3 { margin: 0; font-size: 1rem; }
+.day-part-head .btn { padding: 4px 10px; min-height: 30px; font-size: 0.86rem; }
+.day-part .tiles.small { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
+.day-part .tiles.small .tile { padding: 6px 10px; }
+.day-part .day-bill { margin-top: 8px; background: var(--surface); }
+.day-part .day-collect { margin-top: 10px; padding-top: 8px; }
+.day-part .day-collect .grid.three { grid-template-columns: 1fr 1fr; gap: 8px; }
+.day-part .day-collect .grid.three > :last-child { grid-column: 1 / -1; }
+.pw-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 18px; margin-bottom: 8px; }
+.pw-table td, .pw-table th { padding: 7px 8px; }
+.pw-table td.actions .link + .link { margin-left: 12px; }
+.modal.popup.patient-window h3 { margin: 14px 0 6px; font-size: 1rem; }
+.pw-profile { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 24px; margin: 4px 0 0; }
+.pw-profile dt { font-size: 0.76rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.pw-profile dd { margin: 1px 0 0; overflow-wrap: anywhere; }
+@media screen and (max-width: 860px) {
+  .pw-bill { grid-template-columns: minmax(0, 1fr); }
+  .modal.popup.patient-window > .panel-head { flex-wrap: wrap; }
+  .modal.popup.patient-window > .panel-head .popup-actions { order: 2; flex: 1 1 100%; justify-content: flex-start; }
+  .pw-profile { grid-template-columns: minmax(0, 1fr); }
+}
+/* The day list's links into those windows: the time (changes the appointment) and the lab tests (how far the lab has got). */
+.time-link { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline dotted color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px; }
+.time-link:hover, .time-link:focus-visible { color: var(--brand); text-decoration-color: currentColor; }
+.lab-link { font-size: 0.86rem; font-weight: 600; white-space: nowrap; }
+.lab-link.block { margin-top: 3px; }
+.as-cards .lab-link, .as-cards .time-link { min-height: 32px; }
+/* The lab tests of a day (components/LabTestsWindow.tsx). */
+.lab-tests { border: 1px solid var(--border); border-radius: 10px; margin-top: 10px; overflow: hidden; }
+.lab-tests > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 8px 12px; background: var(--surface-2); }
+.lab-tests > header span { margin-left: auto; font-weight: 700; }
+.lab-tests-foot { display: flex; gap: 16px; margin: 0; padding: 6px 12px 8px; }
+.lab-tests-foot:empty { display: none; }
 @media screen and (max-width: 640px) {
   .modal-back { padding: 12px 8px; }
   .modal { padding: 14px; }
@@ -630,6 +684,9 @@ input.result.low { border-color: var(--info); color: var(--info); font-weight: 7
    has more tabs, over a fade, and moves the row along when pressed. */
 .subnav-strip { position: relative; margin: -22px -22px 20px; }
 .subnav-strip > .subnav { margin: 0; }
+/* A page's small tools at the right end of its row of tabs (the front desk's Refresh, Summary…), on a wide screen. */
+.strip-extra { position: absolute; top: 0; right: 14px; bottom: 1px; z-index: 1; display: flex; align-items: center; }
+.strip-extra .toolbar.minor { margin: 0; flex-wrap: nowrap; }
 .strip-arrow { position: absolute; top: 0; bottom: 1px; z-index: 2; display: flex; align-items: center; width: 48px; padding: 0 6px; border: 0; font: inherit; cursor: pointer; }
 .strip-arrow.after { right: 0; justify-content: flex-end; background: linear-gradient(to right, rgba(255, 255, 255, 0), var(--surface) 45%); }
 .strip-arrow.before { left: 0; justify-content: flex-start; background: linear-gradient(to left, rgba(255, 255, 255, 0), var(--surface) 45%); }
@@ -2292,7 +2349,8 @@ th.sortable button:focus-visible { outline: 3px solid var(--ring); outline-offse
    smaller, names, doctors and services wrap, and the "More" button stays in view at the right edge. */
 .desk-table { font-size: 0.92rem; }
 .desk-table th { padding: 9px 8px; font-size: 0.74rem; letter-spacing: 0.03em; }
-.desk-table td { padding: 10px 8px; }
+.desk-table td { padding: 7px 8px; }
+.desk-table td small { line-height: 1.25; }
 .desk-table td small { font-size: 0.8rem; }
 .desk-table td.who { white-space: normal; min-width: 180px; overflow-wrap: anywhere; }
 .desk-table td.who .mono { font-weight: 600; }

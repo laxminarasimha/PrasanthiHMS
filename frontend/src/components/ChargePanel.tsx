@@ -35,7 +35,12 @@ type Props = {
    * A window over the page, as every bill opens (the list behind waits, Escape and Close shut it, the keyboard goes
    * back to the row): live test 2026-11-30. "panel" draws it beside a list instead; no screen asks for that now.
    */
-  as?: 'panel' | 'popup'
+  as?: 'panel' | 'popup' | 'part'
+  /**
+   * Whether the money still due is shown and collected here. In the patient's window it is not: the day's bills
+   * beside it show what is due and take the payment.
+   */
+  collect?: boolean
 }
 
 type Line = { key: string; type: 'service' | 'test' | 'package' | 'typed'; id: number | null; name: string; price: string; quantity: string; discount: string }
@@ -53,7 +58,7 @@ const KIND = { appointment: 'Services', other: 'Services', lab: 'Lab' } as const
  * packages alike; everything chosen is saved together; then all that is due is collected at once.
  * Behind it the services become one bill and the lab tests a lab order with its own bill, as before.
  */
-export function ChargePanel({ patient, appointmentId, doctor, advised, date, services, tests, packages, onClose, onChange, onOpenBill, as = 'popup' }: Props) {
+export function ChargePanel({ patient, appointmentId, doctor, advised, date, services, tests, packages, onClose, onChange, onOpenBill, as = 'popup', collect: collects = true }: Props) {
   const { user } = useAuth()
   const prefs = useBillingPreferences()
   const box = useRef<HTMLInputElement>(null)
@@ -83,7 +88,7 @@ export function ChargePanel({ patient, appointmentId, doctor, advised, date, ser
 
   // Anything already unpaid for this visit is shown, so it can be collected with the new charges.
   useEffect(() => {
-    api.get<{ due: Due[] }>('/front-desk/due', { params: { patient_id: patient.id, appointment_id: appointmentId, date: earlier(day) ?? undefined } }).then((res) => takeDue(res.data.due))
+    if (collects) api.get<{ due: Due[] }>('/front-desk/due', { params: { patient_id: patient.id, appointment_id: appointmentId, date: earlier(day) ?? undefined } }).then((res) => takeDue(res.data.due))
     box.current?.focus()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [patient.id, appointmentId, day])
@@ -356,7 +361,7 @@ export function ChargePanel({ patient, appointmentId, doctor, advised, date, ser
       {error && <p className="form-error">{error}</p>}
       {saved && <p className="notice gap-top">{saved}</p>}
 
-      {due.length > 0 && (
+      {collects && due.length > 0 && (
         <>
           <h3>To collect now</h3>
           <ul className="history">
@@ -413,7 +418,8 @@ export function ChargePanel({ patient, appointmentId, doctor, advised, date, ser
           </form>
         </>
       )}
-      {due.length === 0 && lines.length === 0 && !saved && (
+      {!collects && lines.length === 0 && !saved && <p className="muted small gap-top">Type the name of a service, a lab test or a package. What is saved joins the day’s bills beside this, where the payment is taken.</p>}
+      {collects && due.length === 0 && lines.length === 0 && !saved && (
         <p className="muted gap-top">{loading ? 'Checking what is due for this patient…' : 'Nothing is due for this patient right now. Search above to add a service or a lab test.'}</p>
       )}
     </WorkFrame>

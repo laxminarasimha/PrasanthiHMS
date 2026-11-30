@@ -84,7 +84,7 @@ class ChargeController extends Controller
 
         $bills = Bill::where('patient_id', $data['patient_id'])
             ->where(fn ($q) => $q->whereDate('created_at', $day)->orWhereHas('appointment', fn ($a) => $a->whereDate('scheduled_at', $day)))
-            ->with(['items', 'payments', 'labOrder:id,bill_id,order_no', 'appointment:id,doctor_id,scheduled_at', 'appointment.doctor:id,name'])
+            ->with(['items', 'payments', 'labOrder:id,bill_id,order_no', 'labOrder.items', 'appointment:id,doctor_id,scheduled_at', 'appointment.doctor:id,name'])
             ->withIpdTransfers()->oldest('id')->get();
 
         return response()->json([
@@ -98,9 +98,25 @@ class ChargeController extends Controller
                 'cancelled_at' => $b->cancelled_at?->format('Y-m-d H:i'), 'cancel_reason' => $b->cancel_reason,
                 'items' => $b->items->map(fn ($i) => ['id' => $i->id, 'description' => $i->description, 'quantity' => (float) $i->quantity, 'unit_price' => (float) $i->unit_price, 'discount' => (float) $i->discount, 'amount' => round((float) $i->amount + (float) $i->tax, 2)])->all(),
                 'payments' => $b->payments->map(fn (Payment $p) => ['type' => $p->type, 'mode' => $p->mode, 'amount' => (float) $p->amount])->all(),
+                // A lab bill's tests and how far the lab has got with each, for the desk to tell the patient.
+                'lab_order_id' => $b->labOrder?->id,
+                'tests' => $b->labOrder ? $b->labOrder->items->map(fn ($t) => ['id' => $t->id, 'name' => $t->label(), 'stage' => $t->stage, 'price' => (float) $t->price])->all() : [],
             ])->all(),
             'total' => round((float) $bills->sum('total'), 2), 'paid' => round((float) $bills->sum('paid'), 2), 'due' => round((float) $bills->sum('due'), 2),
         ]);
+    }
+
+    /** Every payment and refund on the patient's front desk and lab bills, newest first: what has been received from them, and when. */
+    public function payments(Request $request): JsonResponse
+    {
+        $data = $request->validate(['patient_id' => ['required', 'exists:patients,id']]);
+        $payments = Payment::whereHas('bill', fn ($b) => $b->where('patient_id', $data['patient_id']))
+            ->with(['bill:id,bill_no,kind,total', 'receiver:id,name'])->latest('created_at')->latest('id')->limit(100)->get();
+
+        return response()->json($payments->map(fn (Payment $p) => [
+            'id' => $p->id, 'at' => $p->created_at->format('Y-m-d H:i'), 'bill_id' => $p->bill_id, 'bill_no' => $p->bill?->bill_no, 'kind' => $p->bill?->kind,
+            'type' => $p->type, 'mode' => $p->mode, 'amount' => (float) $p->amount, 'reference' => $p->reference, 'received_by' => $p->receiver?->name,
+        ])->all());
     }
 
     /** What the patient still owes for this visit, or with no visit for the day being billed (today unless said). */

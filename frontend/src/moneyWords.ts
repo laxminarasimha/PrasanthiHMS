@@ -24,6 +24,8 @@ export const PATIENT_MONEY_SCREENS = [
   'components/FrontDeskPanels.tsx',
   'components/BillPanel.tsx',
   'components/BillSummary.tsx',
+  'components/PatientWindow.tsx',
+  'components/LabTestsWindow.tsx',
   'pages/pharmacy/Bills.tsx',
   'pages/pharmacy/Billing.tsx',
   'components/PharmacyDay.tsx',
