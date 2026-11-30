@@ -319,6 +319,24 @@ input[aria-invalid='true'], select[aria-invalid='true'] { border-color: var(--da
    would not fit is shown as cards instead (listCards.ts). */
 .table-wrap.sticky-head { overflow: visible; }
 .table-wrap.sticky-head > table > thead th { position: sticky; top: var(--bar-h); z-index: 3; }
+/* A list read like a sheet (useGridPane in listCards.ts): its tools stick under the top bar; its rows scroll in a pane
+   as tall as the screen below them (only once the page has brought the pane up to the tools: .live), with the
+   headings stuck to the pane's top and the first column kept in place while the rows scroll sideways. */
+.list-tools { position: sticky; top: var(--bar-h); z-index: 6; margin: -8px -20px 0; padding: 8px 20px 0; background: var(--surface); }
+.table-wrap.grid-pane { overflow-x: auto; overflow-y: hidden; max-height: calc(100vh - var(--bar-h) - var(--tools-h, 0px) - 12px); border-top: 1px solid var(--border); }
+.table-wrap.grid-pane.live { overflow-y: auto; }
+.table-wrap.grid-pane > table > thead th { position: sticky; top: var(--head-at, 0px); z-index: 3; }
+.table-wrap.grid-pane > table > thead > tr > th:first-child, .table-wrap.grid-pane > table > tbody > tr > td:first-child { position: sticky; left: 0; z-index: 2; box-shadow: 10px 0 8px -8px rgba(31, 26, 36, 0.1); }
+.table-wrap.grid-pane > table > thead > tr > th:first-child { z-index: 4; }
+.table-wrap.grid-pane > table > tbody > tr > td:first-child { background: var(--surface); }
+.table-wrap.grid-pane > table > tbody > tr.static:hover > td:first-child { background: var(--surface-2); }
+.table-wrap.grid-pane > table > tbody > tr.selected > td:first-child { background: var(--brand-soft); }
+@media screen and (max-width: 768px) { .table-wrap.grid-pane { max-height: calc(100vh - var(--bar-h) - var(--tools-h, 0px) - var(--tab-h) - 12px); } }
+@media print {
+  .list-tools { position: static; }
+  .table-wrap.grid-pane { max-height: none; overflow: visible; }
+  .table-wrap.grid-pane > table > thead th, .table-wrap.grid-pane > table > tbody > tr > td:first-child { position: static; box-shadow: none; }
+}
 /* The same lists when narrow (listCards.ts): each row is a card, the cells one under another in the order that suits
    the list (set for each list below), a cell that needs saying what it is carries its own small heading, and every
    button and choice is big enough for a finger. */

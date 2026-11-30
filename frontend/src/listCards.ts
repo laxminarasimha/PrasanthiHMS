@@ -18,9 +18,17 @@ export const CARDS_BELOW = 760
  *
  *   const [listBox, cards] = useListCards()
  *   <div ref={listBox} className={`table-wrap ${cards ? 'as-cards' : 'sticky-head'}`}>
+ *
+ * A long list worked through like a sheet (the pharmacy's inventory) uses useGridPane instead.
  */
 export function useListCards(below = CARDS_BELOW) {
   const [box, setBox] = useState<HTMLElement | null>(null)
+  const cards = useCards(box, below, true)
+  return [setBox, cards] as const
+}
+
+/** Cards below `below`; with `spill`, also whenever the table would not fit its room. */
+function useCards(box: HTMLElement | null, below: number, spill: boolean) {
   const [cards, setCards] = useState(false)
   const shownAsCards = useRef(false)
   const needed = useRef(0)
@@ -30,7 +38,7 @@ export function useListCards(below = CARDS_BELOW) {
       const room = box.getBoundingClientRect().width
       const table = box.querySelector('table')
       // Drawn as a table and wider than its room: that is the least room it needs.
-      const wide = table && !shownAsCards.current ? table.getBoundingClientRect().width : 0
+      const wide = spill && table && !shownAsCards.current ? table.getBoundingClientRect().width : 0
       if (wide > room + 1) needed.current = wide
       const next = room > 0 && room < Math.max(below, needed.current)
       shownAsCards.current = next
@@ -46,6 +54,54 @@ export function useListCards(below = CARDS_BELOW) {
     const table = box.querySelector('table')
     if (table) watch.observe(table)
     return () => watch.disconnect()
-  }, [box, below])
-  return [setBox, cards] as const
+  }, [box, below, spill])
+  return cards
+}
+
+/**
+ * A long list worked through like a sheet: its tools (search, filters, buttons) and its column headings stay in sight
+ * under the top bar however far down it is read, and a table wider than its room scrolls sideways with the headings
+ * moving along over their columns and the first column (the name) staying put (live test 2026-11-30: the inventory's
+ * filters and headings went out of sight while scrolling).
+ *
+ * The tools stick under the top bar as the page scrolls. The table sits in a pane as tall as the screen below them,
+ * which scrolls its own rows, and its headings stick to the pane's top. Until the page has brought the pane up to the
+ * tools, the pane does not scroll its rows, so the wheel or a finger moves the page first and the list never scrolls
+ * half out of sight; once there, the rows scroll in the pane, its sideways scroll bar in sight at the foot of the screen.
+ * Below CARDS_BELOW the list is cards, as other lists are, and nothing sticks.
+ *
+ *   const { tools, pane, cards, live } = useGridPane()
+ *   <div ref={tools} className={cards ? '' : 'list-tools'}>…</div>
+ *   <div ref={pane} className={`table-wrap ${cards ? 'as-cards' : `grid-pane${live ? ' live' : ''}`}`}>
+ */
+export function useGridPane(below = CARDS_BELOW) {
+  const [pane, setPane] = useState<HTMLElement | null>(null)
+  const [tools, setTools] = useState<HTMLElement | null>(null)
+  const cards = useCards(pane, below, false)
+  const [live, setLive] = useState(false)
+  useLayoutEffect(() => {
+    if (!pane || !tools || cards) return
+    const check = () => {
+      // Where the top bar ends (one row or two, the phone's notch): the tools stick just under it.
+      const bar = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0
+      const high = tools.getBoundingClientRect().height
+      const top = pane.getBoundingClientRect().top
+      pane.style.setProperty('--tools-h', `${Math.round(high)}px`)
+      // A turn of the wheel can carry the page past the point where the pane meets the tools, so its top slips under
+      // them: its headings then stick that much lower, just under the tools, never hidden behind them.
+      pane.style.setProperty('--head-at', `${Math.max(0, Math.round(bar + high - top))}px`)
+      setLive(top <= bar + high + 2)
+    }
+    check()
+    window.addEventListener('scroll', check, { passive: true })
+    window.addEventListener('resize', check)
+    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(check)
+    watch?.observe(tools)
+    return () => {
+      window.removeEventListener('scroll', check)
+      window.removeEventListener('resize', check)
+      watch?.disconnect()
+    }
+  }, [pane, tools, cards])
+  return { pane: setPane, tools: setTools, cards, live: live && !cards }
 }
