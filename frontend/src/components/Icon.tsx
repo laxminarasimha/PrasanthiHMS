@@ -21,6 +21,7 @@ const DRAWN = {
   edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
   bed: 'M3 18V6M3 14h18v4M21 14v-2a3 3 0 0 0-3-3h-7v5',
   services: 'M4 5h16v14H4zM8 9h8M8 13h5',
+  remove: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v5M14 11v5',
 } as const
 
 export type IconName = keyof typeof DRAWN

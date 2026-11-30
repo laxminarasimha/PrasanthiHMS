@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { api, fieldErrors } from '../api'
 import { useAuth } from '../auth'
 import { PAYMENT_MODES, longDate, modeLabel, rupees, settlement, stampTime, today } from '../format'
-import { askText } from '../questions'
+import { ask, askText } from '../questions'
 import { useSendOnce } from '../sendOnce'
 import type { BillKind } from '../types'
 import type { Day, DayBill } from './dayBillsData'
@@ -48,6 +48,26 @@ export function DayLines({ day, patientName, onOpenBill, onChange }: { day: Day;
     )
   }
 
+  /** One line entered by mistake comes off its bill; a lab test also off the lab's list, if the lab has not begun it. */
+  const removeLine = async (b: DayBill, line: DayBill['items'][number]) => {
+    const yes = await ask({
+      title: `Remove ${line.description} from bill ${b.bill_no}?`,
+      sub: `${patientName} · ${rupees(line.amount)}`,
+      body: b.kind === 'lab' ? 'It comes off the bill, and off the lab’s list of tests to do. The rest of the bill stays.' : 'It comes off the bill. The rest of the bill stays.',
+      yes: 'Remove from the bill',
+      no: 'Keep it',
+      danger: true,
+    })
+    if (!yes) return
+    setError('')
+    await once(() =>
+      api
+        .delete(`/bills/${b.id}/items/${line.id}`)
+        .then(onChange)
+        .catch((err) => setError(Object.values(fieldErrors(err))[0] ?? 'It was not removed. Open the bill and try there.')),
+    )
+  }
+
   if (day.bills.length === 0) return <p className="muted day-lines-none">Nothing has been billed on {longDate(day.date)} yet. Add the first service or lab test below.</p>
   // The number each bill's first line carries, counting on from the live bills before it.
   const starts = day.bills.map((_, at) => day.bills.slice(0, at).reduce((sum, b) => sum + (b.cancelled_at ? 0 : b.items.length), 0))
@@ -63,12 +83,13 @@ export function DayLines({ day, patientName, onOpenBill, onChange }: { day: Day;
             <th className="num">Price</th>
             <th className="num">Disc.</th>
             <th className="num">Amount</th>
+            <th aria-label="Remove a line" />
           </tr>
         </thead>
         {day.bills.map((b, at) => (
           <tbody key={b.id} className={b.cancelled_at ? 'cancelled' : ''}>
             <tr className="static day-lines-bill">
-              <td colSpan={6}>
+              <td colSpan={7}>
                 <span className="day-lines-head">
                   <strong>{KIND[b.kind]}</strong>
                   <small className="muted">
@@ -102,6 +123,14 @@ export function DayLines({ day, patientName, onOpenBill, onChange }: { day: Day;
                   <td className="num">{rupees(i.unit_price)}</td>
                   <td className="num">{i.discount > 0 ? rupees(i.discount) : ''}</td>
                   <td className="num">{rupees(i.amount)}</td>
+                  <td className="line-act">
+                    {/* The only line of a bill is not removed: the bill itself is cancelled. */}
+                    {b.items.length > 1 && b.moved_to_ipd <= 0 && user?.can_front_desk && (
+                      <button type="button" className="icon-btn danger" disabled={busy} onClick={() => void removeLine(b, i)} title={`Remove ${i.description} from this bill`} aria-label={`Remove ${i.description} from bill ${b.bill_no}`}>
+                        <Icon name="remove" size={15} />
+                      </button>
+                    )}
+                  </td>
                 </tr>
               ))}
           </tbody>

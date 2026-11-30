@@ -23,7 +23,7 @@ const KIND_LABEL: Record<string, string> = {
  * something else with the chosen patient.
  */
 /** What the top bar's search box says, longest first: the first that fits the box is shown. */
-const TOP_BAR_PROMPTS = ['Patient, bill, medicine…', 'Patient, bill…', 'Search'] as const
+const TOP_BAR_PROMPTS = ['Patient, bill, medicine…', 'Patient, bill…', 'Search', 'Find'] as const
 
 export function PatientSearch({ onPick, placeholder, className = 'patient-search' }: { onPick?: (p: Patient) => void; placeholder?: string; className?: string }) {
   const navigate = useNavigate()
