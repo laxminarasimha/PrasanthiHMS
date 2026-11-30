@@ -244,12 +244,12 @@ export function PharmacyBills() {
           </div>
           <div className="tiles small">
             <div className="tile"><span>Bills</span><strong>{live.length}</strong></div>
-            <div className="tile"><span>Billed (net of returns)</span><strong>{rupees(Math.round(billed * 100) / 100)}</strong></div>
-            <div className="tile"><span>Collected</span><strong>{rupees(collected)}</strong></div>
-            <div className="tile"><span>Balance due</span><strong className={due > 0 ? 'due' : ''}>{rupees(Math.round(due * 100) / 100)}</strong></div>
+            <div className="tile" title="After medicines taken back"><span>Billed</span><strong>{rupees(Math.round(billed * 100) / 100)}</strong></div>
+            <div className="tile"><span>Paid</span><strong>{rupees(collected)}</strong></div>
+            <div className="tile"><span>Due</span><strong className={due > 0 ? 'due' : ''}>{rupees(Math.round(due * 100) / 100)}</strong></div>
           </div>
           {!searching && received?.key === `${from}|${to}` && (
-            <MoneyByMode amounts={received.amounts} title="Money received in these dates, by how it was paid" note="At the pharmacy counter, less refunds. It counts money by the day it came in, so it can differ from “Collected”, which is about the bills listed." />
+            <MoneyByMode amounts={received.amounts} title="Money received in these dates, by how it was paid" note="At the pharmacy counter, less refunds. It counts money by the day it came in, so it can differ from “Paid”, which is about the bills listed." />
           )}
           <div className="table-wrap">
             <table className="fit-table">
@@ -257,9 +257,9 @@ export function PharmacyBills() {
                 <tr>
                   <th>Bill</th>
                   <th>Customer</th>
-                  <th className="num">Amount</th>
+                  <th className="num">Billed</th>
                   <th className="num">Paid</th>
-                  <th className="num">Balance</th>
+                  <th className="num">Due</th>
                   <th />
                 </tr>
               </thead>
