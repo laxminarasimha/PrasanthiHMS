@@ -23,6 +23,7 @@ import {
   fromSummary,
   GROUP_WORDS,
   insulinLine,
+  mayBeSaved,
   newestSugar,
   offeredInsulin,
   readingLine,
@@ -154,9 +155,8 @@ export function IpdSugar({ chart, url, offset, write, canChart, send, reload, qu
     if (!sent.ok) {
       if (sent.status !== null && sent.status < 500) return setErrors(sent.errors)
       // No reply, or the server failing: the reading may be in. The list is read again and what was typed stays, so
-      // the nurse looks there before saving it a second time.
-      const said = (sent.errors._ ?? 'No reply came back from the server.').trim()
-      setErrors({ ...sent.errors, _: `${said}${/[.!?]$/.test(said) ? '' : '.'} Check the list below before saving again.` })
+      // the nurse looks there before saving it a second time: said once, in place of the server's own words (W11).
+      setErrors({ _: mayBeSaved(sent.status, 'this reading', 'the list below') })
       void readLog()
       return
     }
@@ -177,11 +177,12 @@ export function IpdSugar({ chart, url, offset, write, canChart, send, reload, qu
   }
   const closed = (from: Opened, wrote: boolean) => {
     setOpened((now) => (now === from ? null : now))
-    if (!wrote) return
-    if (from.withReading) {
+    if (wrote && from.withReading) {
       clear()
       setNotice('Sugar round saved.')
     }
+    // Read again whether it wrote or not: the look was held while the window was open, and a send that got no reply
+    // may be in, which the window told the nurse to look for here (W11).
     void readLog()
   }
 

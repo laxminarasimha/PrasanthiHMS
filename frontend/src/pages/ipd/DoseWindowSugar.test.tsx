@@ -267,6 +267,51 @@ describe('the sugar reading in the dose window goes only with a dose recorded no
   })
 })
 
+describe('a reading that may already be in is never offered on its own (W11)', () => {
+  const PAST = 'The 10 AM dose of 29 Nov is past. If it was given, enter the time it was given.'
+  const refused = { response: { status: 422, data: { errors: { 'insulin.given_at': [PAST] } } } }
+  const givenNowWith286 = () => {
+    open(TEN, dueNow(), '2026-11-29 09:30')
+    fireEvent.click(inDialog('Given now'))
+    fireEvent.change(within(dialog()).getByLabelText('GRBS (mg/dL)'), { target: { value: '286' } })
+  }
+
+  it('after no reply says once to check the Sugar part’s list, and offers no "Save the reading only", even after a later refusal', async () => {
+    givenNowWith286()
+    post.mockRejectedValueOnce({ message: 'Network Error' })
+    fireEvent.click(inDialog('Record as given now'))
+    expect(await within(dialog()).findByText('No reply came back, so this dose and its reading may or may not be saved: check the Sugar part’s list before saving again.')).toBeTruthy()
+    expect(within(dialog()).queryByText(NO_REPLY)).toBeNull()
+    expect(within(dialog()).queryByRole('button', { name: 'Save the reading only' })).toBeNull()
+    // Sent again and refused: the first may have gone in with its reading, so the reading is still not offered alone.
+    post.mockRejectedValueOnce(refused)
+    fireEvent.click(inDialog('Record as given now'))
+    expect(await within(dialog()).findByText(PAST)).toBeTruthy()
+    expect(within(dialog()).queryByRole('button', { name: 'Save the reading only' })).toBeNull()
+    expect(post).toHaveBeenCalledTimes(2)
+  })
+
+  it('says the same after the server failed, and after "Save the reading only" itself got no reply', async () => {
+    givenNowWith286()
+    post.mockRejectedValueOnce({ response: { status: 500, data: { message: 'Server Error' } } })
+    fireEvent.click(inDialog('Record as given now'))
+    expect(await within(dialog()).findByText('The server failed, so this dose and its reading may or may not be saved: check the Sugar part’s list before saving again.')).toBeTruthy()
+    expect(within(dialog()).queryByRole('button', { name: 'Save the reading only' })).toBeNull()
+    cleanup()
+
+    // Refused: offered; sent, and no reply: no longer offered.
+    givenNowWith286()
+    post.mockRejectedValueOnce(refused)
+    fireEvent.click(inDialog('Record as given now'))
+    expect(await within(dialog()).findByText(PAST)).toBeTruthy()
+    post.mockRejectedValueOnce({ message: 'Network Error' })
+    fireEvent.click(inDialog('Save the reading only'))
+    expect(await within(dialog()).findByText('No reply came back, so the reading may or may not be saved: check the Sugar part’s list before saving again.')).toBeTruthy()
+    expect(within(dialog()).queryByRole('button', { name: 'Save the reading only' })).toBeNull()
+    expect(post.mock.calls.map((c) => c[0])).toEqual([SUGAR, SUGAR, SUGAR])
+  })
+})
+
 describe('a reading tapped in by its chips is asked about before it is lost (W10)', () => {
   it('asks before closing once HI, LO or a strip is tapped in "Not given…"', async () => {
     const onClose = open(TEN, dueNow(), '2026-11-29 09:30')

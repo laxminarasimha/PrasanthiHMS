@@ -13,6 +13,7 @@ import {
   insulinLine,
   latestSugar,
   mayBeNotNeeded,
+  mayBeSaved,
   newestSugar,
   NOT_NEEDED,
   offeredInsulin,
@@ -110,6 +111,11 @@ describe('the sugar round as it is typed', () => {
     expect(draftLine({ ...BLANK_SUGAR, grbs: '286' })).toBe('GRBS 286 mg/dL')
     expect(draftLine({ ...BLANK_SUGAR, mark: 'LO', urineKetones: '++' })).toBe('GRBS LO · ketones ++')
     expect(draftLine(BLANK_SUGAR)).toBe('')
+  })
+
+  it('says once, after no reply or a server failing, that a reading may be in and where to look before saving it again (W11)', () => {
+    expect(mayBeSaved(null, 'this reading', 'the list below')).toBe('No reply came back, so this reading may or may not be saved: check the list below before saving again.')
+    expect(mayBeSaved(502, 'the reading', 'the Sugar part’s list')).toBe('The server failed, so the reading may or may not be saved: check the Sugar part’s list before saving again.')
   })
 
   it('offers the reading as an as-needed insulin’s reason, to tap, never filled in', () => {

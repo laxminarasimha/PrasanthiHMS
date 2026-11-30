@@ -15,8 +15,13 @@ const put = vi.fn()
 const del = vi.fn()
 vi.mock('../../api', () => ({
   api: { get: (...args: unknown[]) => get(...args), post: (...args: unknown[]) => post(...args), delete: (...args: unknown[]) => del(...args), put: (...args: unknown[]) => put(...args) },
+  // As the real one: the first message of each field; for a write with no reply at all, its own words.
   fieldErrors: (err: { response?: { data?: { errors?: Record<string, string[]>; message?: string } } }) =>
-    err.response?.data?.errors ? Object.fromEntries(Object.entries(err.response.data.errors).map(([k, v]) => [k, v[0]])) : { _: err.response?.data?.message ?? 'Something went wrong. Please try again.' },
+    err.response?.data?.errors
+      ? Object.fromEntries(Object.entries(err.response.data.errors).map(([k, v]) => [k, v[0]]))
+      : !err.response
+        ? { _: 'No reply came back from the server, so this may or may not have been saved. Check the internet connection, then look whether it is there before entering it again.' }
+        : { _: err.response.data?.message ?? 'Something went wrong. Please try again.' },
   shownOnScreen: { shownOnScreen: true },
 }))
 
@@ -227,10 +232,56 @@ describe('the sugar round: the reading', () => {
     answer = sheet([saved])
     post.mockRejectedValue({ message: 'Network Error' })
     fireEvent.click(within(await form()).getByRole('button', { name: 'Save the reading' }))
-    expect(await screen.findByText(/ Check the list below before saving again\.$/)).toBeTruthy()
+    // One instruction, in place of the server's own "look whether it is there" (W11).
+    const said = await within(await form()).findByRole('alert')
+    expect(said.textContent).toBe('No reply came back, so this reading may or may not be saved: check the list below before saving again.')
     await waitFor(() => expect(looks()).toBe(2))
     expect(await within(screen.getByRole('table')).findByText('286')).toBeTruthy()
     expect((within(await form()).getByLabelText('GRBS (mg/dL)') as HTMLInputElement).value).toBe('286')
+  })
+
+  it('says the same once when the server failed on a reading', async () => {
+    show()
+    await typeGrbs('286')
+    post.mockRejectedValueOnce({ response: { status: 500, data: { message: 'Server Error' } } })
+    fireEvent.click(within(await form()).getByRole('button', { name: 'Save the reading' }))
+    expect((await within(await form()).findByRole('alert')).textContent).toBe('The server failed, so this reading may or may not be saved: check the list below before saving again.')
+  })
+
+  it('never offers the reading alone after an insulin sent with it got no reply: it says to check the list, read again once the window closes (W11)', async () => {
+    const saved: SugarRow = {
+      at: '2026-11-29 06:00',
+      vital_id: 9,
+      grbs: 286,
+      grbs_mark: null,
+      urine_sugar: null,
+      urine_ketones: null,
+      by: A,
+      insulin: [{ dose_id: 51, order_id: 1, title: 'Inj Sample actrapid', group: 'insulin', dose_given: '6 units', dose: null, route: 'SC', status: 'given', remarks: null, given_by: A, at: '2026-11-29 06:00', removable: true }],
+      removable: false,
+    }
+    let answer = sheet([])
+    show(chartOf(), () => Promise.resolve({ data: answer }))
+    const looks = () => get.mock.calls.filter((c) => c[0] === SUGAR).length
+    await waitFor(() => expect(looks()).toBe(1))
+    await typeGrbs('286')
+    fireEvent.click(within(await form()).getByRole('button', { name: 'Inj Sample actrapid' }))
+    fireEvent.click(inDialog('Given now'))
+    fireEvent.change(within(dialog()).getByLabelText(/Amount given/), { target: { value: '6' } })
+    fireEvent.click(inDialog('units'))
+    // The round went in; the reply was lost on the way back.
+    answer = sheet([saved])
+    post.mockRejectedValueOnce({ message: 'Network Error' })
+    fireEvent.click(inDialog('Record as given now'))
+    expect(await within(dialog()).findByText('No reply came back, so this dose and its reading may or may not be saved: check the Sugar part’s list before saving again.')).toBeTruthy()
+    expect(within(dialog()).queryByRole('button', { name: 'Save the reading only' })).toBeNull()
+    expect(looks()).toBe(1)
+    // Closed: the list, not read while the window was open, is read again, and says whether it went in.
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Close without saving?' })).getByRole('button', { name: 'Close without saving' }))
+    await waitFor(() => expect(looks()).toBe(2))
+    expect(await within(screen.getByRole('table')).findByText('286')).toBeTruthy()
+    expect(post).toHaveBeenCalledTimes(1)
   })
 
   it('asks before a typed reading is lost on leaving the part', async () => {

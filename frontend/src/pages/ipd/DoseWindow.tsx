@@ -9,7 +9,7 @@ import { bottleFrom, laterStartLine, notBefore, plainVolume, RATE_UNITS, rateOf,
 import { actionsFor, asNeededLine, cellOf, dayBox, entryLine, isBottle, lastGivenLine, orderLine, otherOrderLine, removeQuestion, serverDay, stateAt, timeBox, type BedsideChart, type DoseTarget, type Sent } from './marGrid'
 import type { DoseBody, Mar, MarAction, MarDose } from './marTypes'
 import { URINE_KETONES, URINE_SUGAR, type EndBody, type InfusionRow, type IntakeBody, type RateBody, type SugarMark, type UrineKetones, type UrineSugar } from './nursingTypes'
-import { BLANK_SUGAR, draftLine, hasSugarReading, mayBeNotNeeded, NOT_NEEDED, reasonFrom, sugarBody, sugarProblems, type SugarDraft } from './sugarRows'
+import { BLANK_SUGAR, draftLine, hasSugarReading, mayBeNotNeeded, mayBeSaved, NOT_NEEDED, reasonFrom, sugarBody, sugarProblems, type SugarDraft } from './sugarRows'
 
 /** The reasons a dose was not given, as the ward says them. Only "Patient refused" is a refusal; the rest are held. */
 const NOT_GIVEN = ['Patient refused', 'Nil by mouth', 'Not available on the ward', 'Away from the ward (scan or OT)', 'Doctor said hold', 'Vomiting', 'Other']
@@ -112,6 +112,9 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
   const [endStood, setEndStood] = useState(false)
   // An insulin sent with its reading was refused: the reading is never lost, "Save the reading only" is offered (A14).
   const [readingKept, setReadingKept] = useState(false)
+  // A send carrying the reading got no reply, or the server failed: the reading may be in, so from then on this window
+  // never offers it on its own, which could save it twice; the Sugar part's list says whether it went in (W11).
+  const [readingUnsure, setReadingUnsure] = useState(false)
 
   useEffect(() => {
     if (step.name !== 'repeat') return
@@ -270,8 +273,15 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
     })
     if (!sent) return
     if (sent.ok) return onClose(true, day ?? undefined)
-    // Nothing of the round was kept: the reading waits here, and may be saved on its own.
-    if (withReading) setReadingKept(true)
+    if (withReading && (sent.status === null || sent.status >= 500)) {
+      // No reply, or the server failing: the dose and its reading may both be in (they are saved together or not at all).
+      setReadingUnsure(true)
+      setReadingKept(false)
+      return setErrors({ _: mayBeSaved(sent.status, 'this dose and its reading', 'the Sugar part’s list') })
+    }
+    // Refused: nothing of the round was kept, so the reading waits here and may be saved on its own, unless an earlier
+    // send of it got no reply.
+    if (withReading && !readingUnsure) setReadingKept(true)
     const errs = plainErrors(sent.errors)
     if (t.kind === 'plain' && body.status === 'given' && errs.remarks) {
       setWhyAsked(true)
@@ -293,6 +303,11 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
     })
     if (!sent) return
     if (sent.ok) return onClose(true, day ?? undefined)
+    if (sent.status === null || sent.status >= 500) {
+      setReadingUnsure(true)
+      setReadingKept(false)
+      return setErrors({ _: mayBeSaved(sent.status, 'the reading', 'the Sugar part’s list') })
+    }
     setErrors(plainErrors(sent.errors))
   }
 
@@ -874,7 +889,7 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
                   Close
                 </button>
               )}
-              {step.message && withReading && readingOnlyButton}
+              {step.message && readingKept && withReading && readingOnlyButton}
               <button type="button" className={`btn ${step.message ? 'ghost' : 'primary'}`} disabled={!ready || saving} onClick={secondDose}>
                 {saving && pressed !== 'reading' ? 'Saving…' : infusion ? 'Yes, record this bottle' : 'Yes, a second dose was given'}
               </button>

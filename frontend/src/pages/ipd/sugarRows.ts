@@ -52,6 +52,13 @@ export function sugarBody(d: SugarDraft): Omit<SugarBody, 'insulin' | 'confirm_r
   return body
 }
 
+/**
+ * Said once, in place of the server's own words, when a reading was sent and no reply came back (status null) or the
+ * server failed: it may be in, so the list is looked at before it is saved again, and it is never offered to be saved
+ * on its own meanwhile, which could save it twice (W11).
+ */
+export const mayBeSaved = (status: number | null, what: string, where: string) => `${status === null ? 'No reply came back' : 'The server failed'}, so ${what} may or may not be saved: check ${where} before saving again.`
+
 /** "GRBS 286 mg/dL · urine sugar ++ · ketones Trace", or "GRBS HI": a reading in words. */
 export function readingLine(r: { grbs?: number | null; grbs_mark?: SugarMark | null; urine_sugar?: string | null; urine_ketones?: string | null }): string {
   const parts: string[] = []
