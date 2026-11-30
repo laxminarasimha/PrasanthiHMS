@@ -109,7 +109,7 @@ export const DAY_LETTER: Record<string, string> = { present: 'P', half_day: '½'
 export const DAY_CLASS: Record<string, string> = {
   present: 'ok', half_day: 'status-arrived', half_leave: 'status-ongoing', on_leave: 'status-ongoing', absent: 'off', not_in: 'status-booked', later: 'status-booked', open: 'ok', holiday: 'status-booked', weekly_off: 'status-booked',
 }
-export const REQUEST_CLASS: Record<string, string> = { pending: 'status-arrived', approved: 'ok', applied: 'ok', rejected: 'off', cancelled: 'status-booked' }
+export const REQUEST_CLASS: Record<string, string> = { pending: 'status-arrived', approved: 'ok', applied: 'ok', rejected: 'off', cancelled: 'status-cancelled' }
 export const REQUEST_LABEL: Record<string, string> = { pending: 'Waiting', approved: 'Approved', applied: 'Made directly', rejected: 'Refused', cancelled: 'Cancelled' }
 export const TYPE_LABEL: Record<string, string> = { permanent: 'Permanent', contract: 'Contract', part_time: 'Part-time', consultant: 'Consultant', trainee: 'Trainee' }
 export const STATUS_LABEL: Record<string, string> = { active: 'Active', on_notice: 'On notice', inactive: 'Left' }

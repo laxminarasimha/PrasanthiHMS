@@ -968,7 +968,7 @@ export function PharmacyBilling() {
                     {s.customer_phone && <small className="muted block">{s.customer_phone}</small>}
                   </td>
                   <td className="num">{rupees(s.total)}</td>
-                  <td className={`num ${s.due > 0 ? 'due strong' : ''}`}>{s.voided_at ? <span className="pill off">Deleted</span> : rupees(s.due)}</td>
+                  <td className={`num ${s.due > 0 ? 'due strong' : ''}`}>{s.voided_at ? <span className="pill status-cancelled">Deleted</span> : rupees(s.due)}</td>
                   <td className="num actions">
                     {canSell && !s.voided_at && s.returned === 0 && s.ipd_transfer === 0 && (
                       <Link className="link" to={`/pharmacy/bills?add=${s.id}`}>

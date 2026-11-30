@@ -55,7 +55,7 @@ export type CountFull = CountBrief & {
 }
 
 export const COUNT_STATUS = { counting: 'Being counted', submitted: 'Waiting for approval', approved: 'Approved', cancelled: 'Cancelled' } as const
-export const COUNT_STATUS_CLASS = { counting: 'status-ongoing', submitted: 'status-arrived', approved: 'ok', cancelled: 'status-booked' } as const
+export const COUNT_STATUS_CLASS = { counting: 'status-ongoing', submitted: 'status-arrived', approved: 'ok', cancelled: 'status-cancelled' } as const
 
 /** Why the shelf and the records differ, in the order the choices are offered. */
 export const REASONS: [string, string][] = [

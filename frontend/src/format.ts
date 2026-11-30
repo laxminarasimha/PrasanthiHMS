@@ -22,7 +22,7 @@ export const longDate = (date: string) =>
 export const STATUS_LABELS: Record<AppointmentStatus, string> = {
   booked: 'Booked',
   arrived: 'Arrived',
-  ongoing: 'On-going',
+  ongoing: 'Ongoing',
   reviewed: 'Reviewed',
   cancelled: 'Cancelled',
 }
