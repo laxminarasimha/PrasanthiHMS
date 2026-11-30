@@ -2817,5 +2817,13 @@ span.soon { color: var(--warn); font-weight: 600; }
 /* end of Part D */
 
 /* Stage 3 · Part E: fall risk, To do, the Ward view, pills, nursing times */
+/* The Ward view's "Show" strip: one chip a choice, each with its count, spaced by margins. */
+.ward-show { display: flex; flex-wrap: wrap; align-items: center; margin: 0 0 10px; }
+.ward-show .chip { display: inline-flex; align-items: center; margin: 0 8px 8px 0; padding: 6px 12px; font-size: 0.9rem; }
+.ward-show-count { margin-left: 6px; font-weight: 700; color: var(--text); }
+.ward-show .chip.on .ward-show-count { color: var(--brand); }
+@media screen and (max-width: 700px) {
+  .ward-show .chip { min-height: 44px; }
+}
 /* end of Part E */
 /* Stage 3 ends. */

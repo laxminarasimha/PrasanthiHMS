@@ -48,6 +48,9 @@ const stayDays = (from: string, to?: string | null) =>
 /** What is owed, or what is held in advance, in a few words. */
 const money = (due: number) => (due > 0 ? `${rupees(due)} due` : due < 0 ? `${rupees(-due)} advance` : 'Nothing due')
 
+/** The High fall-risk pill: while the patient is admitted and the stay's latest Morse score is High; never for no score. */
+const highFall = (c: Admission | undefined) => Boolean(c && c.status === 'admitted' && c.fall_risk?.band === 'high')
+
 type View = 'beds' | 'list' | 'ward'
 /** Where this login's choice of view is remembered: per login, so a computer shared by the desk and a nurse keeps each one's. */
 const viewKey = (user: User | null) => `ipd_view:${user?.id ?? 0}`
@@ -140,12 +143,14 @@ export function Ipd() {
 
   const choose = (next: View) => {
     setView(next)
-    // A view asked for in the address gives way to the one chosen, so going back or refreshing keeps the choice.
-    if (params.has('view'))
+    // A view asked for in the address gives way to the one chosen, so going back or refreshing keeps the choice. The
+    // Ward view's choice of beds goes with it.
+    if (params.has('view') || params.has('show'))
       setParams(
         (old) => {
           const kept = new URLSearchParams(old)
           kept.delete('view')
+          kept.delete('show')
           return kept
         },
         { replace: true },
@@ -321,7 +326,7 @@ export function Ipd() {
                 List
               </button>
               {chartsIpd(user) && (
-                <button className={view === 'ward' ? 'active' : ''} onClick={() => choose('ward')} title="The medicines due now on every bed">
+                <button className={view === 'ward' ? 'active' : ''} onClick={() => choose('ward')} title="What is due on every bed">
                   Ward
                 </button>
               )}
@@ -420,6 +425,7 @@ export function Ipd() {
                           </small>
                           {c && <small className="muted">{c.doctor.name}</small>}
                           {c?.is_mlc && <small className="pill warn">MLC</small>}
+                          {highFall(c) && <small className="pill off">High fall risk</small>}
                           {c && <small className={c.due > 0 ? 'due' : 'settled'}>{money(c.due)}</small>}
                         </button>
                       ) : (
@@ -452,6 +458,7 @@ export function Ipd() {
                       </small>
                       <small className="muted">{c.doctor.name}</small>
                       {c.is_mlc && <small className="pill warn">MLC</small>}
+                      {highFall(c) && <small className="pill off">High fall risk</small>}
                       <small className={c.due > 0 ? 'due' : 'settled'}>{money(c.due)}</small>
                     </button>
                   ))}
@@ -517,6 +524,12 @@ export function Ipd() {
                         <>
                           {' '}
                           <span className="pill warn">MLC</span>
+                        </>
+                      )}
+                      {highFall(c) && (
+                        <>
+                          {' '}
+                          <span className="pill off">High fall risk</span>
                         </>
                       )}
                     </td>
