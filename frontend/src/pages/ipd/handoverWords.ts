@@ -58,11 +58,14 @@ export function handoverPreview(h: HandoverNow, nowMs: number): HandoverPreview 
   return { kind: 'other', words: `Handover at ${at}: one of its own, not a shift’s (those are given ${h.windows}).` }
 }
 
-/** A handover's head on its card: "Handover for 8 PM", "Handover at 3:10 PM", "Handover for a bed move, 7:40 PM". */
+/**
+ * A handover's head on its card: "Handover for 8 PM", "Handover at 3:10 PM", "Handover for the move to ICU · Bed 2,
+ * 7:40 PM" ("for a bed move" when the bed cannot be read).
+ */
 export function handoverHead(n: AdmissionNote, day: string): string | null {
   if (!n.handover_for) return null
   if (n.handover_kind === 'other') return `Handover at ${whenAt(n.handover_for, day)}`
-  if (n.handover_kind === 'move') return `Handover for a bed move, ${whenAt(n.handover_for, day)}`
+  if (n.handover_kind === 'move') return `Handover for ${n.handover_move_to ? `the move to ${n.handover_move_to}` : 'a bed move'}, ${whenAt(n.handover_for, day)}`
   return `Handover for ${whenSlot(n.handover_for, day)}`
 }
 

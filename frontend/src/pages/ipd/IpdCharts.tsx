@@ -353,6 +353,7 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
           url={url}
           offset={offset}
           write={write}
+          canChart={canChart}
           canOrder={canOrder}
           canTelephone={canTelephone}
           userId={userId}

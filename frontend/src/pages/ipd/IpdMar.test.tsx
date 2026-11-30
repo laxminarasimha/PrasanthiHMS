@@ -143,12 +143,12 @@ const clampedTo = (full: Mar, params: { from: string; to: string }): Mar => {
 const answerByDays = (chart: BedsideChart, full: Mar) =>
   get.mockImplementation((url: string, config?: { params: { from: string; to: string } }) => Promise.resolve({ data: url.endsWith('/chart/mar') && config ? clampedTo(full, config.params) : chart }))
 
-const showChart = (chart: BedsideChart, props: { canOrder?: boolean; userId?: number; strict?: boolean } = {}) => {
+const showChart = (chart: BedsideChart, props: { canOrder?: boolean; userId?: number; strict?: boolean; canChart?: boolean } = {}) => {
   answer(chart)
   // With the app's own question box, as the app has it at its root: every "are you sure?" opens there.
   const page = (
     <MemoryRouter initialEntries={['/ipd/5?tab=charts&part=medicines']}>
-      <IpdCharts admissionId={5} userId={props.userId ?? 9} canChart canOrder={props.canOrder ?? false} canTelephone={!props.canOrder} usualPart="medicines" caseDoctor={{ id: 2, name: 'Dr Sample Rao' }} />
+      <IpdCharts admissionId={5} userId={props.userId ?? 9} canChart={props.canChart ?? true} canOrder={props.canOrder ?? false} canTelephone={!props.canOrder} usualPart="medicines" caseDoctor={{ id: 2, name: 'Dr Sample Rao' }} />
       <AskHost />
     </MemoryRouter>
   )
@@ -1485,6 +1485,33 @@ describe('a bottle on the medicine chart (the IV chart’s orders)', () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
     expect(post.mock.calls[0]).toEqual([END, { volume_ml: 500 }])
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('still offers Finished on a bottle running at discharge to a login that charts, as the closed chart’s notice says (A6)', async () => {
+    const closed = { ...ivMar('2026-11-29 09:00', { '06:00': six() }), open: false }
+    const gone = (doses?: ChartDose[]): BedsideChart => ({ ...ivBedside(closed, doses), open: false })
+    const view = showChart(gone(), {})
+    expect(await screen.findByText('Running since 6:05 AM · 100 ml/hr · Sample Nurse')).toBeTruthy()
+    expect(screen.getByText(/except ending a bottle that was running at discharge/)).toBeTruthy()
+    // Nothing else may be added: no cell is offered for a new dose.
+    expect(screen.queryByRole('button', { name: /^2 PM: Due/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Finished…' }))
+    // The patient has gone home: the time it finished is asked, never taken as now.
+    expect(within(dialog()).getByText(/The patient has gone home: enter the time the bottle finished/)).toBeTruthy()
+    fireEvent.click(inDialog('500 ml (the whole bottle, as ordered)'))
+    fireEvent.click(inDialog('Record Finished'))
+    expect(post).not.toHaveBeenCalled()
+    fireEvent.change(within(dialog()).getByLabelText(/Time it finished/), { target: { value: '2026-11-29T08:50' } })
+    post.mockResolvedValue({ data: gone([chartBottle({ ended_at: '2026-11-29 08:50' })]) })
+    fireEvent.click(inDialog('Record Finished'))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0]).toEqual([END, { ended_at: '2026-11-29 08:50', volume_ml: 500 }])
+    view.unmount()
+
+    // A login that may only read the chart is offered nothing.
+    showChart(gone(), { canChart: false })
+    expect(await screen.findByText('Running since 6:05 AM · 100 ml/hr · Sample Nurse')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Finished…' })).toBeNull()
   })
 
   it('adds the volume to the intake only when ticked, as IV fluid or as blood, warning of an IV row typed by hand meanwhile (A8)', async () => {

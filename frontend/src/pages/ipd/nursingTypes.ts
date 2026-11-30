@@ -446,7 +446,10 @@ export type WardNursing = {
   fall_risk: WardFallRisk
   /** Null outside every window. */
   handover: WardHandover | null
-  /** This bed's handover notes still to be taken, each until its own `until`; the screen leaves out the login's own. */
+  /**
+   * This login's handover notes to take on this bed (by NursingTimes::toTake at the line's first moment, never a shift
+   * note of a handover this login gave), each listed from its `for` until its `until`.
+   */
   to_take: WardHandoverNote[]
   /** A fact that could not be worked out: "check by hand", never "nothing due". */
   failed: { vitals: boolean; fall_risk: boolean; handover: boolean }

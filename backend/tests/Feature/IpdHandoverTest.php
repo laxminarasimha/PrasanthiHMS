@@ -173,6 +173,13 @@ class IpdHandoverTest extends TestCase
         $this->assertSame(['move', '2026-11-30 19:40'], [$this->onlyNote()->handover_kind, $this->onlyNote()->handover_for->format('Y-m-d H:i')]);
         $this->handover(['handover_kind' => 'shift'])->assertCreated();
         $this->assertSame(['shift', '2026-11-30 20:00'], [$this->onlyNote()->handover_kind, $this->onlyNote()->handover_for->format('Y-m-d H:i')]);
+
+        // The move's note names the bed it was for, as the nurse chose it (answer 15); a later move changes nothing.
+        $this->travelTo('2026-11-30 21:30');
+        BedCharges::moveTo($this->stay->fresh(), Bed::create(['ward' => 'General Ward', 'bed_no' => '9', 'daily_charge' => 800])->id, Carbon::parse('2026-11-30 21:30'));
+        $notes = collect($this->getJson($this->url)->assertOk()->json())->keyBy('handover_kind');
+        $this->assertSame('ICU · Bed 2', $notes['move']['handover_move_to']);
+        $this->assertArrayNotHasKey('handover_move_to', $notes['shift']);
     }
 
     public function test_a_move_before_the_window_opened_asks_nothing(): void

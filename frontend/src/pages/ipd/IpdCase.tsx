@@ -364,6 +364,7 @@ export function IpdCase() {
             usualPart={usualChartPart(user)}
             caseDoctor={admission.doctor}
             onFallRisk={tellFallRisk}
+            patientAge={admission.patient.age ?? null}
           />
         )}
         {tab === 'consultants' && <IpdConsultants admissionId={admission.id} canEdit={canEdit} minDate={admission.admitted_at.slice(0, 10)} maxDate={admission.discharged_at?.slice(0, 10)} />}

@@ -64,6 +64,8 @@ describe('a handover on its card', () => {
   it('names a handover at another time and one for a bed move by their minute', () => {
     expect(handoverHead(note({ handover_for: '2026-11-30 15:10', handover_kind: 'other' }), '2026-11-30')).toBe('Handover at 3:10 PM')
     expect(handoverHead(note({ handover_for: '2026-11-30 19:40', handover_kind: 'move' }), '2026-11-30')).toBe('Handover for a bed move, 7:40 PM')
+    // With the bed it was for, as the nurse chose it (answer 15).
+    expect(handoverHead(note({ handover_for: '2026-11-30 19:40', handover_kind: 'move', handover_move_to: 'ICU · Bed 2' }), '2026-11-30')).toBe('Handover for the move to ICU · Bed 2, 7:40 PM')
     // A mark from before handovers had kinds is a shift's.
     expect(handoverHead(note({ handover_for: '2026-12-01 08:00', handover_kind: null }), '2026-11-30')).toBe('Handover for 8 AM tomorrow')
   })

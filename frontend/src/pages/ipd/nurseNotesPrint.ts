@@ -41,7 +41,7 @@ function handoverWhat(note: AdmissionNote): string {
   const at = note.handover_for as string
   const day = at.slice(0, 10) === note.noted_at.slice(0, 10) ? '' : ` of ${dayLabel(at)}`
   if (note.handover_kind === 'other') return `handover at ${atWords(at, note.noted_at)}`
-  if (note.handover_kind === 'move') return 'for a bed move'
+  if (note.handover_kind === 'move') return note.handover_move_to ? `for the move to ${note.handover_move_to}` : 'for a bed move'
   return `for the ${handoverClock(at)} handover${day}`
 }
 

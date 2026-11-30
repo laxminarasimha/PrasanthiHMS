@@ -82,18 +82,54 @@ final class Handover
      */
     public static function moveBetween(Admission $admission, CarbonInterface $from, CarbonInterface $to): ?array
     {
+        $found = null;
+        foreach (self::moves($admission) as $move) {
+            if ($move['at']->gte($from) && $move['at']->lte($to)) {
+                $found = $move;
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * Every change of the patient's bed, in order: when, and the bed moved to. Read as moveBetween() reads them.
+     *
+     * @return list<array{at: CarbonImmutable, to: string}>
+     */
+    private static function moves(Admission $admission): array
+    {
         $rows = AdmissionBed::query()->where('admission_id', $admission->id)->orderBy('from_at')->orderBy('id')->get();
         $last = null;
-        $found = null;
+        $moves = [];
         foreach (AdmissionBed::joined($rows) as $row) {
             $bed = $row->bed_id ? 'bed '.$row->bed_id : 'at '.mb_strtolower(trim($row->ward.'|'.$row->room.'|'.$row->bed_no));
-            if ($last !== null && $last !== $bed && $row->from_at !== null && $row->from_at->gte($from) && $row->from_at->lte($to)) {
-                $found = ['at' => CarbonImmutable::instance($row->from_at), 'to' => Bed::label($row->ward, $row->room, $row->bed_no)];
+            if ($last !== null && $last !== $bed && $row->from_at !== null) {
+                $moves[] = ['at' => CarbonImmutable::instance($row->from_at), 'to' => Bed::label($row->ward, $row->room, $row->bed_no)];
             }
             $last = $bed;
         }
 
-        return $found;
+        return $moves;
+    }
+
+    /**
+     * The bed a handover for a bed move was for: the latest move up to the minute it was marked (a move handover is
+     * marked only after a move in its window, so that is the one the nurse chose). Null when no move is found then.
+     *
+     * @param  list<array{at: CarbonImmutable, to: string}>  $moves
+     */
+    private static function movedTo(array $moves, CarbonInterface $marked): ?string
+    {
+        $to = null;
+        $until = CarbonImmutable::instance($marked)->startOfMinute()->addMinute();
+        foreach ($moves as $move) {
+            if ($move['at']->lt($until)) {
+                $to = $move['to'];
+            }
+        }
+
+        return $to;
     }
 
     /**
@@ -320,8 +356,13 @@ final class Handover
         $gaveFor = $onWard ? DoseSlots::safely(fn () => self::shiftsGivenBy($viewer, $notes), []) : [];
         $current = NursingTimes::current($now, $settings);
         $giveFrom = $current !== null ? $current['opens_at'] : $now->subMinutes(self::GIVE_RECENT_MINUTES);
+        // The beds moved to, read once and only when a note is a handover for a bed move (owner, answer 15: "for the
+        // move to ICU bed 2"); a failed read names no bed.
+        $moves = $notes->contains(fn (AdmissionNote $n) => $n->handover_kind === 'move' && $n->handover_for !== null)
+            ? DoseSlots::safely(fn () => self::moves($admission), [])
+            : [];
 
-        return $notes->map(function (AdmissionNote $note) use ($viewer, $open, $now, $settings, $readable, $vitals, $gaveFor, $giveFrom) {
+        return $notes->map(function (AdmissionNote $note) use ($viewer, $open, $now, $settings, $readable, $vitals, $gaveFor, $giveFrom, $moves) {
             $mark = $note->fingerprint();
             $row = $note->toArray();
             $row['mark'] = $mark;
@@ -329,6 +370,9 @@ final class Handover
             $row['changed_after_taken'] = $note->taken_at !== null && $note->taken_mark !== $mark;
             $row['handover_actions'] = self::actions($note, $viewer, $open, $now, $settings, $giveFrom, $gaveFor);
             $row['figures'] = self::figures($note, $vitals, $readable);
+            if ($note->handover_kind === 'move' && $note->handover_for !== null) {
+                $row['handover_move_to'] = self::movedTo($moves, $note->handover_for);
+            }
 
             return $row;
         })->values()->all();

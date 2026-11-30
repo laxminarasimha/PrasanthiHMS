@@ -746,6 +746,8 @@ export type AdmissionNote = {
   /** The handover it is for (the 8 PM one), or the minute a handover at another time was marked; null for a note that is none. */
   handover_for?: string | null
   handover_kind?: HandoverKind | null
+  /** A handover for a bed move: the bed it was for ("ICU · Bed 2"), sent only then; null when it cannot be read. */
+  handover_move_to?: string | null
   /** When it was marked. */
   handover_at?: string | null
   taker?: { id: number; name: string } | null

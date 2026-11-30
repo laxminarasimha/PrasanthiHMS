@@ -616,6 +616,40 @@ class IpdInfusionTest extends TestCase
         $this->assertSame(['order_id', 'title', 'frequency', 'last_given_at', 'about_next'], array_keys(collect($bed['untimed'])->firstWhere('order_id', $drip)));
     }
 
+    public function test_to_do_names_a_stopped_orders_bottle_and_a_day_old_bottle_until_finished_takes_both_away(): void
+    {
+        $tds = $this->tds();
+        $drip = $this->write(['title' => 'IVF Sample RL 500 ml', 'frequency' => 'continuous', 'slots' => [], 'prn' => false, 'stat' => false, 'infusion' => 'fluid']);
+        $this->travelTo('2026-11-28 10:30');
+        $this->start($drip, ['rate' => '80 ml/hr'])->assertCreated();
+        $this->travelTo('2026-11-29 06:05');
+        $this->start($tds, ['slot' => '06:00', 'slot_on' => '2026-11-29', 'rate' => '100 ml/hr'])->assertCreated();
+        $this->travelTo('2026-11-29 11:30');
+        Sanctum::actingAs($this->doctor);
+        $this->postJson("{$this->url}/orders/{$tds}/stop")->assertOk();
+
+        // The nurse's medicines line, for this patient: both bottles said, and the line presses (A3, A4).
+        $line = function (): ?array {
+            Sanctum::actingAs($this->nurse);
+
+            return collect($this->getJson('/api/todo')->assertOk()->json('waiting'))->flatMap(fn ($s) => collect($s['items'])->mapWithKeys(fn ($i) => [$s['key'].'.'.$i['key'] => $i]))->get('ipd.medicines_due');
+        };
+        $row = fn (): ?array => collect($line()['rows'] ?? [])->first(fn (array $r) => str_contains((string) $r['to'], "/ipd/{$this->case->id}?"));
+        $this->assertTrue($line()['urgent']);
+        $before = $row();
+        $this->assertNotNull($before);
+        $this->assertStringContainsString('Stopped at 11:30 AM by Dr Sample Doctor while running (since 6:05 AM): IVF Sample NS 500 ml, take it down, then record Finished', $before['detail']);
+        $this->assertStringContainsString('No end recorded since yesterday 10:30 AM (25 h): IVF Sample RL 500 ml, check it', $before['detail']);
+
+        // Finished on each: both leave the line.
+        $this->postJson("{$this->url}/doses/{$this->bottleOf($tds)->id}/end", ['volume_ml' => 300])->assertOk();
+        $this->assertStringNotContainsString('take it down', (string) ($row()['detail'] ?? ''));
+        $this->postJson("{$this->url}/doses/{$this->bottleOf($drip)->id}/end")->assertOk();
+        $after = (string) ($row()['detail'] ?? '');
+        $this->assertStringNotContainsString('take it down', $after);
+        $this->assertStringNotContainsString('No end recorded', $after);
+    }
+
     public function test_the_going_home_medicines_leave_the_bottles_out(): void
     {
         $this->tds();

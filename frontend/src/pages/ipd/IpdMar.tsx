@@ -49,6 +49,8 @@ type Props = {
   url: string
   offset: number
   write: boolean
+  /** May chart at all: with the chart closed, still ends a bottle that was running at discharge (A6). */
+  canChart?: boolean
   canOrder: boolean
   canTelephone: boolean
   userId?: number
@@ -63,7 +65,7 @@ type Props = {
  * bottle still running is said on its row with Finished. What is due, overdue, covered or held off by a running bottle
  * comes from the server; between its answers the cells only move forward by the server's clock.
  */
-export function IpdMar({ chart, url, offset, write, canOrder, canTelephone, userId, caseDoctor, send, refreshMar }: Props) {
+export function IpdMar({ chart, url, offset, write, canChart, canOrder, canTelephone, userId, caseDoctor, send, refreshMar }: Props) {
   const mar = chart.mar ?? null
   // The device's clock, moved on every few seconds; the server's clock is this plus the offset. Never the phone's own time.
   const [deviceNow, setDeviceNow] = useState(0)
@@ -246,6 +248,8 @@ export function IpdMar({ chart, url, offset, write, canOrder, canTelephone, user
   const stopped = chart.orders.filter((o) => o.stopped_at)
   const orderButton = chart.open && (canOrder || (canTelephone && mar && mar.doctors.length > 0))
   const canTap = write && busy === null
+  /** Finished: while the chart is open, or after discharge for a bottle still running then (A6), by a charting login. */
+  const canEnd = (write || Boolean(canChart && !chart.open)) && busy === null
 
   /** A bottle's words on the chart: running since when, at what rate, a later bottle started, its order stopped. */
   const bottleWords = (o: ChartOrder, b: ChartDose) => {
@@ -260,7 +264,7 @@ export function IpdMar({ chart, url, offset, write, canOrder, canTelephone, user
     )
   }
   const finishButton = (o: ChartOrder, b: ChartDose) =>
-    canTap && (
+    canEnd && (
       <button type="button" className="btn small-btn" onClick={() => finish(o.id, b.id)}>
         Finished…
       </button>
@@ -378,6 +382,7 @@ export function IpdMar({ chart, url, offset, write, canOrder, canTelephone, user
           chart={chart}
           nowMs={nowMs}
           write={write}
+          canChart={canChart}
           url={url}
           send={send}
           bottle={opened.bottle ?? null}

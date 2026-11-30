@@ -39,9 +39,10 @@ describe('the nurse notes on paper', () => {
     const rows = rowsOf([
       note('2026-11-29 15:10', { handover_for: '2026-11-29 15:10', handover_kind: 'other', handover_at: '2026-11-29 15:10' }),
       note('2026-11-29 19:30', { handover_for: '2026-11-29 19:30', handover_kind: 'move', handover_at: '2026-11-29 19:30' }),
+      note('2026-11-29 19:45', { handover_for: '2026-11-29 19:45', handover_kind: 'move', handover_at: '2026-11-29 19:45', handover_move_to: 'ICU · Bed 2' }),
       note('2026-11-30 23:30', { handover_for: '2026-12-01 08:00', handover_kind: 'shift', handover_at: '2026-11-30 23:30' }),
     ])
-    expect(rows.map((r) => r.given?.what)).toEqual(['handover at 3:10 PM', 'for a bed move', 'for the 8 AM handover of 1 Dec'])
+    expect(rows.map((r) => r.given?.what)).toEqual(['handover at 3:10 PM', 'for a bed move', 'for the move to ICU · Bed 2', 'for the 8 AM handover of 1 Dec'])
   })
 
   it('prints an older note’s own boxes small above its words, never as chart readings', () => {
