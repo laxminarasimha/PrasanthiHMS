@@ -100,6 +100,11 @@ class IpdInfusionController extends Controller
                 if ($at->lt($locked->given_at)) {
                     throw ValidationException::withMessages(['ended_at' => 'It cannot have finished before it was started at '.$locked->given_at->format('g:i A').'.']);
                 }
+                // Nor before a rate change already recorded on it: the IV sheet would show a rate after the end.
+                $last = AdmissionDoseRate::where('admission_dose_id', $locked->id)->orderByDesc('changed_at')->orderByDesc('id')->first();
+                if ($last && $at->lt($last->changed_at)) {
+                    throw ValidationException::withMessages(['ended_at' => 'The rate was changed at '.$last->changed_at->format('g:i A').': it cannot have finished before that.']);
+                }
                 $locked->update(['ended_at' => $at, 'ended_by' => $user->id, 'ended_entered_at' => now(), 'volume_ml' => $data['volume_ml'] ?? null]);
                 if ($toIntake) {
                     $this->intakeOf($admission, $order, $locked, (int) $data['volume_ml'], $data['kind'] ?? 'IV fluid', $user->id);

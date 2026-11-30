@@ -9,6 +9,7 @@ import {
   laterStartLine,
   logDays,
   logTime,
+  notBefore,
   openBottles,
   plainVolume,
   rateEntryLine,
@@ -112,6 +113,13 @@ describe('a rate, as the nurse sets it', () => {
     expect(rateNow({ rate: '100 ml/hr', rates: [] })).toBe('100 ml/hr')
     expect(rateNow({ rate: '100 ml/hr', rates: [{ rate: '60 ml/hr' }, { rate: '40 ml/hr' }] })).toBe('40 ml/hr')
     expect(rateNow({ rate: null })).toBeNull()
+  })
+
+  it('keeps an end or a later change from going before the last change, or before the start when there is none (B3)', () => {
+    expect(notBefore({ given_at: '2026-11-29 06:05', rates: [] })).toBe('2026-11-29 06:05')
+    expect(notBefore({ given_at: '2026-11-29 06:05' })).toBe('2026-11-29 06:05')
+    expect(notBefore({ given_at: '2026-11-29 06:05', rates: [{ rate: '60 ml/hr', at: '2026-11-29 09:00' }, { rate: '40 ml/hr', at: '2026-11-29 11:00' }] })).toBe('2026-11-29 11:00')
+    expect(notBefore({ given_at: '2026-11-28 22:05', rates: [{ rate: '60 ml/hr', changed_at: '2026-11-29 01:00' }] })).toBe('2026-11-29 01:00')
   })
 
   it('reads every rate a bottle ran at in the log, and a change on its own for its removal', () => {

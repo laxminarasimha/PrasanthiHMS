@@ -34,6 +34,19 @@ export function rateNow(b: Rated): string | null {
 const changedAt = (r: { at?: string | null; changed_at?: string }) => r.at ?? r.changed_at ?? null
 
 /**
+ * The earliest a bottle can have finished, or had its rate changed again: its last rate change, else its start. The
+ * server refuses anything earlier; the time box starts there.
+ */
+export function notBefore(b: Rated & { given_at: string }): string {
+  let floor = b.given_at
+  for (const r of b.rates ?? []) {
+    const at = changedAt(r)
+    if (at !== null && at > floor) floor = at
+  }
+  return floor
+}
+
+/**
  * "Running since 6:05 AM · 100 ml/hr · Sample Nurse A", or, once its rate was changed, "Running · 60 ml/hr since 11:00
  * AM · started 6:05 AM at 100 ml/hr": what the running bottle's line says.
  */

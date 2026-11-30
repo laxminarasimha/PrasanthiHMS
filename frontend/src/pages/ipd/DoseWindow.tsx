@@ -5,7 +5,7 @@ import { Popup } from '../../components/Popup'
 import { ask } from '../../questions'
 import { useSendOnce } from '../../sendOnce'
 import { addDays, inputValue, serverMs, serverStamp, shortDate, slotWord, stamp, whenAt } from './chartClock'
-import { bottleFrom, laterStartLine, plainVolume, RATE_UNITS, rateOf, runningLine, startCells, startChoiceLabel, stoppedLine, typedWhileRunning, type Bottle, type RateUnit, type StartCell } from './ivRows'
+import { bottleFrom, laterStartLine, notBefore, plainVolume, RATE_UNITS, rateOf, runningLine, startCells, startChoiceLabel, stoppedLine, typedWhileRunning, type Bottle, type RateUnit, type StartCell } from './ivRows'
 import { actionsFor, asNeededLine, cellOf, dayBox, entryLine, isBottle, lastGivenLine, orderLine, otherOrderLine, removeQuestion, serverDay, stateAt, timeBox, type BedsideChart, type DoseTarget, type Sent } from './marGrid'
 import type { DoseBody, Mar, MarAction, MarDose } from './marTypes'
 import { URINE_KETONES, URINE_SUGAR, type EndBody, type InfusionRow, type IntakeBody, type RateBody, type SugarMark, type UrineKetones, type UrineSugar } from './nursingTypes'
@@ -667,7 +667,7 @@ export function DoseWindow({ target, mar, chart, nowMs, write, canChart, url, se
           onChange={(v) => setEndNow(v === 'now')}
         />
       )}
-      {(!endNow || !chart.open) && timeField(labelText, key, { min: stepBottle ? inputValue(stepBottle.given_at) : undefined, max })}
+      {(!endNow || !chart.open) && timeField(labelText, key, { min: stepBottle ? inputValue(notBefore(stepBottle)) : undefined, max })}
     </>
   )
 

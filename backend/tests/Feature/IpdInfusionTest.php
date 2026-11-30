@@ -433,6 +433,25 @@ class IpdInfusionTest extends TestCase
         $this->deleteJson("{$this->url}/doses/{$bottle->id}/rates/".AdmissionDoseRate::value('id'))->assertStatus(422)->assertJsonPath('errors.entry.0', 'This bottle has finished, so its rate changes stay as recorded.');
     }
 
+    public function test_finished_is_never_timed_before_the_bottles_last_rate_change(): void
+    {
+        $order = $this->write(['frequency' => 'continuous', 'slots' => [], 'prn' => false, 'stat' => false, 'infusion' => 'fluid']);
+        $this->travelTo('2026-11-29 09:00');
+        $this->start($order, ['rate' => '100 ml/hr'])->assertCreated();
+        $bottle = $this->bottleOf($order);
+        $this->travelTo('2026-11-29 11:00');
+        $this->postJson("{$this->url}/doses/{$bottle->id}/rate", ['rate' => '60 ml/hr'])->assertOk();
+
+        // An end typed before the change already recorded would leave the IV sheet a rate after the end: refused.
+        $this->travelTo('2026-11-29 11:30');
+        $this->postJson("{$this->url}/doses/{$bottle->id}/end", ['ended_at' => '2026-11-29 10:30'])->assertStatus(422)
+            ->assertJsonPath('errors.ended_at.0', 'The rate was changed at 11:00 AM: it cannot have finished before that.');
+        $this->assertNull($bottle->fresh()->ended_at);
+        // At the change itself, or after it: recorded.
+        $this->postJson("{$this->url}/doses/{$bottle->id}/end", ['ended_at' => '2026-11-29 11:00'])->assertOk();
+        $this->assertSame('2026-11-29 11:00', $bottle->fresh()->ended_at->format('Y-m-d H:i'));
+    }
+
     // ---- Removals ----
 
     public function test_a_bottle_on_the_intake_and_a_reading_an_insulin_dose_was_decided_on_are_not_removed_first_and_nothing_once_the_stay_is_closed(): void

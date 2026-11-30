@@ -274,6 +274,22 @@ describe('starting, changing and finishing a bottle', () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith(`${URL}/doses/70/end`, { ended_at: '2026-11-29 08:50' }))
   })
 
+  it('keeps Finished’s time, and a later rate change’s, from going before the bottle’s last rate change, as the server does (B3)', async () => {
+    const changed = { id: 3, at: '2026-11-29 11:00', rate: '60 ml/hr', by: B, removable: false }
+    const chart = running('2026-11-29 11:30')
+    chart.mar = mar('2026-11-29 11:30', { '06:00': cell('2026-11-29 06:00', { state: 'done', chase_until: null, window_to: '2026-11-29 13:00', doses: [entry({ rates: [changed] })] }) })
+    show(chart, sheet([row({ rates: [changed] })]))
+    const list = await infusions()
+    fireEvent.click(within(list).getByRole('button', { name: 'Finished…' }))
+    fireEvent.click(inDialog('At another time…'))
+    expect((within(dialog()).getByLabelText(/Time it finished/) as HTMLInputElement).min).toBe('2026-11-29T11:00')
+    fireEvent.click(inDialog('Cancel'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    fireEvent.click(within(list).getByRole('button', { name: 'Change rate…' }))
+    fireEvent.click(inDialog('At another time…'))
+    expect((within(dialog()).getByLabelText(/Time the rate was changed/) as HTMLInputElement).min).toBe('2026-11-29T11:00')
+  })
+
   it('offers nothing to a login that only reads the chart', async () => {
     show(running(), sheet([row({ removable: false })]), false)
     const list = await infusions()
