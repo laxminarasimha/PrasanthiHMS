@@ -62,6 +62,7 @@ export function Popup({ title, sub, onClose, onSubmit, size, children, foot, act
   const box = useRef<HTMLDivElement & HTMLFormElement>(null)
   const titleId = useId()
   const typed = useRef(false)
+  const pressedOutside = useRef(false)
   const [nudge, setNudge] = useState(false)
   // The latest close, without re-running the opening below each time the page draws (that would pull the cursor back).
   const close = useRef(onClose)
@@ -150,8 +151,17 @@ export function Popup({ title, sub, onClose, onSubmit, size, children, foot, act
   return createPortal(
     <div
       className="modal-back"
+      // A click outside counts once it is over: pressed and let go on the dark cover. Closing on the press itself let
+      // the rest of a tap land on whatever lay under the cover (a filter, a tab of the bottom bar), so the page behind
+      // changed as the window closed. A press that starts inside the window and ends outside (selecting words) is not
+      // a click outside either.
       onMouseDown={(e) => {
-        if (e.target !== e.currentTarget || busy) return
+        pressedOutside.current = e.target === e.currentTarget
+      }}
+      onClick={(e) => {
+        const outside = pressedOutside.current && e.target === e.currentTarget
+        pressedOutside.current = false
+        if (!outside || busy) return
         if (typed.current || unsaved) setNudge(true)
         else onClose()
       }}

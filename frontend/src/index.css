@@ -353,7 +353,9 @@ tbody tr.empty td { text-align: center; color: var(--muted); padding: 32px; whit
 .pill.ok { color: var(--ok); background: var(--ok-soft); }
 .pill.owed { color: var(--danger); background: var(--danger-soft); }
 /* A window over the page, for something looked at as a whole and then closed: a patient's bills of the day. */
-.modal-back { position: fixed; top: 0; right: 0; bottom: 0; left: 0; inset: 0; z-index: 70; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-items: start; padding: 6vh 16px 24px; overflow-y: auto; background: rgba(31, 26, 36, 0.5); }
+.modal-back { position: fixed; top: 0; right: 0; bottom: 0; left: 0; inset: 0; z-index: 70; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-items: start; padding: 6vh 16px 24px; overflow-y: auto; overscroll-behavior: contain; background: rgba(31, 26, 36, 0.6); }
+/* While a window is open the page behind stays still (layers.ts pageBehind). */
+html.window-open { overflow: hidden; padding-right: var(--scroll-bar, 0px); }
 .modal { width: 780px; max-width: 100%; width: min(780px, 100%); min-width: 0; background: var(--surface); color: var(--text); border-radius: 14px; padding: 20px 22px; box-shadow: 0 24px 70px rgba(0, 0, 0, 0.3); outline: none; }
 .modal .panel-head { margin-bottom: 12px; }
 .modal .tiles { margin-bottom: 4px; }
