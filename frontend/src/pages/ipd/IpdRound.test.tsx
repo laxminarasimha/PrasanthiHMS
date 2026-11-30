@@ -510,6 +510,47 @@ describe('the rounds as the chart shows them', () => {
     expect(get.mock.calls.find(([url]) => url === `${URL}/rounds`)?.[1]).toEqual({ params: { to: '2026-11-29' }, shownOnScreen: true })
   })
 
+  it('reads the day 8 AM moves off the chart with the earlier days once, and after a failure again only when asked', async () => {
+    const dayBefore = tprDay({ date: '2026-11-29', from: '2026-11-29 08:00', to: '2026-11-30 08:00', whole: true, rows: [tprRow({ at: '2026-11-29 14:00', vital_id: 50, pulse: 76, removable: false })] })
+    // A look after 8 AM: the chart's days now start on 1 Dec, so 30 Nov is read with the earlier days; that read fails.
+    const rolled = roundsOf({ now: '2026-12-01 08:05', days: [tprDay({ date: '2026-12-01', from: '2026-12-01 08:00', to: '2026-12-01 08:05', rows: [] })] })
+    let looked = false
+    serve(chartOf(), (params) => {
+      if (params.to === '2026-11-29') return Promise.resolve({ data: roundsOf({ days: [dayBefore] }) })
+      if (params.to === '2026-11-30') return new Promise((_, fail) => window.setTimeout(() => fail({ response: { status: 500 } }), 10))
+      looked = true
+      return Promise.resolve({ data: rolled })
+    })
+    const rolledReads = () => get.mock.calls.filter(([url, config]) => url === `${URL}/rounds` && config?.params?.to === '2026-11-30').length
+    // A wait in which the screen runs as it would on a phone: its reads answered and drawn as they come.
+    const pause = (ms: number) => {
+      const until = Date.now() + ms
+      return waitFor(() => expect(Date.now()).toBeGreaterThanOrEqual(until), { timeout: ms + 1000 })
+    }
+    show(chartOf())
+    await ready()
+    fireEvent.click(screen.getByRole('button', { name: 'Show the days before 30 Nov' }))
+    expect(await screen.findByText('29 Nov 2:00 PM')).toBeTruthy()
+
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+    try {
+      document.dispatchEvent(new Event('visibilitychange'))
+      await waitFor(() => expect(looked).toBe(true))
+      expect(await screen.findByRole('button', { name: 'try again' })).toBeTruthy()
+      await pause(300)
+      expect(rolledReads()).toBe(1)
+
+      // Asked again: one more read of it, and no more.
+      fireEvent.click(screen.getByRole('button', { name: 'try again' }))
+      await waitFor(() => expect(rolledReads()).toBe(2))
+      await pause(300)
+      expect(rolledReads()).toBe(2)
+      expect(screen.getByRole('button', { name: 'try again' })).toBeTruthy()
+    } finally {
+      Reflect.deleteProperty(document, 'visibilityState')
+    }
+  })
+
   it('says when its look could not be made, so the table is checked before recording', async () => {
     serve(chartOf({ rounds: roundsOf({ now: '2026-11-30 09:50' }) }), () => Promise.reject(new Error('Network Error')))
     show(chartOf({ rounds: roundsOf({ now: '2026-11-30 09:50' }) }))

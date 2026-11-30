@@ -156,8 +156,9 @@ export function IpdRound({ chart, url, offset, write, canChart, send, refreshRou
     if (earlier) void readEarlier(earlier.before)
   }
   // At 8 AM the chart's two days move on by one: the day they let go of is read with the earlier ones, never left out.
+  // A read that failed is sent again only from "try again", never by itself: on a lost connection it would go on and on.
   useEffect(() => {
-    if (!earlier || earlier.before >= before || earlierState === 'loading') return
+    if (!earlier || earlier.before >= before || earlierState !== 'idle') return
     const timer = window.setTimeout(() => void readEarlier(before), 0)
     return () => window.clearTimeout(timer)
   }, [earlier, before, earlierState, readEarlier])
