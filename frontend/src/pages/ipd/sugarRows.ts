@@ -72,14 +72,7 @@ export const reasonFrom = (d: SugarDraft): string | null => (d.mark ? `GRBS ${d.
 export const sugarOut = (grbs: number | null | undefined, mark?: SugarMark | null) => Boolean(mark) || (grbs !== null && grbs !== undefined && (grbs < 70 || grbs > 250))
 
 /** The newest sugar of the chart's readings, a meter's HI or LO included: the latest-reading tile. */
-export function latestSugar(vitals: ChartVital[]): { at: string; grbs: number | null; mark: SugarMark | null } | null {
-  let best: ChartVital | null = null
-  for (const v of vitals) {
-    if (v.blood_sugar === null && !v.blood_sugar_mark) continue
-    if (!best || v.recorded_at > best.recorded_at || (v.recorded_at === best.recorded_at && v.id > best.id)) best = v
-  }
-  return best ? { at: best.recorded_at, grbs: best.blood_sugar_mark ? null : best.blood_sugar, mark: best.blood_sugar_mark ?? null } : null
-}
+export const latestSugar = (vitals: ChartVital[]) => newestSugar(vitals, null)
 
 /**
  * The latest sugar of the chart's readings and the log's together, by its time and then the later entry: the newer of
