@@ -6,6 +6,7 @@ import { fullName } from '../format'
 import { recentLine, useRecentPatients, type RecentPatient } from '../recentPatients'
 import type { Patient } from '../types'
 import { leaveThen } from '../unsaved'
+import { useFittingPrompt } from '../fittingWords'
 
 /** Something other than a patient that the top search found: a bill, order or IPD number, a medicine, a doctor, staff or a rep. */
 type Found = { kind: string; label: string; detail: string | null; to?: string; new_tab?: boolean; doctor_id?: number }
@@ -21,6 +22,9 @@ const KIND_LABEL: Record<string, string> = {
  * pharmacy counter, where the chosen patient is put on the bill being made; a screen can pass onPick to do
  * something else with the chosen patient.
  */
+/** What the top bar's search box says, longest first: the first that fits the box is shown. */
+const TOP_BAR_PROMPTS = ['Patient, bill, medicine…', 'Patient, bill…', 'Search'] as const
+
 export function PatientSearch({ onPick, placeholder, className = 'patient-search' }: { onPick?: (p: Patient) => void; placeholder?: string; className?: string }) {
   const navigate = useNavigate()
   const { pathname } = useLocation()
@@ -30,6 +34,9 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
   const [found, setFound] = useState<{ query: string; patients: Patient[] } | null>(null)
   // The other things found, only in the top bar's own search (not on the counter, nor where a screen picks a patient).
   const wide = !onPick && !billing
+  // The top bar's box says what it finds in as many words as fit it: wide on a tablet, narrow on a laptop or a phone.
+  const field = useRef<HTMLInputElement>(null)
+  const prompt = useFittingPrompt(field, TOP_BAR_PROMPTS)
   const [others, setOthers] = useState<{ query: string; items: Found[] } | null>(null)
   const [doctor, setDoctor] = useState<number | null>(null)
   const [open, setOpen] = useState(false)
@@ -92,8 +99,9 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
   return (
     <div className={className} ref={box}>
       <input
+        ref={field}
         type="search"
-        placeholder={placeholder ?? (billing ? 'Find a patient to bill' : wide ? 'Patient, bill, medicine…' : 'Find a patient')}
+        placeholder={placeholder ?? (billing ? 'Find a patient to bill' : wide ? prompt : 'Find a patient')}
         value={query}
         onFocus={() => {
           setOpen(true)

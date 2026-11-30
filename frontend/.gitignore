@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Visual tests (npm run test:visual): what a run leaves behind. The approved pictures in e2e/*-snapshots are kept.
+test-results/
+playwright-report/

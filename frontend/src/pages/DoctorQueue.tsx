@@ -114,7 +114,7 @@ export function DoctorQueue() {
             ))}
           </select>
         )}
-        <input className="search" type="search" placeholder="Search by name, mobile or ID" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input className="search" type="search" placeholder="Name, mobile or ID" value={search} onChange={(e) => setSearch(e.target.value)} />
         <PatientSearch className="patient-search on-page" placeholder="+ New visit: find a patient" onPick={startVisit} />
         <span className="muted">
           Pending: <strong className="loads">{pending}</strong> · Completed: <strong className="loads">{done}</strong>
