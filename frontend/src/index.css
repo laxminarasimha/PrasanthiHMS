@@ -2284,6 +2284,26 @@ tr.asked > td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
   .beds { grid-template-columns: 1fr 1fr; gap: 8px; }
   .bed { min-height: 112px; padding: 10px; }
 }
+/* Changing beds by dragging a patient on the bed board (BedBoard.tsx, bedDrag.ts). Margins only: no flex gap, for old phones. */
+.bed-board-hint { margin: 0 0 12px; }
+.bed-board-hint.said { color: var(--ok); font-weight: 700; }
+.bed.movable { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+body.bed-dragging { -webkit-user-select: none; user-select: none; cursor: grabbing; }
+body.bed-dragging .bed { cursor: grabbing; }
+.bed-board.dragging .bed:hover { transform: none; box-shadow: none; }
+.bed-board .bed.carried { opacity: 0.4; }
+.bed-board .bed.can-drop { border-color: var(--brand); }
+.bed-board .bed.drop-here { border-style: solid; border-color: var(--brand); background: var(--brand-soft); box-shadow: 0 0 0 3px var(--ring); }
+.bed-board .bed.drop-here.can-swap { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 3px var(--accent-line); }
+.bed-board .bed.just-moved { animation: bed-moved 2.6s ease-out; }
+@keyframes bed-moved { 0%, 40% { background: var(--brand-soft); box-shadow: 0 0 0 3px var(--ring); } 100% { background: var(--surface); box-shadow: none; } }
+@media (prefers-reduced-motion: reduce) { .bed-board .bed.just-moved { animation: none; outline: 3px solid var(--ring); } }
+.bed-ghost { position: fixed; left: 0; top: 0; z-index: 90; pointer-events: none; max-width: 260px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--brand); background: var(--surface); color: var(--text); box-shadow: 0 10px 28px var(--shadow); }
+.bed-ghost strong { display: block; overflow-wrap: anywhere; }
+.bed-ghost small { display: block; margin-top: 2px; color: var(--muted); font-size: 0.82rem; }
+.bed-ghost.will-move small { color: var(--brand); font-weight: 700; }
+.bed-ghost.will-swap small { color: var(--warn); font-weight: 700; }
+.bed-ghost.by-touch { padding: 10px 14px; }
 
 /* IPD case header: the facts staff ask for first, in one strip */
 /* The patient's name keeps room to read; when the card is narrow, the status and both print buttons go to the next

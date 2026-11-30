@@ -59,6 +59,7 @@ class RecordActivity
         'POST pharmacy/subscriptions/{subscription}/prepared' => 'Marked a monthly medicine pack as made',
         'POST ipd/admissions' => 'Admitted a patient',
         'PUT ipd/admissions/{admission}' => 'Changed an IPD case',
+        'POST ipd/admissions/{admission}/swap-bed' => 'Swapped two patients’ beds',
         'POST ipd/admissions/{admission}/charges' => 'Added an IPD charge',
         'PUT ipd/admissions/{admission}/charges/{charge}' => 'Changed an IPD charge',
         'DELETE ipd/admissions/{admission}/charges/{charge}' => 'Removed an IPD charge',

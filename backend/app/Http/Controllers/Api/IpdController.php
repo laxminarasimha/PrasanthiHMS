@@ -52,6 +52,9 @@ class IpdController extends Controller
         'aadhaar_no' => 'Aadhaar number', 'gst_no' => 'GST number', 'auto_bed_charge' => 'Daily bed charge', 'is_day_care' => 'Day care', 'discharge_summary' => 'Discharge summary',
     ];
 
+    /** A move from a bed board read before another screen moved the patient. */
+    private const MOVED_ELSEWHERE = 'This patient was moved to another bed on another screen a moment ago. Look at the beds again.';
+
     // ---- Beds ----
 
     public function beds(): JsonResponse
@@ -377,7 +380,12 @@ class IpdController extends Controller
             'gst_no' => ['sometimes', 'nullable', 'string', 'max:20'],
             'auto_bed_charge' => ['sometimes', 'boolean'],
             'is_day_care' => ['sometimes', 'boolean'],
+            // The bed the screen showed the patient in, sent with a move made on the bed board (empty: no bed). Not saved:
+            // the move is refused when the patient is no longer there, moved on another screen after the board was read.
+            'bed_from' => ['sometimes', 'nullable', 'integer'],
         ], ['aadhaar_no.regex' => 'An Aadhaar number has 12 digits.']);
+        $seenIn = array_key_exists('bed_from', $data) ? ['bed' => $data['bed_from']] : null;
+        unset($data['bed_from']);
         $data = self::bedAsNumber(AdmissionPapers::stayFields($data));
         $labels = self::CASE_LABELS + AdmissionPapers::STAY_LABELS;
         $facts = fn (Admission $case) => $case->only(array_keys(self::CASE_LABELS)) + AdmissionPapers::stayFacts($case);
@@ -385,10 +393,13 @@ class IpdController extends Controller
         // it already was is not written, so it never undoes what another screen saved a moment before (a bed move above all).
         $changes = array_intersect_key($data, (clone $admission)->fill($data)->getDirty());
 
-        [$case, $before] = DB::transaction(function () use ($data, $changes, $admission, $request, $facts) {
+        [$case, $before] = DB::transaction(function () use ($data, $changes, $admission, $request, $facts, $seenIn) {
             // The case is held and read again before anything else is read (see Admission::hold), so a discount is weighed
             // against the charges as they stand, and a discharge saved in the meantime is seen.
             $case = Admission::hold($admission->id);
+            if ($seenIn !== null && (int) $case->bed_id !== (int) $seenIn['bed']) {
+                throw ValidationException::withMessages(['bed_id' => self::MOVED_ELSEWHERE]);
+            }
             $before = $facts($case);
             if (isset($data['discount'])) {
                 $this->refuseIfBillApproved($case);
@@ -426,6 +437,73 @@ class IpdController extends Controller
         }
 
         return response()->json($this->present($admission));
+    }
+
+    /**
+     * Two admitted patients change beds with each other: one dropped on the other on the bed board. Both cases are held
+     * first, the lower number first, so two swaps sent at once never each wait for the other; then the two beds, in the
+     * same order. The days of stay begun so far are charged for the beds the patients were in, and both moves are saved
+     * at the same moment. Refused when either patient was moved or has left since the board was read, and when either
+     * bed has been switched off in Setup (a patient may leave such a bed but no one is put into it).
+     */
+    public function swapBed(Request $request, Admission $admission): JsonResponse
+    {
+        $data = $request->validate([
+            'with' => ['required', 'integer'],
+            // The beds the board showed the two patients in.
+            'bed_from' => ['required', 'integer'],
+            'with_bed_from' => ['required', 'integer'],
+        ]);
+        $otherId = (int) $data['with'];
+        if ($otherId === $admission->id) {
+            throw ValidationException::withMessages(['with' => 'Drop the patient on another patient’s bed to swap them.']);
+        }
+        $user = $request->user();
+
+        [$one, $two, $beds] = DB::transaction(function () use ($admission, $otherId, $data, $user) {
+            $ids = [$admission->id, $otherId];
+            sort($ids);
+            $held = [];
+            foreach ($ids as $id) {
+                $held[$id] = Admission::hold($id);
+            }
+            $one = $held[$admission->id];
+            $two = $held[$otherId];
+            foreach ([$one, $two] as $case) {
+                if ($case->status !== 'admitted') {
+                    throw ValidationException::withMessages(['with' => "IPD {$case->ipd_no} has just been closed. Look at the beds again."]);
+                }
+            }
+            if ((int) $one->bed_id !== (int) $data['bed_from'] || (int) $two->bed_id !== (int) $data['with_bed_from']) {
+                throw ValidationException::withMessages(['with' => 'One of these patients was moved to another bed on another screen a moment ago. Look at the beds again.']);
+            }
+            $beds = Bed::whereIn('id', [$one->bed_id, $two->bed_id])->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            foreach ($beds as $bed) {
+                if (! $bed->is_active) {
+                    throw ValidationException::withMessages(['with' => Bed::label($bed->ward, $bed->room, $bed->bed_no).' is switched off in Setup, so no one can be moved into it.']);
+                }
+            }
+
+            $first = (int) $one->bed_id;
+            $second = (int) $two->bed_id;
+            // What each owes for the bed they were in is settled before either moves.
+            BedCharges::bringUpToDate($one);
+            BedCharges::bringUpToDate($two);
+            $at = now();
+            $one->update(['bed_id' => $second]);
+            $two->update(['bed_id' => $first]);
+            BedCharges::moveTo($one, $second, $at, $user->id);
+            BedCharges::moveTo($two, $first, $at, $user->id);
+
+            return [$one, $two, $beds];
+        });
+
+        $label = fn (int $id) => ($bed = $beds->get($id)) ? Bed::label($bed->ward, $bed->room, $bed->bed_no) : "bed {$id}";
+        foreach ([[$one, $two], [$two, $one]] as [$case, $other]) {
+            AuditLog::record('ipd.bed_swapped', $case->patient_id, $case, "IPD {$case->ipd_no}: bed swapped with IPD {$other->ipd_no}, from {$label((int) $other->bed_id)} to {$label((int) $case->bed_id)}", $user);
+        }
+
+        return response()->json(collect([$one, $two])->map(fn (Admission $case) => ['id' => $case->id, 'ipd_no' => $case->ipd_no, 'bed_id' => $case->bed_id])->all());
     }
 
     public function addCharge(Request $request, Admission $admission): JsonResponse

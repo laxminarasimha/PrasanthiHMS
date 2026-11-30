@@ -64,6 +64,7 @@ class AuditLog extends Model
         'ipd.summary_ready' => 'Sent a discharge summary for approval',
         'ipd.admitted' => 'Admitted a patient',
         'ipd.updated' => 'Changed an IPD case',
+        'ipd.bed_swapped' => 'Swapped two patients’ beds',
         'ipd.mlc' => 'Marked or changed MLC',
         'ipd.papers_signed' => 'Marked admission papers signed and filed',
         'ipd.papers_unsigned' => 'Took back the signed-and-filed mark',
