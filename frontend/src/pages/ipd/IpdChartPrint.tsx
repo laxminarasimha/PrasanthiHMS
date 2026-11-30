@@ -5,7 +5,7 @@ import { ClinicFooter, ClinicHeader } from '../../components/ClinicHeader'
 import { ObservationGraphs, type Reading } from '../../components/ObservationGraphs'
 import { ADMISSION_STATUS, bedName, clock, fullName, longDate } from '../../format'
 import type { Admission } from '../../types'
-import { cappedOf, cappedWords, fluidDayWords, notCountedWords, observationsKept, urineWords } from './nursingPrint'
+import { cappedOf, cappedWords, fluidDayWords, hasTpr, leftToTpr, notCountedWords, observationsKept, urineWords } from './nursingPrint'
 import type { NotCounted } from './nursingTypes'
 
 type Who = { name: string } | null
@@ -167,15 +167,19 @@ const telephoneLine = (o: Order) =>
  * medication administration record with it, `medicines` is false: the medicines and their doses are on that record,
  * so they are not printed twice, and only the other orders are listed here. In the same way, when the case sheet
  * prints the TPR and intake / output chart, `fluids` is false and `observations` keeps only the readings no other
- * sheet prints (the graphs stay here). `capped`: what the chart's latest readings left out of the stay, said under
- * each table, since the nursing pages print them all.
+ * sheet prints (the graphs stay here): `onTprSheet` names, by reading, the rounds that sheet prints, and a round it
+ * does not print stays here with its readings. `capped`: what the chart's latest readings left out of the stay, said
+ * under each table, since the nursing pages print them all.
  */
-export function ChartBody({ a, chart, medicines = true, observations = 'all', fluids = true, capped = null }: { a: Admission; chart: Chart; medicines?: boolean; observations?: ObservationsShown; fluids?: boolean; capped?: Capped | null }) {
+export function ChartBody({ a, chart, medicines = true, observations = 'all', fluids = true, capped = null, onTprSheet }: { a: Admission; chart: Chart; medicines?: boolean; observations?: ObservationsShown; fluids?: boolean; capped?: Capped | null; onTprSheet?: ReadonlySet<number> }) {
   const oldestFirst = <T,>(rows: T[]) => [...rows].reverse()
   const listed = medicines ? chart.orders : chart.orders.filter((o) => o.kind !== 'medicine')
   const keepSugar = observations === 'sugar_pain' || observations === 'sugar'
   const keepPain = observations === 'sugar_pain' || observations === 'pain'
-  const kept = observationsKept(chart.vitals, observations)
+  const kept = observationsKept(chart.vitals, observations, onTprSheet)
+  // A round the TPR sheet does not print (one before its first fluid day) keeps its readings here; one it prints never.
+  const tprHere = (v: Vital) => hasTpr(v) && !leftToTpr(v, onTprSheet)
+  const keepTpr = kept.some(tprHere)
   // What each fluid day's intake leaves out (a bottle finished but not added, one with no volume, one still running),
   // as the server lists it, oldest day first; nothing is said when it lists none.
   const leftOut = oldestFirst(chart.fluid_days).flatMap((d) => (d.not_counted ?? []).map((item) => `${dayWords(d)}: ${notCountedWords(item, d.from ?? d.date)}`))
@@ -204,12 +208,24 @@ export function ChartBody({ a, chart, medicines = true, observations = 'all', fl
         <ObservationGraphs readings={chart.vitals} />
         {observations !== 'all' ? (
           <>
-            <p>{ELSEWHERE[observations]}</p>
+            <p>
+              {ELSEWHERE[observations]}
+              {keepTpr && ' Rounds before the TPR chart’s first fluid day are listed here.'}
+            </p>
             {kept.length > 0 && (
               <table>
                 <thead>
                   <tr>
                     <th>Time</th>
+                    {keepTpr && (
+                      <>
+                        <th className="num">Temp °F</th>
+                        <th className="num">Pulse</th>
+                        <th className="num">BP</th>
+                        <th className="num">Resp</th>
+                        <th className="num">SpO₂</th>
+                      </>
+                    )}
                     {keepSugar && <th className="num">Sugar</th>}
                     {keepPain && <th className="num">Pain</th>}
                     <th>Note</th>
@@ -217,15 +233,27 @@ export function ChartBody({ a, chart, medicines = true, observations = 'all', fl
                   </tr>
                 </thead>
                 <tbody>
-                  {oldestFirst(kept).map((v) => (
-                    <tr key={v.id}>
-                      <td>{at(v.recorded_at)}</td>
-                      {keepSugar && <td className="num">{sugarOf(v)}</td>}
-                      {keepPain && <td className="num">{painOf(v)}</td>}
-                      <td>{v.notes ?? ''}</td>
-                      <td>{v.recorder?.name ?? ''}</td>
-                    </tr>
-                  ))}
+                  {oldestFirst(kept).map((v) => {
+                    const own = tprHere(v) ? v : null
+                    return (
+                      <tr key={v.id}>
+                        <td>{at(v.recorded_at)}</td>
+                        {keepTpr && (
+                          <>
+                            <td className="num">{own?.temperature_f ?? ''}</td>
+                            <td className="num">{own?.pulse ?? ''}</td>
+                            <td className="num">{own?.bp_systolic ? `${own.bp_systolic}/${own.bp_diastolic}` : ''}</td>
+                            <td className="num">{own?.resp_rate ?? ''}</td>
+                            <td className="num">{own?.spo2 ?? ''}</td>
+                          </>
+                        )}
+                        {keepSugar && <td className="num">{sugarOf(v)}</td>}
+                        {keepPain && <td className="num">{painOf(v)}</td>}
+                        <td>{v.notes ?? ''}</td>
+                        <td>{v.recorder?.name ?? ''}</td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             )}

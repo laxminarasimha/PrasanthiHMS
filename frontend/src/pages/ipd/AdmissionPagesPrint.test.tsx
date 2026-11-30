@@ -1128,6 +1128,37 @@ describe('the case sheet print', () => {
         expect(kept.textContent).toContain('The latest 2 of the stay’s 412 observations were read for this chart: the case sheet’s diabetic chart prints them all.')
       })
 
+      it('keeps on the chart, with its readings and note, a round of the first day chosen that the TPR sheet does not print', async () => {
+        // From = To = 25 Nov. The 02:00 round of the 25th belongs to the fluid day of the 24th (8 AM to 8 AM), which the
+        // TPR sheet leaves out whole; the 10:00 one prints there.
+        const night = { id: 21, recorded_at: '2026-11-25 02:00', temperature_f: 101.2, pulse: 112, bp_systolic: 90, bp_diastolic: 60, resp_rate: 24, spo2: 95, blood_sugar: null, pain_score: null, notes: 'Sample rigors, doctor told', recorder: nandini }
+        const morning = { id: 2, recorded_at: '2026-11-25 10:00', temperature_f: null, pulse: 84, bp_systolic: null, bp_diastolic: null, resp_rate: null, spo2: null, blood_sugar: null, pain_score: null, notes: null, recorder: nandini }
+        const nightRow = tprRow('2026-11-25 02:00', { vital_id: 21, bp: '90/60', pulse: 112, resp_rate: 24, temperature_f: 101.2, spo2: 95, notes: 'Sample rigors, doctor told' })
+        const withNight: Rounds = { ...rounds, days: [{ ...rounds.days[0], rows: [...rounds.days[0].rows, nightRow] }, rounds.days[1]] }
+        answers = withNursing({ '/ipd/admissions/5/chart': { ...chart, vitals: [morning, night] }, '/ipd/admissions/5/chart/rounds': withNight })
+        const root = await booklet('?parts=chart,tpr&from=2026-11-25&to=2026-11-25')
+        const tprSheet = sheetTitled(root, 'TPR and intake / output chart')!
+        expect(tprSheet.textContent).toContain('25 Nov 10:00')
+        expect(tprSheet.textContent).not.toContain('101.2')
+        const chartSheet = sheetTitled(root, 'Inpatient chart')!
+        expect(chartSheet.textContent).toContain('Sample rigors, doctor told')
+        const table = sectionOf(chartSheet, 'Observations').querySelector('table')!
+        expect([...table.querySelectorAll('thead th')].map((th) => th.textContent)).toEqual(['Time', 'Temp °F', 'Pulse', 'BP', 'Resp', 'SpO₂', 'Sugar', 'Pain', 'Note', 'By'])
+        // The 02:00 round with its readings and note; the 10:00 one, on the TPR sheet, not printed twice.
+        expect([...table.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent))).toEqual([
+          ['25 Nov 2026 2:00 AM', '101.2', '112', '90/60', '24', '95', '', '', 'Sample rigors, doctor told', 'Sample Nandini'],
+        ])
+        expect(chartSheet.textContent).toContain('Temperature, pulse, BP, breathing and SpO₂ print on the TPR and intake / output chart. Rounds before the TPR chart’s first fluid day are listed here.')
+
+        // From the 24th, the TPR sheet prints that round: the chart leaves it to it, and says nothing more.
+        cleanup()
+        const whole = await booklet('?parts=chart,tpr&from=2026-11-24&to=2026-11-25')
+        expect(sheetTitled(whole, 'TPR and intake / output chart')!.textContent).toContain('101.2')
+        const wholeChart = sheetTitled(whole, 'Inpatient chart')!
+        expect(wholeChart.textContent).not.toContain('first fluid day')
+        expect(sectionOf(wholeChart, 'Observations').querySelector('table')).toBeNull()
+      })
+
       it('keeps a urine check on the chart, and says under its fluid days what their intake leaves out', async () => {
         const urine = { id: 8, recorded_at: '2026-11-25 07:00', temperature_f: null, pulse: null, bp_systolic: null, bp_diastolic: null, resp_rate: null, spo2: null, blood_sugar: null, urine_sugar: '++', urine_ketones: 'Nil', pain_score: null, notes: null, recorder: nurse }
         const fluid = { id: 1, recorded_at: '2026-11-25 06:00', direction: 'out' as const, kind: 'Urine', amount_ml: 350, notes: null, recorder: nandini }
