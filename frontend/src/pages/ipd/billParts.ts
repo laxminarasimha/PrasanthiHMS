@@ -1,0 +1,311 @@
+import type { Admission, AdmissionCharge } from '../../types'
+
+/**
+ * The inpatient bill as separate bills (the owner, 2026-11-30: "pharmacy bills ... as separate bills and other bills
+ * like break up of all other services"). Besides the whole bill as it always was, a stay's charges print as:
+ *   - each pharmacy bill on the IPD bill, on its own, as the counter made it (not joined by day: the owner's choice);
+ *   - one services bill: every other charge grouped by its kind, each kind with its lines and its own total;
+ *   - a summary: one line for each, then the discount, payments and what is due.
+ * Each separate bill shows its own charges and total only; the stay's payments stay on the summary and the whole bill.
+ * Nothing is numbered or saved: these are read from the case as it stands.
+ */
+
+/** A pharmacy bill on the IPD bill as the counter made it (`GET /ipd/admissions/{id}?pharmacy_bills=1`). */
+export type PharmacyBillFacts = {
+  id: number
+  bill_no: string
+  sold_at: string | null
+  doctor: string | null
+  subtotal: number
+  discount: number
+  round_off: number
+  total: number
+  /** The GST the prices include. */
+  tax: number
+  /** Medicines taken back, at what they were billed. */
+  returned: number
+  /** Money taken at the pharmacy counter itself, less refunds. */
+  paid: number
+  ipd_transfer: number
+  deleted: boolean
+  items: {
+    name: string
+    batch: string | null
+    expiry: string | null
+    quantity: number
+    returned: number
+    rate: number
+    discount_percent: number
+    gst_percent: number
+    amount: number
+  }[]
+}
+
+/** One pharmacy bill of the stay, printed as a bill of its own. */
+export type PharmacyBill = {
+  /** The pharmacy bill's own id: what it is ticked by. */
+  id: number
+  /** Its number as the counter gave it, or the line's words when the bill itself could not be read. */
+  name: string
+  /** When it was made: the counter's time, or the day of its line on the IPD bill. */
+  at: string
+  facts: PharmacyBillFacts | null
+  /** Its lines on the IPD bill: the bill, and any medicines taken back from it after it came there. */
+  lines: AdmissionCharge[]
+  /** Medicines taken back after it came to the IPD bill: the day and the amount that came off. */
+  returns: { on: string; amount: number }[]
+  /** What it puts on the IPD bill now: its lines added up. */
+  onIpd: number
+}
+
+/** One kind of charge on the services bill: its lines, in the order of the bill, and what they come to. */
+export type ServiceKind = {
+  key: string
+  label: string
+  lines: AdmissionCharge[]
+  total: number
+}
+
+/** The kind every charge with no kind of its own goes under. */
+export const OTHER_KIND = { key: 'other', label: 'Other charges' }
+/** The daily bed charges, first on a hospital's bill. */
+export const BED_KIND = { key: 'bed', label: 'Bed charges' }
+
+/** The parts that can be ticked, in the order they print. */
+export const BILL_PARTS = ['whole', 'summary', 'services', 'pharmacy'] as const
+export type BillPart = (typeof BILL_PARTS)[number]
+
+export const round2 = (n: number) => Math.round(n * 100) / 100
+const sum = (lines: Pick<AdmissionCharge, 'amount'>[]) => round2(lines.reduce((total, line) => total + line.amount, 0))
+
+/** A line that stands for a pharmacy bill, or for medicines taken back from one: these print as the pharmacy bill. */
+export const isPharmacyLine = (c: Pick<AdmissionCharge, 'source_type' | 'source_id'>) => (c.source_type === 'pharmacy' || c.source_type === 'pharmacy_return') && c.source_id != null
+
+/**
+ * The kind a charge is listed under on the break-up: its category as the service list gives it, the same whatever its
+ * capitals. A bed charge filled in by hand has none (the "Fill in bed charges" link writes the words only), so a charge
+ * whose words begin "Bed charge" goes under bed charges; any other charge with none goes under Other charges.
+ */
+export function kindOf(c: Pick<AdmissionCharge, 'category' | 'description'>): {
+  key: string
+  label: string
+} {
+  const category = (c.category ?? '').trim()
+  const bed = category ? category.toLowerCase() === 'bed' : /^bed charges?\b/i.test(c.description.trim())
+  if (bed) return BED_KIND
+  if (category) return { key: category.toLowerCase(), label: category }
+  return OTHER_KIND
+}
+
+/**
+ * The pharmacy bills on the IPD bill, oldest first, each with its lines there. A bill the counter's own record did not
+ * come with (a case read from a server a release behind) is still listed, with its lines alone.
+ */
+export function pharmacyBills(charges: AdmissionCharge[], facts: PharmacyBillFacts[] = []): PharmacyBill[] {
+  const byId = new Map<number, PharmacyBill>()
+  for (const line of charges) {
+    if (!isPharmacyLine(line)) continue
+    const id = line.source_id as number
+    let bill = byId.get(id)
+    if (!bill) {
+      const known = facts.find((f) => f.id === id) ?? null
+      bill = {
+        id,
+        name: known ? known.bill_no : line.description,
+        at: known?.sold_at ?? line.charged_on,
+        facts: known,
+        lines: [],
+        returns: [],
+        onIpd: 0,
+      }
+      byId.set(id, bill)
+    }
+    bill.lines.push(line)
+    if (line.source_type === 'pharmacy_return') bill.returns.push({ on: line.charged_on, amount: round2(-line.amount) })
+    // The bill's own line names it when its record did not come.
+    else if (!bill.facts) bill.name = line.description
+  }
+  const bills = [...byId.values()]
+  for (const bill of bills) bill.onIpd = sum(bill.lines)
+  return bills.sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : x.id - y.id))
+}
+
+/**
+ * Every charge that is not a pharmacy bill, grouped by its kind: bed charges first, as on a hospital's bill, Other
+ * charges last, the rest in the order they first came on the bill. Each kind keeps its lines in the bill's own order.
+ */
+export function serviceKinds(charges: AdmissionCharge[]): ServiceKind[] {
+  const byKey = new Map<string, ServiceKind>()
+  for (const line of charges) {
+    if (isPharmacyLine(line)) continue
+    const { key, label } = kindOf(line)
+    let kind = byKey.get(key)
+    if (!kind) {
+      kind = { key, label, lines: [], total: 0 }
+      byKey.set(key, kind)
+    }
+    kind.lines.push(line)
+  }
+  const kinds = [...byKey.values()]
+  for (const kind of kinds) kind.total = sum(kind.lines)
+  return firstsFirst(kinds)
+}
+
+/** Bed charges first and Other charges last; the rest keep the order they came in (a Map keeps it). */
+function firstsFirst<T extends { key: string }>(list: T[]): T[] {
+  const rank = (item: T) => (item.key === BED_KIND.key ? 0 : item.key === OTHER_KIND.key ? 2 : 1)
+  return list
+    .map((item, at) => ({ item, at }))
+    .sort((x, y) => rank(x.item) - rank(y.item) || x.at - y.at)
+    .map(({ item }) => item)
+}
+
+/** One line of the summary: a charge of the stay and what it came to, with its rate and how many when every line of it had the same. */
+export type SummaryLine = {
+  key: string
+  label: string
+  detail: string | null
+  rate: number | null
+  quantity: number | null
+  amount: number
+}
+
+/**
+ * The summary's lines, as the hospital's final bill had them (one line for each charge, "Doctor visit, 800 × 5 days"):
+ * a charge typed or taken from the service list is one line for each name; the lines the app writes itself (bed
+ * charges, lab and front desk bills, consultants' visits) one for each kind, as their words differ line by line; the
+ * pharmacy bills one line together. They add up to the stay's charges, the figure the bill's money starts from.
+ */
+export function summaryLines(charges: AdmissionCharge[]): SummaryLine[] {
+  const groups = new Map<string, { label: string; lines: AdmissionCharge[] }>()
+  for (const line of charges) {
+    const kind = kindOf(line)
+    const [key, label] = isPharmacyLine(line)
+      ? ['pharmacy', 'Pharmacy']
+      : line.source_type || kind.key === BED_KIND.key
+        ? [`kind:${kind.key}`, kind.label]
+        : [`name:${line.description.trim().toLowerCase()}`, line.description.trim()]
+    const group = groups.get(key) ?? { label, lines: [] }
+    group.lines.push(line)
+    groups.set(key, group)
+  }
+  const lines: SummaryLine[] = []
+  groups.forEach((group, key) => {
+    const amount = sum(group.lines)
+    if (key === 'pharmacy') {
+      const bills = pharmacyBills(group.lines)
+      lines.push({
+        key,
+        label: group.label,
+        detail: `${count(bills.length, 'bill')}: ${bills.map((b) => b.name.replace(/^Pharmacy bill /, '')).join(', ')}`,
+        rate: null,
+        quantity: null,
+        amount,
+      })
+      return
+    }
+    // A rate and a count are shown only when they make the amount: every line at the same rate, none with a discount.
+    const rate = group.lines[0].unit_price
+    const quantity = round2(group.lines.reduce((total, line) => total + line.quantity, 0))
+    const plain = group.lines.every((line) => line.unit_price === rate && !(line.discount > 0)) && round2(rate * quantity) === amount
+    lines.push({
+      key: key === `kind:${BED_KIND.key}` ? BED_KIND.key : key,
+      label: group.label,
+      detail: null,
+      rate: plain ? rate : null,
+      quantity: plain ? quantity : null,
+      amount,
+    })
+  })
+  return firstsFirst(lines)
+}
+
+/** The heading of the bill of the whole stay so far (interim while the patient is in, final after), or of a numbered bill. */
+export const wholeBillTitle = (a: Pick<Admission, 'status'>, bill?: Pick<NonNullable<Admission['bills']>[number], 'bill_no'>) =>
+  bill ? 'Inpatient bill' : `Inpatient ${a.status === 'admitted' ? 'interim bill' : 'final bill'}`
+
+/** Days of stay, as the bed is charged: 24 hours from the admission, part of a day counted whole, at least one. */
+export function stayDays(admittedAt: string, dischargedAt: string | null, now = new Date()): number {
+  const end = dischargedAt ? new Date(dischargedAt.replace(' ', 'T')) : now
+  return Math.max(1, Math.ceil((end.getTime() - new Date(admittedAt.replace(' ', 'T')).getTime()) / 86400000))
+}
+
+export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+
+/** What is ticked to print: the parts, the pharmacy bills and the kinds chosen, and whether each kind has a page of its own. */
+export type BillChoice = {
+  parts: BillPart[]
+  sales: number[]
+  kinds: string[]
+  apart: boolean
+}
+
+/**
+ * The choice kept in the page's address, so a reload or a second print keeps it: `show` names the parts (the whole bill
+ * alone when nothing is said, as the page always printed), `sale` and `kind` each pharmacy bill and kind when only
+ * some are ticked (none said: all of them), `apart` a page for each kind. A part with nothing to print is left out.
+ */
+export function readChoice(params: URLSearchParams, pharmacy: PharmacyBill[], kinds: ServiceKind[]): BillChoice {
+  const said = params.get('show')
+  const named = said === null ? ['whole'] : said.split(',')
+  const sales = pharmacy.map((b) => b.id)
+  const keys = kinds.map((k) => k.key)
+  const pickedSales = params
+    .getAll('sale')
+    .map(Number)
+    .filter((id) => sales.indexOf(id) !== -1)
+  const pickedKinds = params.getAll('kind').filter((key) => keys.indexOf(key) !== -1)
+  const parts = BILL_PARTS.filter((part) => {
+    if (named.indexOf(part) === -1) return false
+    if (part === 'pharmacy') return sales.length > 0
+    if (part === 'services') return keys.length > 0
+    return true
+  })
+  return {
+    parts,
+    sales: parts.indexOf('pharmacy') === -1 ? [] : pickedSales.length > 0 ? sales.filter((id) => pickedSales.indexOf(id) !== -1) : sales,
+    kinds: parts.indexOf('services') === -1 ? [] : pickedKinds.length > 0 ? keys.filter((key) => pickedKinds.indexOf(key) !== -1) : keys,
+    apart: params.get('apart') === '1',
+  }
+}
+
+/** The address for a choice: what readChoice reads back. All of a part's bills or kinds ticked are said as the part alone. */
+export function choiceParams(choice: BillChoice, pharmacy: PharmacyBill[], kinds: ServiceKind[]): URLSearchParams {
+  const params = new URLSearchParams()
+  params.set('show', choice.parts.join(','))
+  if (choice.parts.indexOf('pharmacy') !== -1 && choice.sales.length < pharmacy.length) for (const id of choice.sales) params.append('sale', String(id))
+  if (choice.parts.indexOf('services') !== -1 && choice.kinds.length < kinds.length) for (const key of choice.kinds) params.append('kind', key)
+  if (choice.apart) params.set('apart', '1')
+  return params
+}
+
+/** Ticks or unticks a whole part: all of its bills or kinds, or none. */
+export function tickPart(choice: BillChoice, part: BillPart, on: boolean, pharmacy: PharmacyBill[], kinds: ServiceKind[]): BillChoice {
+  const parts = BILL_PARTS.filter((p) => (p === part ? on : choice.parts.indexOf(p) !== -1))
+  return {
+    ...choice,
+    parts,
+    sales: part === 'pharmacy' ? (on ? pharmacy.map((b) => b.id) : []) : choice.sales,
+    kinds: part === 'services' ? (on ? kinds.map((k) => k.key) : []) : choice.kinds,
+  }
+}
+
+/** Ticks or unticks one pharmacy bill or one kind; its part is ticked while any of them is. */
+export function tickOne(choice: BillChoice, part: 'pharmacy' | 'services', one: number | string, on: boolean, pharmacy: PharmacyBill[], kinds: ServiceKind[]): BillChoice {
+  if (part === 'pharmacy') {
+    const id = Number(one)
+    const sales = pharmacy.map((b) => b.id).filter((s) => (s === id ? on : choice.sales.indexOf(s) !== -1))
+    return {
+      ...choice,
+      sales,
+      parts: BILL_PARTS.filter((p) => (p === 'pharmacy' ? sales.length > 0 : choice.parts.indexOf(p) !== -1)),
+    }
+  }
+  const key = String(one)
+  const chosen = kinds.map((k) => k.key).filter((k) => (k === key ? on : choice.kinds.indexOf(k) !== -1))
+  return {
+    ...choice,
+    kinds: chosen,
+    parts: BILL_PARTS.filter((p) => (p === 'services' ? chosen.length > 0 : choice.parts.indexOf(p) !== -1)),
+  }
+}

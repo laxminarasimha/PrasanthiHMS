@@ -99,12 +99,13 @@ export function PaperMargins({ paper }: { paper: Paper }) {
 /**
  * The top of one sheet of a print of many (the case sheet): the hospital's heading on plain paper, or just the title on
  * letterhead paper. Unlike PaperHeader it sets no page margins, which PaperMargins sets once for the whole print.
- * `name` and `address` replace the hospital's, for the lab's own heading.
+ * `name` and `address` replace the hospital's, for the lab's own heading; `suffix` follows the hospital's name, as
+ * "Pharmacy" does on a pharmacy bill.
  */
-export function SheetHeader({ paper, name, address, children }: { paper: Paper; name?: string | null; address?: string | null; children: ReactNode }) {
+export function SheetHeader({ paper, name, address, suffix, children }: { paper: Paper; name?: string | null; address?: string | null; suffix?: string; children: ReactNode }) {
   if (paper.letterhead) return <header className="on-letterhead">{children}</header>
   return (
-    <ClinicHeader name={name} address={address} layout={paper.heading} size={paper.headingSize} logoSize={paper.logoSize}>
+    <ClinicHeader name={name} address={address} suffix={suffix} layout={paper.heading} size={paper.headingSize} logoSize={paper.logoSize}>
       {children}
     </ClinicHeader>
   )
