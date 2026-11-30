@@ -2969,6 +2969,61 @@ span.soon { color: var(--warn); font-weight: 600; }
 /* end of Part C */
 
 /* Stage 3 · Part D: notes and handover */
+/* The filters say "Clinical notes" on a computer and "Clinical" on a phone. */
+.note-filter-short { display: none; }
+/* The add buttons and the form's foot, spaced by margins: the gap a newer browser would add is taken away. */
+.notes-bar > .row { column-gap: 0; row-gap: 0; }
+.notes-bar > .row > * { margin: 0 0 6px; }
+.notes-bar > .row > * + * { margin-left: 6px; }
+.note-form .note-foot { column-gap: 0; row-gap: 0; margin-top: 10px; }
+.note-form .note-foot > * + * { margin-left: 8px; }
+/* The form: the text first, the handover and fall ticks under it, the readings folded, then the time. */
+.note-form .note-text { display: block; margin: 0 0 10px; }
+.note-form .note-text .field-label { display: block; margin: 0 0 4px; }
+.note-form .note-text textarea { width: 100%; box-sizing: border-box; }
+.note-offer { margin: 0 0 10px; padding: 8px 12px; border-left: 4px solid var(--accent); border-radius: 8px; background: var(--accent-soft); }
+.note-ticks { display: flex; flex-wrap: wrap; align-items: center; margin: 0 0 4px; }
+.note-ticks .check.note-tick { column-gap: 0; row-gap: 0; margin: 0 22px 6px 0; font-weight: 600; cursor: pointer; }
+.note-ticks .check.note-tick input { margin: 0 8px 0 0; }
+.note-handover-now, .note-fall { margin: 0 0 10px; }
+.note-handover-now .field, .note-fall .field { row-gap: 0; column-gap: 0; margin: 0 0 6px; }
+.note-handover-now .field-label, .note-fall .field-label { display: block; margin: 0 0 4px; }
+.note-for { margin: 0; color: var(--brand); font-weight: 700; }
+.note-fall .field { display: inline-block; max-width: 260px; margin-right: 12px; vertical-align: bottom; }
+.note-fall .field input { width: 100%; box-sizing: border-box; }
+.note-fall-chip { vertical-align: bottom; margin: 0 0 6px; }
+.note-fall .field-error, .note-handover-now .field-error { display: block; margin: 4px 0 0; }
+.note-obs { margin: 4px 0 10px; padding: 10px 12px 2px; border-radius: 8px; background: var(--surface); }
+.note-obs-say { margin: 0 0 8px; }
+.note-obs-open { display: inline-block; margin: 0 0 10px; }
+.note-form .note-when { display: block; max-width: 280px; margin: 0 0 10px; }
+.note-form .note-when .field-label { display: block; margin: 0 0 4px; }
+.note-form .note-when input { width: 100%; box-sizing: border-box; }
+.note-old-boxes { margin: 0 0 10px; }
+.note-repeat { margin: 10px 0 0; }
+.note-done .note-ward-link { white-space: nowrap; }
+/* A card: what it is as a handover, whether it changed after it was taken, a fall, its figures from the chart. */
+.note .note-handover { font-weight: 600; color: var(--text); }
+.note .note-changed { color: var(--warn); font-weight: 600; }
+.note .note-fell { color: var(--danger); font-weight: 700; }
+.note .note-figures { font-size: 0.92rem; color: var(--muted); }
+.note-form .note-figures { margin: 0 0 10px; font-size: 0.92rem; color: var(--muted); }
+.note .report-text { word-break: break-word; overflow-wrap: break-word; }
+.note .note-edited { margin-top: 4px; }
+/* Taken and the other handover steps: a row of their own under the note, apart from Edit and Delete. */
+.note-acts { display: flex; flex-wrap: wrap; align-items: center; margin: 8px 0 0; }
+.note-acts > * { margin: 0 8px 6px 0; }
+.note-choose .small { margin-right: 10px; }
+@media screen and (max-width: 700px) {
+  .note-filter-long { display: none; }
+  .note-filter-short { display: inline; }
+  /* A finger's height for every step of a note and its form. */
+  .note-acts .btn, .notes-bar > .row .btn, .note-form .chip, .note-form .note-foot .btn { min-height: 44px; }
+  .note-ticks .check.note-tick { min-height: 44px; margin-top: 0; }
+  .note-obs-open, .note-offer .link, .note-done .note-ward-link { display: inline-flex; align-items: center; min-height: 44px; }
+  .note-take { min-width: 120px; }
+  .note-fall .field { display: block; max-width: none; margin-right: 0; }
+}
 /* end of Part D */
 
 /* Stage 3 · Part E: fall risk, To do, the Ward view, pills, nursing times */
