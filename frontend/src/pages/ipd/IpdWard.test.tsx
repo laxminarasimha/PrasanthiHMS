@@ -105,7 +105,7 @@ describe('the Ward view of the IPD page', () => {
     answers()
     openIpd(nurse)
     await screen.findByText('Due 10 AM: Inj Sample 1 g')
-    fireEvent.change(screen.getByPlaceholderText(/Find by patient name/), { target: { value: 'Sample' } })
+    fireEvent.change(screen.getByPlaceholderText(/Patient, mobile, ID or IPD no/), { target: { value: 'Sample' } })
     await waitFor(() => expect(get).toHaveBeenCalledWith('/ipd/admissions', expect.objectContaining({ params: { status: 'admitted', q: 'Sample' } })))
     expect(screen.queryByText('Due 10 AM: Inj Sample 1 g')).toBeNull()
   })

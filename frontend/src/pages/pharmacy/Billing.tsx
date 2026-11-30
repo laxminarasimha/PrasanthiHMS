@@ -949,8 +949,8 @@ export function PharmacyBilling() {
               <tr>
                 <th>Bill</th>
                 <th>Customer</th>
-                <th className="num">Amount</th>
-                <th className="num">Balance</th>
+                <th className="num">Billed</th>
+                <th className="num">Due</th>
                 <th />
               </tr>
             </thead>

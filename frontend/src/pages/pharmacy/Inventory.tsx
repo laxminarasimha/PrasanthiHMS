@@ -8,7 +8,7 @@ import { daysUntil, downloadCsv, expiryLabel, placeLabel, rupees, today } from '
 import type { StockBatch } from '../../types'
 import { AddStockPopup, DetailsPopup, QuantityPopup } from './StockEdits'
 import { MedicineLink } from '../../components/MedicineLink'
-import { useListCards } from '../../listCards'
+import { useGridPane } from '../../listCards'
 import { useFreshness } from '../../freshness'
 import { FreshnessNote } from '../../components/FreshnessNote'
 
@@ -37,7 +37,8 @@ const SHOWN: Record<Tab, (b: StockBatch) => boolean> = {
  */
 export function PharmacyInventory() {
   // Narrower than a laptop's list, each batch is a card; wider, the column headings stay in sight down a long list.
-  const [listBox, cards] = useListCards()
+  // Read like a sheet: the search, filters and column headings stay in sight, and a wide table scrolls sideways.
+  const { tools: toolsBox, pane: paneBox, cards, live } = useGridPane()
   const { user } = useAuth()
   const canEdit = Boolean(user?.can_run_pharmacy)
   const [query, setQuery] = useState('')
@@ -121,54 +122,56 @@ export function PharmacyInventory() {
       <PharmacyTabs />
       <div>
         <section className="card">
-          <div className="toolbar">
-            <h1>Inventory</h1>
-            <input className="search" type="search" placeholder="Filter by medicine, batch or the drug inside" value={query} onChange={(e) => setQuery(e.target.value)} />
-            <label className="check flush">
-              <input type="checkbox" checked={showEmpty} onChange={(e) => setShowEmpty(e.target.checked)} />
-              Show empty batches
-            </label>
-            {canEdit && (
-              <button className="btn primary" onClick={() => { setNotice(''); setAdding(true) }}>
-                + Add stock
+          <div ref={toolsBox} className={cards ? 'list-head' : 'list-head list-tools'}>
+            <div className="toolbar">
+              <h1>Inventory</h1>
+              <input className="search" type="search" placeholder="Medicine, batch or drug inside" value={query} onChange={(e) => setQuery(e.target.value)} />
+              <label className="check flush">
+                <input type="checkbox" checked={showEmpty} onChange={(e) => setShowEmpty(e.target.checked)} />
+                Show empty batches
+              </label>
+              {canEdit && (
+                <button className="btn primary" onClick={() => { setNotice(''); setAdding(true) }}>
+                  + Add stock
+                </button>
+              )}
+              <button className="btn ghost" onClick={exportCsv}>
+                Export
               </button>
-            )}
-            <button className="btn ghost" onClick={exportCsv}>
-              Export
-            </button>
-          </div>
-          <p className="muted small">
-            <strong className="loads">{medicines}</strong> {medicines === 1 ? 'medicine' : 'medicines'} in <strong className="loads">{stocked.length}</strong> {stocked.length === 1 ? 'batch' : 'batches'} · value at MRP{' '}
-            <strong className="loads">{rupees(Math.round(value))}</strong>
-            {expired > 0 && <> · <span className="pill off">{expired} expired</span></>}
-            {/* What is not on the shelf is not inventory: it lives in the medicines list, with where to order it. */}
-            {zero > 0 && (
-              <>
-                {' '}· {zero} {zero === 1 ? 'medicine has' : 'medicines have'} nothing on the shelf:{' '}
-                <Link className="link" to="/pharmacy/medicines?view=options&show=out">
-                  see them, with where to order
-                </Link>
-              </>
-            )}
-          </p>
-          <div className="tabs">
-            {(
-              [
-                ['all', 'All stock', null],
-                ['expiring', 'Expiring in 90 days', expiring],
-                ['low', 'Low stock', lowCount],
-              ] as const
-            ).map(([key, label, count]) => (
-              <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
-                {label}
-                {count !== null && <span>{count}</span>}
-              </button>
-            ))}
+            </div>
+            <p className="muted small">
+              <strong className="loads">{medicines}</strong> {medicines === 1 ? 'medicine' : 'medicines'} in <strong className="loads">{stocked.length}</strong> {stocked.length === 1 ? 'batch' : 'batches'} · value at MRP{' '}
+              <strong className="loads">{rupees(Math.round(value))}</strong>
+              {expired > 0 && <> · <span className="pill off">{expired} expired</span></>}
+              {/* What is not on the shelf is not inventory: it lives in the medicines list, with where to order it. */}
+              {zero > 0 && (
+                <>
+                  {' '}· {zero} {zero === 1 ? 'medicine has' : 'medicines have'} nothing on the shelf:{' '}
+                  <Link className="link" to="/pharmacy/medicines?view=options&show=out">
+                    see them, with where to order
+                  </Link>
+                </>
+              )}
+            </p>
+            <div className="tabs">
+              {(
+                [
+                  ['all', 'All stock', null],
+                  ['expiring', 'Expiring in 90 days', expiring],
+                  ['low', 'Low stock', lowCount],
+                ] as const
+              ).map(([key, label, count]) => (
+                <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
+                  {label}
+                  {count !== null && <span>{count}</span>}
+                </button>
+              ))}
+            </div>
           </div>
           {cut && <p className="form-error">Only the first 3,000 batches are shown, so this total and the export are not the whole stock. Type a medicine name to narrow the list.</p>}
           {notice && <p className="notice">{notice}</p>}
           <FreshnessNote fresh={fresh} what="the stock list" onRetry={load} />
-          <div ref={listBox} className={`table-wrap ${cards ? 'as-cards' : 'sticky-head'}`}>
+          <div ref={paneBox} className={`table-wrap ${cards ? 'as-cards' : `grid-pane${live ? ' live' : ''}`}`}>
             {/* Names and what they contain wrap, and the type is a size smaller, so the whole row fits the screen. */}
             <table className="inventory-table">
               <thead>

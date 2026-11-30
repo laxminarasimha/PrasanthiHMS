@@ -198,7 +198,7 @@ export function Lab() {
                   Today
                 </button>
               )}
-              <input ref={searchBox} className="search" type="search" placeholder="Find reports by patient name, mobile, ID or order no. (all dates) — press /" value={query} onChange={(e) => setQuery(e.target.value)} />
+              <input ref={searchBox} className="search" type="search" placeholder="Patient, mobile, ID or order no." title="Finds lab orders on every date. Press / to come back to this box." value={query} onChange={(e) => setQuery(e.target.value)} />
             </>
           )}
           {patientId && <span className="grow" />}

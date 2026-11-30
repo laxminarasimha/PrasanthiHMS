@@ -21,7 +21,7 @@ import { MedicineLink } from '../../components/MedicineLink'
 import { DoctorLink } from '../../components/DoctorLink'
 import { ask } from '../../questions'
 import { useSendOnce } from '../../sendOnce'
-import { PanelClose, SidePanel } from '../../components/SidePanel'
+import { Popup } from '../../components/Popup'
 import { BillSummary } from '../../components/BillSummary'
 
 type Action = 'view' | 'collect' | 'return' | 'delete' | 'edit' | 'mode'
@@ -240,16 +240,16 @@ export function PharmacyBills() {
           <div className="toolbar">
             <h1>Pharmacy bills</h1>
             {!searching && <DateRange from={from} to={to} onChange={setRange} />}
-            <input className="search" type="search" placeholder="Find by bill no., customer or phone (all dates)" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <input className="search" type="search" placeholder="Bill no., customer or phone" title="Finds bills on every date." value={query} onChange={(e) => setQuery(e.target.value)} />
           </div>
           <div className="tiles small">
             <div className="tile"><span>Bills</span><strong>{live.length}</strong></div>
-            <div className="tile"><span>Billed (net of returns)</span><strong>{rupees(Math.round(billed * 100) / 100)}</strong></div>
-            <div className="tile"><span>Collected</span><strong>{rupees(collected)}</strong></div>
-            <div className="tile"><span>Balance due</span><strong className={due > 0 ? 'due' : ''}>{rupees(Math.round(due * 100) / 100)}</strong></div>
+            <div className="tile" title="After medicines taken back"><span>Billed</span><strong>{rupees(Math.round(billed * 100) / 100)}</strong></div>
+            <div className="tile"><span>Paid</span><strong>{rupees(collected)}</strong></div>
+            <div className="tile"><span>Due</span><strong className={due > 0 ? 'due' : ''}>{rupees(Math.round(due * 100) / 100)}</strong></div>
           </div>
           {!searching && received?.key === `${from}|${to}` && (
-            <MoneyByMode amounts={received.amounts} title="Money received in these dates, by how it was paid" note="At the pharmacy counter, less refunds. It counts money by the day it came in, so it can differ from “Collected”, which is about the bills listed." />
+            <MoneyByMode amounts={received.amounts} title="Money received in these dates, by how it was paid" note="At the pharmacy counter, less refunds. It counts money by the day it came in, so it can differ from “Paid”, which is about the bills listed." />
           )}
           <div className="table-wrap">
             <table className="fit-table">
@@ -257,9 +257,9 @@ export function PharmacyBills() {
                 <tr>
                   <th>Bill</th>
                   <th>Customer</th>
-                  <th className="num">Amount</th>
+                  <th className="num">Billed</th>
                   <th className="num">Paid</th>
-                  <th className="num">Balance</th>
+                  <th className="num">Due</th>
                   <th />
                 </tr>
               </thead>
@@ -329,19 +329,25 @@ export function PharmacyBills() {
         </section>
 
         {open && (
-          <SidePanel as="form" className="card panel wide" onSubmit={submit} onClose={() => setOpen(null)}>
-            <div className="panel-head">
-              <div>
-                <h2>
-                  Bill {open.bill_no} {open.voided_at && <span className="pill status-cancelled">Deleted</span>}
-                </h2>
-                <span className="muted">
-                  <PatientLink id={open.patient_id} bills>
-                    {open.customer_name}
-                  </PatientLink>{' '}
-                  · {longDate(open.sold_at)} {clock(open.sold_at)}
-                  {open.referred_doctor ? ` · ${open.referred_doctor}` : ''}
-                </span>
+          // A bill opened from the list is a window over it, as every bill in the app is: Escape and Close shut it, the
+          // list behind waits, and the keyboard goes back to the bill's row.
+          <Popup
+            size="wide"
+            focus="window"
+            onClose={() => setOpen(null)}
+            onSubmit={submit}
+            title={
+              <>
+                Bill {open.bill_no} {open.voided_at && <span className="pill status-cancelled">Deleted</span>}
+              </>
+            }
+            sub={
+              <>
+                <PatientLink id={open.patient_id} bills>
+                  {open.customer_name}
+                </PatientLink>{' '}
+                · {longDate(open.sold_at)} {clock(open.sold_at)}
+                {open.referred_doctor ? ` · ${open.referred_doctor}` : ''}
                 {open.consultation && (
                   <small className="muted block">
                     Made from the prescription of {longDate(open.consultation.completed_at)}
@@ -353,16 +359,16 @@ export function PharmacyBills() {
                     )}
                   </small>
                 )}
-              </div>
-              <div className="row">
-                {canEdit && action === 'view' && editable(open) && (
-                  <button type="button" className="btn" onClick={() => show(open, 'edit')}>
-                    Add medicines
-                  </button>
-                )}
-                <PanelClose />
-              </div>
-            </div>
+              </>
+            }
+            actions={
+              canEdit && action === 'view' && editable(open) ? (
+                <button type="button" className="btn" onClick={() => show(open, 'edit')}>
+                  Add medicines
+                </button>
+              ) : undefined
+            }
+          >
             {notice && (
               <p className="notice" role="status">
                 {notice}
@@ -639,7 +645,7 @@ export function PharmacyBills() {
                 </div>
               </div>
             )}
-          </SidePanel>
+          </Popup>
         )}
       </div>
       {together !== null && (

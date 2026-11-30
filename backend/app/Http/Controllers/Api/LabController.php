@@ -410,6 +410,8 @@ class LabController extends Controller
             'billed_on' => EarlierDay::rule(),
             // Ordered from an IPD case: the lab bill goes on that case's bill in the same step.
             'admission_id' => ['nullable', 'integer', 'exists:admissions,id'],
+            // The front desk adding more tests later in the day: they join this order and its bill instead of a new one.
+            'into_order_id' => ['nullable', 'integer'],
         ], ['test_ids.required_without' => 'Choose at least one test or package.', 'test_counts.*.between' => 'A test can be done 1 to '.self::MOST_TIMES.' times on one order.'] + EarlierDay::messages('billed_on'));
         $at = EarlierDay::at($data['billed_on'] ?? null);
 
@@ -443,27 +445,37 @@ class LabController extends Controller
             }
             // Whose tests these are: a normal range can depend on the patient's age and sex.
             $patient = Patient::find($data['patient_id']);
-            $bill = EarlierDay::date(new Bill([
-                'branch_id' => $user->branch_id,
-                'patient_id' => $data['patient_id'],
-                'appointment_id' => $data['appointment_id'] ?? null,
-                'kind' => 'lab',
-                'created_by' => $user->id,
-            ]), $at);
-            $bill->save();
+            // More tests for an order already made today: they go on that order and its bill, held while this is saved.
+            $into = ! $admission && isset($data['into_order_id'])
+                ? LabOrder::whereKey($data['into_order_id'])->where('patient_id', $data['patient_id'])->whereNull('admission_id')->lockForUpdate()->first()
+                : null;
+            $intoBill = $into ? Bill::whereKey($into->bill_id)->whereNull('cancelled_at')->first() : null;
+            if ($into && $intoBill) {
+                [$bill, $order] = [$intoBill, $into];
+            } else {
+                $bill = EarlierDay::date(new Bill([
+                    'branch_id' => $user->branch_id,
+                    'patient_id' => $data['patient_id'],
+                    'appointment_id' => $data['appointment_id'] ?? null,
+                    'kind' => 'lab',
+                    'created_by' => $user->id,
+                ]), $at);
+                $bill->save();
 
-            $order = LabOrder::create([
-                'branch_id' => $user->branch_id,
-                'patient_id' => $data['patient_id'],
-                'appointment_id' => $data['appointment_id'] ?? null,
-                'bill_id' => $bill->id,
-                'admission_id' => $admission?->id,
-                ...Referral::fields($data['referred_by'] ?? null),
-                'ordered_at' => $at ?? now(),
-                'created_by' => $user->id,
-            ]);
+                $order = LabOrder::create([
+                    'branch_id' => $user->branch_id,
+                    'patient_id' => $data['patient_id'],
+                    'appointment_id' => $data['appointment_id'] ?? null,
+                    'bill_id' => $bill->id,
+                    'admission_id' => $admission?->id,
+                    ...Referral::fields($data['referred_by'] ?? null),
+                    'ordered_at' => $at ?? now(),
+                    'created_by' => $user->id,
+                ]);
+            }
+            $before = $order->items()->pluck('id')->all();
 
-            // How many times each test is on this order so far.
+            // How many times each test is put on the order by this request.
             $added = [];
             $addTest = function (LabTest $test, ?string $package, float $price) use ($order, $patient, &$added) {
                 $added[$test->id] = ($added[$test->id] ?? 0) + 1;
@@ -525,14 +537,20 @@ class LabController extends Controller
             if ($admission) {
                 BillOnIpd::put($admission, $bill->fresh(), $user->id);
             }
+            $order->addedTo = count($before) > 0;
+            $order->newItems = $order->items()->whereNotIn('id', $before)->pluck('id')->all();
 
             return $order;
         });
 
-        $made = $order->items()->get(['test_name', 'repeat_no', 'template_version'])->map(fn (LabOrderItem $i) => $this->withVersion($i))->implode(', ');
+        [$addedTo, $new] = [(bool) $order->addedTo, $order->newItems];
+        unset($order->addedTo, $order->newItems);
+        $made = $order->items()->whereIn('id', $new)->get(['test_name', 'repeat_no', 'template_version'])->map(fn (LabOrderItem $i) => $this->withVersion($i))->implode(', ');
         $ward = $order->admission_id ? ' · on the bill of '.Admission::whereKey($order->admission_id)->value('ipd_no') : '';
-        AuditLog::record('lab.ordered', $order->patient_id, $order, "{$order->order_no} · {$made}{$ward}");
-        EarlierDay::log($at, $order->patient_id, $order, "Lab order {$order->order_no}");
+        AuditLog::record('lab.ordered', $order->patient_id, $order, "{$order->order_no} · ".($addedTo ? 'added: ' : '')."{$made}{$ward}");
+        if (! $addedTo) {
+            EarlierDay::log($at, $order->patient_id, $order, "Lab order {$order->order_no}");
+        }
 
         return response()->json($this->present($order), 201);
     }

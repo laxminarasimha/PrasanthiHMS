@@ -6,6 +6,9 @@ import { fullName } from '../format'
 import { recentLine, useRecentPatients, type RecentPatient } from '../recentPatients'
 import type { Patient } from '../types'
 import { leaveThen } from '../unsaved'
+import { useFittingPrompt } from '../fittingWords'
+import { useAuth } from '../auth'
+import { deskAsk } from '../deskAsk'
 
 /** Something other than a patient that the top search found: a bill, order or IPD number, a medicine, a doctor, staff or a rep. */
 type Found = { kind: string; label: string; detail: string | null; to?: string; new_tab?: boolean; doctor_id?: number }
@@ -21,15 +24,32 @@ const KIND_LABEL: Record<string, string> = {
  * pharmacy counter, where the chosen patient is put on the bill being made; a screen can pass onPick to do
  * something else with the chosen patient.
  */
+/** What the top bar's search box says, longest first: the first that fits the box is shown. */
+const TOP_BAR_PROMPTS = ['Patient, bill, medicine…', 'Patient, bill…', 'Search', 'Find'] as const
+/** The same on the front desk's screens, where the box finds patients only. */
+const DESK_PROMPTS = ['Find a patient: name, mobile or ID', 'Find a patient…', 'Patient…', 'Find'] as const
+
 export function PatientSearch({ onPick, placeholder, className = 'patient-search' }: { onPick?: (p: Patient) => void; placeholder?: string; className?: string }) {
   const navigate = useNavigate()
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
+  const { user } = useAuth()
   // On the pharmacy's billing screen the search is for whom the bill is for.
   const billing = !onPick && pathname === '/pharmacy'
+  // The front desk's own screens: there a found patient is served, not read about. Its day list keeps its day and filters.
+  const onDesk = !onPick && !billing && (pathname === '/front-desk' || pathname.startsWith('/front-desk/'))
+  const atDesk = onDesk && Boolean(user?.can_front_desk)
+  const desk = pathname === '/front-desk' ? { pathname, search } : '/front-desk'
+  // Anyone who works the desk can add the person from the top bar's search, on any screen.
+  const mayAdd = !onPick && !billing && Boolean(user?.can_front_desk)
   const [query, setQuery] = useState('')
   const [found, setFound] = useState<{ query: string; patients: Patient[] } | null>(null)
-  // The other things found, only in the top bar's own search (not on the counter, nor where a screen picks a patient).
-  const wide = !onPick && !billing
+  // The other things found (bills, lab orders, medicines, doctors, staff, reps), only in the top bar's own search: not on
+  // the counter, nor where a screen picks a patient, nor on the front desk's screens, where the desk looks for patients
+  // and nothing else (the owner, 2026-11-30).
+  const wide = !onPick && !billing && !onDesk
+  // The top bar's box says what it finds in as many words as fit it: wide on a tablet, narrow on a laptop or a phone.
+  const field = useRef<HTMLInputElement>(null)
+  const prompt = useFittingPrompt(field, onDesk ? DESK_PROMPTS : TOP_BAR_PROMPTS)
   const [others, setOthers] = useState<{ query: string; items: Found[] } | null>(null)
   const [doctor, setDoctor] = useState<number | null>(null)
   const [open, setOpen] = useState(false)
@@ -86,14 +106,24 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
     setOpen(false)
     if (onPick) onPick(p)
     else if (billing) navigate(`/pharmacy?patient=${p.id}`)
+    // At the front desk a patient is looked up to be served: an appointment or a bill is offered for them there.
+    else if (atDesk) leaveThen(() => navigate(desk, deskAsk({ found: p })))
     else leaveThen(() => navigate(`/patients/${p.id}`))
+  }
+  /** Not on file: the front desk's new-patient details open, started with what was typed. */
+  const addNew = () => {
+    const typed = term
+    setQuery('')
+    setOpen(false)
+    leaveThen(() => navigate(desk, deskAsk({ typed })))
   }
 
   return (
     <div className={className} ref={box}>
       <input
+        ref={field}
         type="search"
-        placeholder={placeholder ?? (billing ? 'Find a patient to bill' : wide ? 'Find a patient, bill, medicine…' : 'Find a patient')}
+        placeholder={placeholder ?? (billing ? 'Find a patient to bill' : wide || onDesk ? prompt : 'Find a patient')}
         value={query}
         onFocus={() => {
           setOpen(true)
@@ -154,6 +184,14 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
               </li>
             )
           })}
+          {/* Under whatever was found: the person may not be on file yet. */}
+          {mayAdd && term.length >= 2 && (
+            <li className="picker-add">
+              <button type="button" onClick={addNew}>
+                + Add “{term}” as a new patient
+              </button>
+            </li>
+          )}
         </ul>
       )}
       {doctor && <DoctorCard id={doctor} onClose={() => setDoctor(null)} />}

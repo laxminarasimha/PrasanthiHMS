@@ -292,7 +292,7 @@ export function Ipd() {
       <section className="card">
         <div className="toolbar">
           <h1>IPD cases</h1>
-          <input ref={searchBox} className="search" type="search" placeholder="Find by patient name, mobile, ID or IPD no. — press /" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input ref={searchBox} className="search" type="search" placeholder="Patient, mobile, ID or IPD no." title="Press / to come back to this box." value={query} onChange={(e) => setQuery(e.target.value)} />
           <button className="btn primary" onClick={() => startAdmitting()}>
             + Admit patient
           </button>
@@ -391,7 +391,7 @@ export function Ipd() {
               <strong className={dueTotal > 0 ? 'due' : ''}>{rupees(dueTotal)}</strong>
             </div>
             <div className="tile">
-              <span>Advances held</span>
+              <span>Advance held</span>
               <strong>{rupees(advanceTotal)}</strong>
             </div>
           </div>
@@ -479,7 +479,7 @@ export function Ipd() {
                   <th>Bed</th>
                   <th>Doctor</th>
                   <th>Stay</th>
-                  <th className="num">Bill</th>
+                  <th className="num">Billed</th>
                   <th className="num">Due</th>
                   <th>Status</th>
                 </tr>
@@ -513,7 +513,7 @@ export function Ipd() {
                         {c.discharged_at ? ` day${stayDays(c.admitted_at, c.discharged_at) === 1 ? '' : 's'}` : ''}
                       </small>
                     </td>
-                    <td className="num bill" data-label="Bill">
+                    <td className="num bill" data-label="Billed">
                       {rupees(c.net)}
                       <small className="muted block">{rupees(c.paid)} paid</small>
                     </td>

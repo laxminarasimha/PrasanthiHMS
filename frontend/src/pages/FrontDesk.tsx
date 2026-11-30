@@ -5,8 +5,8 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 import { api, shownOnScreen } from '../api'
 import { AppointmentForm } from '../components/AppointmentForm'
 import { BillPanel } from '../components/BillPanel'
-import { ChargePanel } from '../components/ChargePanel'
-import { DayBills } from '../components/DayBills'
+import { PatientWindow, type PatientTab } from '../components/PatientWindow'
+import { LabTestsWindow } from '../components/LabTestsWindow'
 import { AttachmentsPanel, EditAppointmentPanel, SummaryPanel, VitalsPanel } from '../components/FrontDeskPanels'
 import { PatientPicker } from '../components/PatientPicker'
 import { Popup } from '../components/Popup'
@@ -19,34 +19,54 @@ import { dayIn, useKeptInAddress } from '../rangeInAddress'
 import { ask } from '../questions'
 import { PanelClose, SidePanel } from '../components/SidePanel'
 import { useListCards } from '../listCards'
+import { useScreen } from '../phone'
+import { Icon } from '../components/Icon'
+import type { DeskAsk } from '../deskAsk'
 import { useFreshness } from '../freshness'
 import { FreshnessNote } from '../components/FreshnessNote'
 
+type PatientShort = { id: number; name: string; uhid: string; gender?: string; age_label?: string; mobile?: string }
 type DayList = { data: Appointment[]; counts: Partial<Record<AppointmentStatus, number>> }
-type Department = 'all' | 'appointment' | 'lab' | 'other'
 type Panel =
   | { kind: 'new'; preset?: { patient: Appointment['patient']; doctorId: string; date: string } }
   | { kind: 'followups' }
-  /** A bill's charges and a bill by itself open as windows; opened from the day's bills, closing goes back to them (back). */
-  | { kind: 'charge'; patient: { id: number; name: string; uhid: string }; appointmentId?: number; doctor?: string; advised?: string; back?: Panel }
+  /**
+   * One patient in one window: adding to the bill beside the day's bills and their payment, and tabs for all their
+   * bills, payments, visits, lab orders and details. It opens from the name, a bill amount or "+ Bill".
+   */
+  | { kind: 'patient'; patient: PatientShort; appointmentId?: number; doctor?: string; advised?: string; tab?: PatientTab }
+  /** A bill by itself opens over the patient's window; closing goes back to it (back). */
   | { kind: 'bill'; billId: number; back?: Panel }
-  /** Everything billed to one patient on the day shown, in a window over the list. */
-  | { kind: 'day'; patient: { id: number; name: string; uhid: string }; appointmentId?: number; doctor?: string }
-  | { kind: 'walkin' }
+  /** The lab tests billed to one patient on the day shown, and how far the lab has got with each. */
+  | { kind: 'labtests'; patient: PatientShort; appointmentId?: number; doctor?: string }
+  /**
+   * Whoever has just walked up, asked for from the top bar: a new patient's details (its New button, or "add as a new
+   * patient" under its search, which starts them with what was typed), or a patient its search found. Either way the
+   * window ends in an appointment or a bill.
+   */
+  | { kind: 'walkin'; add?: boolean; typed?: string }
   | { kind: 'vitals' | 'attachments' | 'edit'; appointment: Appointment }
   | { kind: 'summary' }
   | null
 
 const STATUSES = Object.keys(STATUS_LABELS) as AppointmentStatus[]
-const DEPARTMENTS: [Department, string][] = [['all', 'All'], ['appointment', 'Appointments'], ['lab', 'Lab'], ['other', 'Others']]
 
-/** A bill amount as the desk reads it at a glance: green when settled, red when money is owed. */
-function BillChip({ label, total, due, movedToIpd, onOpen }: { label?: string; total: number; due: number; movedToIpd?: number | null; onOpen: () => void }) {
+/**
+ * A bill on the day list: its printer, then its amount, green when settled and red when money is owed. The printer
+ * prints that bill straight away; the amount opens the patient's window at the day's bills.
+ */
+function BillChip({ id, billNo, lab, other, total, due, movedToIpd, onOpen }: { id: number; billNo: string; lab?: string; other?: boolean; total: number; due: number; movedToIpd?: number | null; onOpen: () => void }) {
   return (
-    <button className={`bill-chip ${due > 0 ? 'unpaid' : 'paid'}`} onClick={onOpen} title={settlement(due, movedToIpd, total)}>
-      {label && <span>{label}</span>}
-      {rupees(total)}
-    </button>
+    <span className={`bill-unit ${due > 0 ? 'unpaid' : 'paid'}`}>
+      <a className="bill-print" href={`/bills/${id}/print`} target="_blank" rel="noreferrer" title={`Print bill ${billNo}`} aria-label={`Print bill ${billNo}`}>
+        <Icon name="print" size={15} />
+      </a>
+      <button className={`bill-chip ${due > 0 ? 'unpaid' : 'paid'}`} onClick={onOpen} title={`${lab ? `Lab ${lab} · ` : other ? 'Other services · ' : ''}${settlement(due, movedToIpd, total)}`}>
+        {lab && <Icon name="flask" size={13} />}
+        {other && <span>Other</span>}
+        {rupees(total)}
+      </button>
+    </span>
   )
 }
 
@@ -57,8 +77,6 @@ export function FrontDesk() {
   const [params] = useSearchParams()
   const [date, setDate] = useState(() => dayIn(params) ?? today())
   const [status, setStatus] = useState<AppointmentStatus | ''>(() => (STATUSES as string[]).indexOf(params.get('status') ?? '') >= 0 ? (params.get('status') as AppointmentStatus) : '')
-  const [department, setDepartment] = useState<Department>(() => DEPARTMENTS.find(([key]) => key === params.get('kind'))?.[0] ?? 'all')
-  const [doctorId, setDoctorId] = useState(() => params.get('doctor') ?? '')
   const [query, setQuery] = useState(() => params.get('q') ?? '')
   const [list, setList] = useState<DayList | null>(null)
   const [walkIns, setWalkIns] = useState<WalkInBill[]>([])
@@ -72,8 +90,10 @@ export function FrontDesk() {
   // Coming from a patient's page with "book" or "bill", the matching panel opens for that patient straight away.
   const location = useLocation()
   const navigate = useNavigate()
-  const asked = location.state as { book?: Appointment['patient']; bill?: { id: number; name: string; uhid: string } } | null
-  const [panel, setPanel] = useState<Panel>(() => (asked?.book ? { kind: 'new', preset: { patient: asked.book, doctorId: '', date: today() } } : asked?.bill ? { kind: 'charge', patient: asked.bill } : null))
+  const asked = location.state as ({ book?: Appointment['patient']; bill?: { id: number; name: string; uhid: string } } & Partial<DeskAsk>) | null
+  /** The window the top bar asked for: a found patient is served, anyone else is added. */
+  const walkIn = (ask: Partial<DeskAsk>): Panel => (ask.found ? { kind: 'walkin' } : { kind: 'walkin', add: true, typed: ask.typed })
+  const [panel, setPanel] = useState<Panel>(() => (asked?.book ? { kind: 'new', preset: { patient: asked.book, doctorId: '', date: today() } } : asked?.bill ? { kind: 'patient', patient: asked.bill } : asked?.fresh ? walkIn(asked) : null))
   useEffect(() => {
     // Asked once: a refresh or coming back does not open the panel again.
     if (asked) navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null })
@@ -81,17 +101,25 @@ export function FrontDesk() {
   const [menu, setMenu] = useState<number | null>(null)
   const [menuAt, setMenuAt] = useState({ top: 0, left: 0 })
   const [notice, setNotice] = useState('')
-  const [walkInPatient, setWalkInPatient] = useState<Patient | null>(null)
+  const [walkInPatient, setWalkInPatient] = useState<Patient | null>(asked?.found ?? null)
+  // The top bar asking while this screen is already open: the window opens for that asking, once.
+  const [freshSeen, setFreshSeen] = useState(asked?.fresh)
+  if (asked?.fresh && asked.fresh !== freshSeen) {
+    setFreshSeen(asked.fresh)
+    setWalkInPatient(asked.found ?? null)
+    setMenu(null)
+    setPanel(walkIn(asked))
+  }
   // Show only the people who still owe money.
   const [duesOnly, setDuesOnly] = useState(() => params.get('dues') === '1')
   // On a phone the filters are folded away until asked for; how many are set shows on the button that opens them.
   const [folded, setFolded] = useState(true)
-  const filtersOn = [query, doctorId, department !== 'all', status].filter(Boolean).length
+  const filtersOn = [query, status].filter(Boolean).length
   const fold = folded ? 'phone-fold' : 'phone-fold open'
   // ?book=<patient> (from To do: "asked to come back, not come") opens the booking for that patient, once; the address
   // then lets it go, so a refresh does not open it again.
   const [bookFor] = useState(() => Number(params.get('book')) || null)
-  useKeptInAddress({ book: '', day: date === today() ? '' : date, doctor: doctorId, kind: department === 'all' ? '' : department, status, dues: duesOnly ? '1' : '', q: query })
+  useKeptInAddress({ book: '', day: date === today() ? '' : date, status, dues: duesOnly ? '1' : '', q: query })
   useEffect(() => {
     if (!bookFor) return
     api.get<Appointment['patient']>(`/patients/${bookFor}`).then((res) => setPanel({ kind: 'new', preset: { patient: res.data, doctorId: '', date: today() } })).catch(() => undefined)
@@ -101,12 +129,12 @@ export function FrontDesk() {
   const filterBox = useRef<HTMLInputElement>(null)
 
   // How current the day's list is, for the day, filters and search chosen: a failed load says so over the list.
-  const fresh = useFreshness(`${date}|${status}|${doctorId}|${query}`)
+  const fresh = useFreshness(`${date}|${status}|${query}`)
   const { track } = fresh
   const load = useCallback(() => {
     void track(
       Promise.all([
-        api.get<DayList>('/appointments', { params: { date, status: status || undefined, doctor_id: doctorId || undefined, q: query || undefined }, ...shownOnScreen }).then((res) => {
+        api.get<DayList>('/appointments', { params: { date, status: status || undefined, q: query || undefined }, ...shownOnScreen }).then((res) => {
           setList(res.data)
           setAsOf(Date.now())
         }),
@@ -115,7 +143,7 @@ export function FrontDesk() {
     )
     api.get<FollowUp[]>('/front-desk/follow-ups', { params: { date } }).then((res) => setFollowUps(res.data))
     api.get<NotReturned[]>('/front-desk/not-returned').then((res) => setNotReturned(res.data)).catch(() => undefined)
-  }, [date, status, doctorId, query, track])
+  }, [date, status, query, track])
 
   // At once when the screen opens; after a short pause when the day, a filter or the search changes.
   useLoadOnChange(load, 200)
@@ -149,8 +177,9 @@ export function FrontDesk() {
   const toggleMenu = (id: number, button: HTMLElement) => {
     if (menu === id) return setMenu(null)
     const box = button.getBoundingClientRect()
-    const height = 250
-    setMenuAt({ top: box.bottom + height > window.innerHeight ? Math.max(8, box.top - height) : box.bottom + 4, left: Math.max(8, box.right - 220) })
+    const height = 330
+    // In the middle of the row the list opens under the button, kept inside the screen.
+    setMenuAt({ top: box.bottom + height > window.innerHeight ? Math.max(8, box.top - height) : box.bottom + 4, left: Math.max(8, Math.min(box.left, window.innerWidth - 240)) })
     setMenu(id)
   }
 
@@ -184,7 +213,15 @@ export function FrontDesk() {
   }
 
   // Billing for a visit: services and lab tests chosen in one place. With `advised`, the doctor's tests are put in ready.
-  const charge = (a: Appointment, advised?: string) => open({ kind: 'charge', patient: a.patient, appointmentId: a.id, doctor: a.doctor.name, advised })
+  /** Tests the doctor advised that have no lab order yet: put ready in the bill whenever the patient is opened. */
+  const toBill = (a: Appointment) => (a.consultation?.tests_advised && !billsOf(a).some((b) => b.lab_order) ? a.consultation.tests_advised : undefined)
+  const charge = (a: Appointment, advised: string | undefined = toBill(a)) => open({ kind: 'patient', patient: a.patient, appointmentId: a.id, doctor: a.doctor.name, advised })
+  /** How many lab tests are on these bills: the words of the link that shows how far the lab has got with them. */
+  const testsWord = (bills: { lab_order: { items?: unknown[] } | null }[]) => {
+    const orders = bills.filter((b) => b.lab_order)
+    const tests = orders.reduce((sum, b) => sum + (b.lab_order?.items?.length ?? 0), 0)
+    return orders.length === 0 ? null : tests > 0 ? `${tests} lab ${tests === 1 ? 'test' : 'tests'}` : 'Lab tests'
+  }
 
   // A day's list that was loaded for another day, filter or search, and whose own one failed to load, is not this
   // day's: none of its rows, counts or money due are shown under this day.
@@ -196,16 +233,15 @@ export function FrontDesk() {
   const dayVisits = dayList?.data ?? []
   const joined = new Map<number, WalkInBill[]>()
   const loose = new Map<number, WalkInBill[]>()
-  const inDepartment = (b: { kind: string }) => department === 'all' || b.kind === department
   for (const bill of dayWalkIns) {
     const visit = dayVisits.find((a) => a.patient.id === bill.patient.id && a.status !== 'cancelled')
     if (visit) joined.set(visit.id, [...(joined.get(visit.id) ?? []), bill])
     // Someone with no visit today still gets one row for all their bills. Those have no visit status or doctor,
     // so they are hidden while a status tab or doctor filter is on.
-    else if (!status && !doctorId && inDepartment(bill)) loose.set(bill.patient.id, [...(loose.get(bill.patient.id) ?? []), bill])
+    else if (!status) loose.set(bill.patient.id, [...(loose.get(bill.patient.id) ?? []), bill])
   }
   const billsOf = (a: Appointment) => [...a.bills, ...(joined.get(a.id) ?? [])]
-  const visits = dayVisits.filter((a) => department === 'all' || billsOf(a).some(inDepartment) || (department === 'appointment' && a.bills.length === 0))
+  const visits = dayVisits
   const walkInRows = [...loose.values()]
 
   // Money still to collect on this day's list, and a way to see only those people.
@@ -217,7 +253,6 @@ export function FrontDesk() {
   const showDues = duesOnly && owing > 0
   const shownVisits = showDues ? owingVisits : visits
   const shownWalkIns = showDues ? owingWalkIns : walkInRows
-  const chipLabel = (b: { kind: string; lab_order: { order_no: string } | null }) => (b.lab_order ? `Lab ${b.lab_order.order_no}` : b.kind === 'other' ? 'Other' : undefined)
   const madeOf = (b: WalkInBill) => (b.lab_order ? `${b.lab_order.items.length} lab test${b.lab_order.items.length === 1 ? '' : 's'} · ${b.lab_order.order_no}` : b.items.map((i) => i.description).join(', ') || 'Other services')
   const isToday = date === today()
 
@@ -228,92 +263,155 @@ export function FrontDesk() {
     return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`
   }
 
+  /**
+   * "More" for a visit, in the middle of the row: what the doctor advised comes first (tests to bill, the next visit to
+   * book, an admission), marked by a dot on the button, then the vitals, papers and the appointment itself.
+   */
+  const moreCell = (a: Appointment) => {
+    const c = a.consultation
+    const ordered = billsOf(a).some((b) => b.lab_order)
+    const advised = Boolean((c?.tests_advised && !ordered) || c?.follow_up_on || c?.admit_advised_at || c?.refer_to)
+    return (
+      <td className="menu-cell">
+        <button className={`icon-btn menu-button${advised ? ' has-advice' : ''}`} onClick={(e) => toggleMenu(a.id, e.currentTarget)} aria-haspopup="menu" aria-expanded={menu === a.id} aria-label={`More for ${a.patient.name}${advised ? ': the doctor advised something' : ''}`} title={advised ? 'More: the doctor advised something' : 'More'}>
+          <Icon name="more" size={18} />
+        </button>
+        {menu === a.id && (
+          <div className="menu" role="menu" style={{ top: menuAt.top, left: menuAt.left }}>
+            {c?.tests_advised && (
+              <button role="menuitem" className="advised" onClick={() => charge(a, c.tests_advised ?? undefined)} title={c.tests_advised}>
+                <Icon name="flask" /> {ordered ? 'Tests advised: lab order made ✓' : 'Tests advised: make the lab order'}
+              </button>
+            )}
+            {c?.follow_up_on && (
+              <button role="menuitem" className="advised" onClick={() => open({ kind: 'new', preset: { patient: a.patient, doctorId: String(a.doctor.id), date: c.follow_up_on! } })}>
+                <Icon name="comeBack" /> Book the next visit · {longDate(c.follow_up_on).slice(0, 6)}
+              </button>
+            )}
+            {c?.admit_advised_at && (
+              <Link role="menuitem" className="advised" to="/ipd" state={{ admit: a.patient }} title={c.admit_reason ?? undefined} onClick={() => setMenu(null)}>
+                <Icon name="bed" /> Admission advised: admit
+              </Link>
+            )}
+            {c?.refer_to && (
+              <button role="menuitem" className="advised" disabled>
+                Referred to {c.refer_to}
+              </button>
+            )}
+            <button role="menuitem" onClick={() => open({ kind: 'vitals', appointment: a })}>
+              <Icon name="pulse" /> Vitals
+            </button>
+            {/* This patient's lab orders only, under a banner naming them: never the whole lab's list. */}
+            <Link role="menuitem" to={`/lab?patient=${a.patient.id}`} onClick={() => setMenu(null)}>
+              <Icon name="flask" /> Lab tests and results
+            </Link>
+            {c ? (
+              <a role="menuitem" href={`/visits/${a.id}/print`} target="_blank" rel="noreferrer" onClick={() => setMenu(null)}>
+                <Icon name="paper" /> Prescription{c.medicines_count > 0 ? ` · ${c.medicines_count} medicines` : ''}
+              </a>
+            ) : (
+              <button role="menuitem" disabled title="The doctor has not written one yet">
+                <Icon name="paper" /> Prescription (not written yet)
+              </button>
+            )}
+            <button role="menuitem" onClick={() => open({ kind: 'attachments', appointment: a })}>
+              <Icon name="clip" /> Attachments
+            </button>
+            <button role="menuitem" onClick={() => open({ kind: 'edit', appointment: a })}>
+              <Icon name="edit" /> Edit appointment
+            </button>
+            <button role="menuitem" onClick={() => charge(a)}>
+              <Icon name="plus" /> Add services or lab tests
+            </button>
+          </div>
+        )}
+      </td>
+    )
+  }
+
   // The follow-ups or a patient's papers sit beside the list and take part of its width. Every other step, a bill and
   // its charges included, opens in a window over the list, which keeps its full width behind it.
   const beside = panel !== null && ['followups', 'attachments'].indexOf(panel.kind) >= 0
+  // On a wide screen the day and the small tools sit at the right end of the row of tabs above, which is empty there,
+  // so the card starts with the search and the statuses on one row and the list right under them.
+  const roomy = useScreen('(min-width: 1100px)')
+  const topTools = roomy && !beside
+  const dayPicker = (
+    <>
+      <input type="date" className="date" value={date} onChange={(e) => setDate(e.target.value || today())} aria-label="Day" />
+      {date !== today() && (
+        <button className="btn ghost small-btn" onClick={() => setDate(today())}>
+          Today
+        </button>
+      )}
+    </>
+  )
   const tools = (
     <>
-      <button className="btn ghost small-btn" onClick={load} title="Refresh">
-        Refresh
+      <button className="btn ghost small-btn" onClick={load} title="Refresh: read the day's list again" aria-label="Refresh">
+        <Icon name="refresh" /> <span className="tool-word">Refresh</span>
       </button>
-      <button className="btn ghost small-btn" onClick={() => open({ kind: 'summary' })}>
-        Summary
+      <button className="btn ghost small-btn" onClick={() => open({ kind: 'summary' })} title="Summary: the day in numbers, money by department and appointments by doctor" aria-label="Summary">
+        <Icon name="chart" /> <span className="tool-word">Summary</span>
       </button>
-      <button className="btn ghost small-btn" onClick={() => open({ kind: 'followups' })} title="Patients asked by a doctor to come back on this day">
-        Follow-ups{followUps.some((f) => !f.booked) && <span className="count">{followUps.filter((f) => !f.booked).length}</span>}
+      <button className="btn ghost small-btn" onClick={() => open({ kind: 'followups' })} title="Follow-ups: patients asked by a doctor to come back on this day" aria-label="Follow-ups">
+        <Icon name="comeBack" /> <span className="tool-word">Follow-ups</span>
+        {followUps.some((f) => !f.booked) && <span className="count">{followUps.filter((f) => !f.booked).length}</span>}
       </button>
-      <Link className="btn ghost small-btn" to="/queue" target="_blank">
-        Patient queue
+      <Link className="btn ghost small-btn" to="/queue" target="_blank" title="Patient queue: the waiting room's screen, in a new tab" aria-label="Patient queue">
+        <Icon name="screen" /> <span className="tool-word">Patient queue</span>
       </Link>
     </>
   )
 
   return (
     <>
-    <FrontDeskTabs />
+    <FrontDeskTabs
+      extra={
+        topTools ? (
+          <span className="toolbar minor">
+            {dayPicker}
+            {tools}
+          </span>
+        ) : undefined
+      }
+    />
     <div className="split">
       <section className="card">
         {/* Beside a panel the heading goes (the menu and the tabs above already say where this is) and the small tools
             join the buttons' row, so the list starts two rows higher instead of four. */}
         {/* On a phone only the day and the two ways to add stay in view; the search, the doctor, the chips and the small
             tools fold behind "Filters", so the day's patients start near the top of the screen. */}
-        <div className={`toolbar desk-head${beside ? ' desk-beside' : ''}`}>
-          {!beside && <h1>Front Desk</h1>}
-          <input type="date" className="date" value={date} onChange={(e) => setDate(e.target.value || today())} aria-label="Day" />
-          {date !== today() && (
-            <button className="btn ghost" onClick={() => setDate(today())}>
-              Today
+        <h1 className="sr-only">Front Desk</h1>
+        <div className={`desk-bar${beside ? ' desk-beside' : ''}`}>
+          <div className="toolbar desk-head">
+            {!topTools && dayPicker}
+            <button type="button" className={`btn ghost phone-only${folded ? '' : ' on'}`} onClick={() => setFolded(!folded)} aria-expanded={!folded}>
+              Filters{filtersOn > 0 && <span className="count">{filtersOn}</span>}
             </button>
-          )}
-          <button type="button" className={`btn ghost phone-only${folded ? '' : ' on'}`} onClick={() => setFolded(!folded)} aria-expanded={!folded}>
-            Filters{filtersOn > 0 && <span className="count">{filtersOn}</span>}
-          </button>
-          <input ref={filterBox} className={`search ${fold}`} type="search" placeholder="Filter by patient name, mobile or ID (press / )" value={query} onChange={(e) => setQuery(e.target.value)} />
-          {doctors.length > 1 && (
-            <select className={`narrow ${fold}`} value={doctorId} onChange={(e) => setDoctorId(e.target.value)} aria-label="Doctor">
-              <option value="">All doctors</option>
-              {doctors.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
+            <input ref={filterBox} className={`search ${fold}`} type="search" placeholder="Patient name, mobile or ID" title="Narrows the day's list. Press / to come back to this box." value={query} onChange={(e) => setQuery(e.target.value)} />
+            {beside && <span className="toolbar minor desk-tools">{tools}</span>}
+          </div>
+          <div className="desk-filters">
+            <div className={`tabs flush ${fold}`} role="group" aria-label="Status of the visit">
+              <button className={status === '' ? 'active' : ''} onClick={() => setStatus('')}>
+                All <span>{total}</span>
+              </button>
+              {STATUSES.map((s) => (
+                <button key={s} className={status === s ? 'active' : ''} onClick={() => setStatus(s)}>
+                  {STATUS_LABELS[s]} <span>{dayList?.counts[s] ?? 0}</span>
+                </button>
               ))}
-            </select>
-          )}
-          <button className="btn primary" onClick={() => open({ kind: 'new' })}>
-            {beside ? '+ Appointment' : '+ New appointment'}
-          </button>
-          <button className="btn ghost" onClick={() => { setWalkInPatient(null); open({ kind: 'walkin' }) }} title="Bill a patient who has no appointment today: services, lab tests, or both">
-            + New bill
-          </button>
-          {beside && <span className="toolbar minor desk-tools">{tools}</span>}
-        </div>
-        {!beside && <div className={`toolbar minor ${fold}`}>{tools}</div>}
-
-        <div className={`desk-filters${beside ? ' beside' : ''}`}>
-          <div className={`tabs flush ${fold}`} role="group" aria-label="Kind of bill">
-            {DEPARTMENTS.map(([key, label]) => (
-              <button key={key} className={department === key ? 'active' : ''} onClick={() => setDepartment(key)}>
-                {label}
+            </div>
+            {owing > 0 && (
+              <button className={`dues-toggle ${showDues ? 'on' : ''}`} onClick={() => setDuesOnly(!showDues)} aria-pressed={showDues} title={showDues ? 'Show everyone again' : 'Show only the people who still owe money'}>
+                {rupees(owed)} due · {owing}
+                {showDues ? ' · show all' : ''}
               </button>
-            ))}
+            )}
           </div>
-          <div className={`tabs flush ${fold}`} role="group" aria-label="Status of the visit">
-            <button className={status === '' ? 'active' : ''} onClick={() => setStatus('')}>
-              All <span>{total}</span>
-            </button>
-            {STATUSES.map((s) => (
-              <button key={s} className={status === s ? 'active' : ''} onClick={() => setStatus(s)}>
-                {STATUS_LABELS[s]} <span>{dayList?.counts[s] ?? 0}</span>
-              </button>
-            ))}
-          </div>
-          {owing > 0 && (
-            <button className={`dues-toggle ${showDues ? 'on' : ''}`} onClick={() => setDuesOnly(!showDues)} aria-pressed={showDues} title={showDues ? 'Show everyone again' : 'Show only the people who still owe money'}>
-              {rupees(owed)} due from {owing} {owing === 1 ? 'patient' : 'patients'}
-              {showDues ? ' · show all' : ''}
-            </button>
-          )}
         </div>
+        {!beside && !topTools && <div className={`toolbar minor ${fold}`}>{tools}</div>}
 
         {notice && <p className="notice">{notice}</p>}
 
@@ -327,11 +425,10 @@ export function FrontDesk() {
               <tr>
                 <th>Patient</th>
                 <th>Bills</th>
+                <th className="menu-cell" aria-label="More" />
                 <th>Time</th>
                 <th>Status</th>
                 <th className="doctor">Doctor and service</th>
-                <th className="advice">Doctor's advice</th>
-                <th className="menu-cell" />
               </tr>
             </thead>
             {/* A list loaded for another day or filter is dimmed while this one loads, and not shown if it fails. */}
@@ -340,7 +437,9 @@ export function FrontDesk() {
                   <tr key={`a${a.id}`} className={`static ${a.status === 'cancelled' ? 'faded' : ''} ${a.status === 'reviewed' ? 'done' : ''}`}>
                     <td className="who">
                       <strong>
-                        <PatientLink id={a.patient.id}>{a.patient.name}</PatientLink>
+                        <button type="button" className="patient-link" onClick={() => charge(a)} title={`Open ${a.patient.name}: bill, payments, visits, lab and details`}>
+                          {a.patient.name}
+                        </button>
                       </strong>
                       <small className="muted block">
                         <Link className="link mono" to={`/patients/${a.patient.id}`} title="View patient dashboard">
@@ -355,20 +454,31 @@ export function FrontDesk() {
                           Follow-up · free
                         </span>
                       )}
-                      {billsOf(a)
-                        .filter(inDepartment)
-                        .map((b) => (
-                          <BillChip key={b.id} label={chipLabel(b)} total={b.total} due={b.due} movedToIpd={b.moved_to_ipd} onOpen={() => open({ kind: 'day', patient: a.patient, appointmentId: a.id, doctor: a.doctor.name })} />
+                      {billsOf(a).map((b) => (
+                          <BillChip key={b.id} id={b.id} billNo={b.bill_no} lab={b.lab_order?.order_no} other={b.kind === 'other'} total={b.total} due={b.due} movedToIpd={b.moved_to_ipd} onOpen={() => charge(a)} />
                         ))}
-                      <button className="bill-add" onClick={() => charge(a)} title={`Add services or lab tests for ${a.patient.name}, and collect payment`}>
-                        + Bill
-                      </button>
+                      {/* With a bill on the row its amount opens the patient's window, where more is added: no second button. */}
+                      {billsOf(a).length === 0 && (
+                        <button className="bill-add" onClick={() => charge(a)} title={`Make a bill for ${a.patient.name}: services or lab tests, and the payment`}>
+                          + Bill
+                        </button>
+                      )}
+                      {testsWord(billsOf(a)) && (
+                        <button type="button" className="link lab-link" onClick={() => open({ kind: 'labtests', patient: a.patient, appointmentId: a.id, doctor: a.doctor.name })} title="The tests, and how far the lab has got with each">
+                          {testsWord(billsOf(a))}
+                        </button>
+                      )}
                     </td>
+                    {moreCell(a)}
                     <td className="mono time">
-                      {clock(a.scheduled_at)}
-                      {a.token_no && <small className="muted block">Token {a.token_no}</small>}
-                      <FromApp via={a.booked_via} block />
-                      {isToday && a.status === 'arrived' && waited(a.arrived_at) && <small className="waiting block">Waiting {waited(a.arrived_at)}</small>}
+                      <button type="button" className="time-link" onClick={() => open({ kind: 'edit', appointment: a })} title="Change this appointment: its time, day, doctor or service">
+                        {clock(a.scheduled_at)}
+                      </button>
+                      <FromApp via={a.booked_via} />
+                      <small className="muted block">
+                        {a.token_no ? `Token ${a.token_no}` : ''}
+                        {isToday && a.status === 'arrived' && waited(a.arrived_at) && <span className="waiting"> · waiting {waited(a.arrived_at)}</span>}
+                      </small>
                     </td>
                     <td className="status-cell">
                       {/* The commonest thing the desk does to a booked patient is mark them as here: one click. */}
@@ -390,75 +500,6 @@ export function FrontDesk() {
                       <DoctorLink id={a.doctor.id}>{a.doctor.name}</DoctorLink>
                       {a.service?.name && <small className="muted block">{a.service.name}</small>}
                     </td>
-                    <td className="advice">
-                      {a.consultation?.completed_at && (
-                        <a className="advice-chip rx" href={`/visits/${a.id}/print`} target="_blank" rel="noreferrer" title="Print the prescription">
-                          Rx{a.consultation.medicines_count > 0 ? ` · ${a.consultation.medicines_count}` : ''}
-                        </a>
-                      )}
-                      {a.consultation?.tests_advised && (
-                        <button
-                          className={`advice-chip tests ${billsOf(a).some((b) => b.lab_order) ? 'done' : ''}`}
-                          title={`Tests advised: ${a.consultation.tests_advised}. ${billsOf(a).some((b) => b.lab_order) ? 'A lab order has already been made for this patient today.' : 'Click to make the lab order.'}`}
-                          onClick={() => charge(a, a.consultation?.tests_advised ?? undefined)}
-                        >
-                          Tests{billsOf(a).some((b) => b.lab_order) ? ' ✓' : ''}
-                        </button>
-                      )}
-                      {a.consultation?.follow_up_on && (
-                        <button
-                          className="advice-chip next"
-                          title="Book the next visit"
-                          onClick={() => open({ kind: 'new', preset: { patient: a.patient, doctorId: String(a.doctor.id), date: a.consultation!.follow_up_on! } })}
-                        >
-                          Next {longDate(a.consultation.follow_up_on).slice(0, 6)}
-                        </button>
-                      )}
-                      {a.consultation?.refer_to && (
-                        <span className="advice-chip refer" title={`Referred to ${a.consultation.refer_to}`}>
-                          Refer
-                        </span>
-                      )}
-                      {a.consultation?.admit_advised_at && (
-                        <Link className="advice-chip admit" to="/ipd" state={{ admit: a.patient }} title={`The doctor advised admission${a.consultation.admit_reason ? `: ${a.consultation.admit_reason}` : ''}. Opens the admission for this patient.`}>
-                          Admit
-                        </Link>
-                      )}
-                    </td>
-                    <td className="num menu-cell">
-                      <button className="btn ghost small-btn menu-button" onClick={(e) => toggleMenu(a.id, e.currentTarget)} aria-haspopup="menu" aria-expanded={menu === a.id}>
-                        More ▾
-                      </button>
-                      {menu === a.id && (
-                        <div className="menu" role="menu" style={{ top: menuAt.top, left: menuAt.left }}>
-                          <button role="menuitem" onClick={() => open({ kind: 'vitals', appointment: a })}>
-                            Vitals
-                          </button>
-                          {/* This patient's lab orders only, under a banner naming them: never the whole lab's list. */}
-                          <Link role="menuitem" to={`/lab?patient=${a.patient.id}`} onClick={() => setMenu(null)}>
-                            Lab tests and results
-                          </Link>
-                          {a.consultation ? (
-                            <a role="menuitem" href={`/visits/${a.id}/print`} target="_blank" rel="noreferrer" onClick={() => setMenu(null)}>
-                              Prescription
-                            </a>
-                          ) : (
-                            <button role="menuitem" disabled title="The doctor has not written one yet">
-                              Prescription (not written yet)
-                            </button>
-                          )}
-                          <button role="menuitem" onClick={() => open({ kind: 'attachments', appointment: a })}>
-                            Attachments
-                          </button>
-                          <button role="menuitem" onClick={() => open({ kind: 'edit', appointment: a })}>
-                            Edit appointment
-                          </button>
-                          <button role="menuitem" onClick={() => charge(a)}>
-                            Add services or lab tests
-                          </button>
-                        </div>
-                      )}
-                    </td>
                   </tr>
                 ))}
               {(fresh.hideRows ? [] : shownWalkIns).map((bills) => {
@@ -468,9 +509,9 @@ export function FrontDesk() {
                   <tr key={`p${patient.id}`} className="static walkin">
                     <td className="who">
                       <strong>
-                        <PatientLink id={patient.id} bills>
+                        <button type="button" className="patient-link" onClick={() => open({ kind: 'patient', patient })} title={`Open ${patient.name}: bill, payments, visits, lab and details`}>
                           {patient.name}
-                        </PatientLink>
+                        </button>
                       </strong>
                       <small className="muted block">
                         <Link className="link mono" to={`/patients/${patient.id}`} title="View patient dashboard">
@@ -481,25 +522,29 @@ export function FrontDesk() {
                     </td>
                     <td className="bills">
                       {bills.map((b) => (
-                        <BillChip key={b.id} label={bills.length > 1 ? chipLabel(b) : undefined} total={b.total} due={b.due} movedToIpd={b.moved_to_ipd} onOpen={() => open({ kind: 'day', patient })} />
+                        <BillChip key={b.id} id={b.id} billNo={b.bill_no} lab={b.lab_order?.order_no} other={b.kind === 'other' && bills.length > 1} total={b.total} due={b.due} movedToIpd={b.moved_to_ipd} onOpen={() => open({ kind: 'patient', patient })} />
                       ))}
+                      {testsWord(bills) && (
+                        <button type="button" className="link lab-link" onClick={() => open({ kind: 'labtests', patient })} title="The tests, and how far the lab has got with each">
+                          {testsWord(bills)}
+                        </button>
+                      )}
                       <small className="muted block">{bills.map(madeOf).join(' · ')}</small>
                     </td>
+                    <td className="menu-cell" />
                     <td className="mono time">{stampTime(bills[0].created_at)}</td>
                     <td className="status-cell" />
                     <td className="doctor" />
-                    <td className="advice" />
-                    <td className="menu-cell" />
                   </tr>
                 )
               })}
               {list && !fresh.hideRows && shownVisits.length + shownWalkIns.length === 0 && (
                 <tr className="empty">
-                  <td colSpan={7}>
-                    {query || status || doctorId || department !== 'all' ? (
+                  <td colSpan={6}>
+                    {query || status ? (
                       <>
                         Nobody matches this filter on {longDate(date)}.{' '}
-                        <button className="link" onClick={() => { setQuery(''); setStatus(''); setDoctorId(''); setDepartment('all') }}>
+                        <button className="link" onClick={() => { setQuery(''); setStatus('') }}>
                           Clear the filter
                         </button>
                       </>
@@ -518,7 +563,7 @@ export function FrontDesk() {
           </table>
         </div>
         <p className="muted small legend">
-          <span className="bill-chip paid">₹</span> paid <span className="bill-chip unpaid">₹</span> money due. Click any amount to see all of that patient's bills for the day together.
+          <span className="bill-chip paid">₹</span> paid <span className="bill-chip unpaid">₹</span> money due. A name or an amount opens the patient: bills, payment, visits and lab. <Icon name="print" size={13} /> prints that bill. An orange dot on <Icon name="more" size={13} /> means the doctor advised something.
         </p>
       </section>
 
@@ -552,35 +597,34 @@ export function FrontDesk() {
           as="popup"
           onClose={() => setPanel(panel.back ?? null)}
           onChange={load}
-          onAnotherBill={(bill) => open({ kind: 'charge', patient: bill.patient, appointmentId: bill.appointment?.id, doctor: bill.appointment?.doctor?.name, back: panel.back })}
+          onAnotherBill={(bill) => open({ kind: 'patient', patient: bill.patient, appointmentId: bill.appointment?.id, doctor: bill.appointment?.doctor?.name })}
         />
       )}
-      {panel?.kind === 'day' && (
-        <DayBills
-          key={`${panel.patient.id}-${date}`}
-          patient={panel.patient}
-          date={date}
-          onClose={() => setPanel(null)}
-          onChange={load}
-          onOpenBill={(billId) => open({ kind: 'bill', billId, back: panel })}
-          onAdd={() => open({ kind: 'charge', patient: panel.patient, appointmentId: panel.appointmentId, doctor: panel.doctor, back: panel })}
-        />
-      )}
-      {panel?.kind === 'charge' && (
-        <ChargePanel
-          key={`${panel.patient.id}-${panel.appointmentId ?? 0}-${panel.advised ?? ''}`}
+      {panel?.kind === 'patient' && (
+        <PatientWindow
+          key={`${panel.patient.id}-${panel.appointmentId ?? 0}-${panel.advised ?? ''}-${date}`}
           patient={panel.patient}
           appointmentId={panel.appointmentId}
           doctor={panel.doctor}
           advised={panel.advised}
+          tab={panel.tab}
           date={date}
           services={services}
           tests={labTests.filter((t) => t.is_active !== false)}
           packages={labPackages.filter((p) => p.is_active !== false)}
-          as="popup"
-          onClose={() => setPanel(panel.back ?? null)}
+          onClose={() => setPanel(null)}
           onChange={load}
-          onOpenBill={(billId) => open({ kind: 'bill', billId, back: panel.back })}
+          onOpenBill={(billId) => open({ kind: 'bill', billId, back: panel })}
+          onBook={() => open({ kind: 'new', preset: { patient: panel.patient as Appointment['patient'], doctorId: '', date: today() } })}
+        />
+      )}
+      {panel?.kind === 'labtests' && (
+        <LabTestsWindow
+          key={`${panel.patient.id}-${date}`}
+          patient={panel.patient}
+          date={date}
+          onClose={() => setPanel(null)}
+          onBill={() => open({ kind: 'patient', patient: panel.patient, appointmentId: panel.appointmentId, doctor: panel.doctor })}
         />
       )}
       {panel?.kind === 'followups' && (
@@ -647,18 +691,24 @@ export function FrontDesk() {
         </SidePanel>
       )}
       {panel?.kind === 'walkin' && (
-        // One short step, choosing whose bill it is: a window over the list. The bill itself then opens beside the list.
+        // Whoever has just walked up. Found in the top bar's search: an appointment or a bill for them. Not on file: their
+        // details first (the New button, or "add as a new patient" under the search), then the same two ways on.
         <Popup
-          title="New bill"
-          sub="For someone who has no appointment today: a dressing, an ECG, an injection, lab tests, or all of them on one visit to the desk."
+          title={walkInPatient ? 'Appointment or bill' : panel.add ? 'New patient' : 'Find or add a patient'}
+          sub={walkInPatient ? 'Book an appointment for this patient, or make a bill: a dressing, an ECG, lab tests.' : 'Add the patient’s details. Then book an appointment or make a bill.'}
           onClose={() => setPanel(null)}
           foot={
-            <button className="btn primary" disabled={!walkInPatient} onClick={() => walkInPatient && open({ kind: 'charge', patient: walkInPatient })}>
-              Choose services and tests
-            </button>
+            <>
+              <button className="btn" disabled={!walkInPatient} onClick={() => walkInPatient && open({ kind: 'patient', patient: walkInPatient })}>
+                Make a bill
+              </button>
+              <button className="btn primary" disabled={!walkInPatient} onClick={() => walkInPatient && open({ kind: 'new', preset: { patient: walkInPatient, doctorId: '', date } })}>
+                Book an appointment
+              </button>
+            </>
           }
         >
-          <PatientPicker patient={walkInPatient} onChange={setWalkInPatient} recent />
+          <PatientPicker key={`${freshSeen ?? 0}`} patient={walkInPatient} onChange={setWalkInPatient} recent adding={panel.add} typed={panel.typed} />
         </Popup>
       )}
       {panel?.kind === 'vitals' && <VitalsPanel key={panel.appointment.id} appointment={panel.appointment} onClose={() => setPanel(null)} />}

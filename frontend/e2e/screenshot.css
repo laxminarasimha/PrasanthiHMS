@@ -1,0 +1,3 @@
+/* For whole-page pictures only: the phone's bottom bar is drawn at the foot of the page, not across the middle of it
+   where the first screenful ends (a whole-page picture is taken in one piece). */
+.bottom-bar { position: static !important; }

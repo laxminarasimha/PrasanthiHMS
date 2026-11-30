@@ -115,9 +115,9 @@ h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color
 .wf-today > div { display: grid; gap: 2px; }
 /* Each width is given twice: older Chrome on staff phones (before 79) skips min() and uses the plain width and max-width. */
 .modal.slim { width: 420px; max-width: 100%; width: min(420px, 100%); }
-.modal.popup { width: 560px; max-width: 100%; width: min(560px, 100%); }
-.modal.popup.slim { width: 440px; width: min(440px, 100%); }
-.modal.popup.wide { width: 780px; width: min(780px, 100%); }
+.modal.popup { width: 520px; max-width: 100%; width: min(520px, 100%); }
+.modal.popup.slim { width: 420px; width: min(420px, 100%); }
+.modal.popup.wide { width: 720px; width: min(720px, 100%); }
 .modal.popup .panel-foot { margin-top: 16px; gap: 8px; }
 .modal.popup .panel-head { display: flex; flex-wrap: nowrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .modal.popup .panel-head > div { min-width: 0; }
@@ -206,6 +206,9 @@ a.tile { color: inherit; text-decoration: none; }
 @media print { .place-progress { display: none; } }
 /* Rows that answer the previous search, while the new one is on its way: greyed, and not clickable. */
 tbody.stale { opacity: 0.4; pointer-events: none; transition: opacity 0.15s; }
+/* While a window is open the page behind it is inert (layers.ts); a browser too old for inert still takes no click
+   or selection there. */
+#root[inert] { pointer-events: none; user-select: none; }
 /* A list whose last update failed (components/FreshnessNote.tsx): kept on screen, with the time it is from. Calm,
    not an alarm: the list is still worth reading, it is just not new. */
 .stale-note { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--accent-line); border-left: 4px solid var(--accent); border-radius: 8px; background: var(--accent-soft); color: var(--text); }
@@ -240,6 +243,9 @@ tbody.stale { opacity: 0.4; pointer-events: none; transition: opacity 0.15s; }
 .patient-search input:focus { background: var(--field); color: var(--text); outline: 2px solid var(--accent); }
 .patient-search .picker { position: absolute; right: 0; top: calc(100% + 6px); width: min(340px, 92vw); z-index: 30; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px var(--shadow); margin: 0; padding: 4px; list-style: none; }
 .patient-search .picker li.none { padding: 10px; color: var(--muted); }
+/* Under the results: the person may not be on file yet. */
+.picker li.picker-add { border-top: 1px solid var(--border); }
+.picker li.picker-add button { color: var(--brand-dark); font-weight: 700; }
 .who-link { color: inherit; text-decoration: none; }
 .who-link:hover strong { text-decoration: underline; }
 .patient-search.on-page { width: 250px; margin: 0; flex: none; max-width: 100%; }
@@ -270,6 +276,9 @@ tbody.stale { opacity: 0.4; pointer-events: none; transition: opacity 0.15s; }
 .panel-foot { margin-top: 20px; display: flex; justify-content: flex-end; }
 .toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
 .toolbar .search { flex: 1; min-width: 200px; }
+/* Up to a small laptop's width, a page's search takes a row of its own, under the date and the buttons: sharing
+   the row, it was squeezed until its words were cut off (live test 2026-11-30, 640-1000px). */
+@media screen and (max-width: 1000px) { .toolbar .search { flex-basis: 100%; min-width: 0; } }
 
 /* Forms */
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -313,6 +322,24 @@ input[aria-invalid='true'], select[aria-invalid='true'] { border-color: var(--da
    would not fit is shown as cards instead (listCards.ts). */
 .table-wrap.sticky-head { overflow: visible; }
 .table-wrap.sticky-head > table > thead th { position: sticky; top: var(--bar-h); z-index: 3; }
+/* A list read like a sheet (useGridPane in listCards.ts): its tools stick under the top bar; its rows scroll in a pane
+   as tall as the screen below them (only once the page has brought the pane up to the tools: .live), with the
+   headings stuck to the pane's top and the first column kept in place while the rows scroll sideways. */
+.list-tools { position: sticky; top: var(--bar-h); z-index: 6; margin: -8px -20px 0; padding: 8px 20px 0; background: var(--surface); }
+.table-wrap.grid-pane { overflow-x: auto; overflow-y: hidden; max-height: calc(100vh - var(--bar-h) - var(--tools-h, 0px) - 12px); border-top: 1px solid var(--border); }
+.table-wrap.grid-pane.live { overflow-y: auto; }
+.table-wrap.grid-pane > table > thead th { position: sticky; top: var(--head-at, 0px); z-index: 3; }
+.table-wrap.grid-pane > table > thead > tr > th:first-child, .table-wrap.grid-pane > table > tbody > tr > td:first-child { position: sticky; left: 0; z-index: 2; box-shadow: 10px 0 8px -8px rgba(31, 26, 36, 0.1); }
+.table-wrap.grid-pane > table > thead > tr > th:first-child { z-index: 4; }
+.table-wrap.grid-pane > table > tbody > tr > td:first-child { background: var(--surface); }
+.table-wrap.grid-pane > table > tbody > tr.static:hover > td:first-child { background: var(--surface-2); }
+.table-wrap.grid-pane > table > tbody > tr.selected > td:first-child { background: var(--brand-soft); }
+@media screen and (max-width: 768px) { .table-wrap.grid-pane { max-height: calc(100vh - var(--bar-h) - var(--tools-h, 0px) - var(--tab-h) - 12px); } }
+@media print {
+  .list-tools { position: static; }
+  .table-wrap.grid-pane { max-height: none; overflow: visible; }
+  .table-wrap.grid-pane > table > thead th, .table-wrap.grid-pane > table > tbody > tr > td:first-child { position: static; box-shadow: none; }
+}
 /* The same lists when narrow (listCards.ts): each row is a card, the cells one under another in the order that suits
    the list (set for each list below), a cell that needs saying what it is carries its own small heading, and every
    button and choice is big enough for a finger. */
@@ -347,8 +374,10 @@ tbody tr.empty td { text-align: center; color: var(--muted); padding: 32px; whit
 .pill.ok { color: var(--ok); background: var(--ok-soft); }
 .pill.owed { color: var(--danger); background: var(--danger-soft); }
 /* A window over the page, for something looked at as a whole and then closed: a patient's bills of the day. */
-.modal-back { position: fixed; top: 0; right: 0; bottom: 0; left: 0; inset: 0; z-index: 70; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-items: start; padding: 6vh 16px 24px; overflow-y: auto; background: rgba(31, 26, 36, 0.5); }
-.modal { width: 780px; max-width: 100%; width: min(780px, 100%); min-width: 0; background: var(--surface); color: var(--text); border-radius: 14px; padding: 20px 22px; box-shadow: 0 24px 70px rgba(0, 0, 0, 0.3); outline: none; }
+.modal-back { position: fixed; top: 0; right: 0; bottom: 0; left: 0; inset: 0; z-index: 70; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-items: start; padding: 6vh 16px 24px; overflow-y: auto; overscroll-behavior: contain; background: rgba(31, 26, 36, 0.6); }
+/* While a window is open the page behind stays still (layers.ts pageBehind). */
+html.window-open { overflow: hidden; padding-right: var(--scroll-bar, 0px); }
+.modal { width: 780px; max-width: 100%; width: min(780px, 100%); min-width: 0; background: var(--surface); color: var(--text); border-radius: 14px; padding: 16px 18px; box-shadow: 0 24px 70px rgba(0, 0, 0, 0.3); outline: none; }
 .modal .panel-head { margin-bottom: 12px; }
 .modal .tiles { margin-bottom: 4px; }
 .modal > .tabs { margin-bottom: 12px; }
@@ -366,6 +395,127 @@ tbody tr.empty td { text-align: center; color: var(--muted); padding: 32px; whit
 .day-bill-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 18px; margin: 0; padding: 8px 12px; border-top: 1px solid var(--border); font-size: 0.9rem; }
 .day-collect { margin-top: 16px; padding-top: 12px; border-top: 2px solid var(--border); }
 .day-collect h3 { margin: 0 0 10px; }
+
+/* ---- The patient's window at the front desk (components/PatientWindow.tsx): a band with who it is, the visit pad and
+   the tabs; under it, adding to the bill beside the day's bills, or one of the patient's lists. ---- */
+.modal.popup.patient-window { width: 1040px; width: min(1040px, 100%); min-height: min(540px, 84vh); padding: 0 0 14px; font-size: 0.94rem; overflow: hidden; }
+.modal.popup.patient-window > .panel-head { margin: 0 0 12px; padding: 10px 14px; align-items: center; background: linear-gradient(120deg, var(--brand-dark), var(--brand)); color: #fff; border-radius: 14px 14px 0 0; }
+.modal.popup.patient-window > .panel-head h2 { margin: 0; font-size: 1.08rem; color: #fff; }
+.modal.popup.patient-window > .panel-head .muted { color: rgba(255, 255, 255, 0.82); font-size: 0.86rem; }
+.modal.popup.patient-window > .panel-head > .btn { background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.4); color: #fff; }
+.modal.popup.patient-window > .panel-head .popup-actions { flex: 1; flex-wrap: nowrap; justify-content: flex-end; min-width: 0; }
+.modal.popup.patient-window > :not(.panel-head) { margin-left: 16px; margin-right: 16px; }
+.btn.visit-pad { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; padding: 5px 12px; min-height: 32px; white-space: nowrap; }
+.pw-tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.pw-tabs::-webkit-scrollbar { display: none; }
+.pw-tabs button { flex: none; padding: 7px 12px; border: 0; border-radius: 8px; background: none; color: rgba(255, 255, 255, 0.86); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.pw-tabs button:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
+.pw-tabs button.active { background: #fff; color: var(--brand-dark); }
+.pw-tabs button:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+.pw-bill { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(300px, 0.9fr); gap: 16px; align-items: start; }
+.pw-bill .work-part { min-width: 0; }
+.day-part { min-width: 0; padding: 10px 12px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+.day-part-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; margin-bottom: 8px; }
+.day-part-head h3 { margin: 0; font-size: 1rem; }
+.day-part-head .btn { padding: 4px 10px; min-height: 30px; font-size: 0.86rem; }
+.day-part .tiles.small { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
+.day-part .tiles.small .tile { padding: 6px 10px; }
+.day-part .day-bill { margin-top: 8px; background: var(--surface); }
+.day-part .day-collect { margin-top: 10px; padding-top: 8px; }
+.day-part .day-collect .grid.three { grid-template-columns: 1fr 1fr; gap: 8px; }
+.day-part .day-collect .grid.three > :last-child { grid-column: 1 / -1; }
+.pw-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 18px; margin-bottom: 8px; }
+.pw-table td, .pw-table th { padding: 7px 8px; }
+.pw-table td.actions .link + .link { margin-left: 12px; }
+.modal.popup.patient-window h3 { margin: 14px 0 6px; font-size: 1rem; }
+.pw-profile { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 24px; margin: 4px 0 0; }
+.pw-profile dt { font-size: 0.76rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.pw-profile dd { margin: 1px 0 0; overflow-wrap: anywhere; }
+@media screen and (max-width: 860px) {
+  .pw-bill { grid-template-columns: minmax(0, 1fr); }
+  .modal.popup.patient-window > .panel-head { flex-wrap: wrap; }
+  .modal.popup.patient-window > .panel-head .popup-actions { order: 2; flex: 1 1 100%; justify-content: flex-start; }
+  .pw-profile { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---- Drawings on buttons (components/Icon.tsx) and the buttons that show only one ---- */
+.icon { flex: none; vertical-align: -3px; }
+.btn > .icon, [role="menuitem"] > .icon { margin-right: 5px; }
+.btn > .icon { vertical-align: -3px; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--brand); cursor: pointer; text-decoration: none; }
+.icon-btn:hover, .icon-btn:focus-visible { background: var(--hover); border-color: var(--border); }
+.desk-table .menu { width: 266px; }
+.menu-button.has-advice { position: relative; }
+.menu-button.has-advice::after { content: ''; position: absolute; top: 2px; right: 2px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface); }
+.menu [role="menuitem"].advised { font-weight: 700; color: var(--brand-dark); background: var(--accent-soft); }
+.menu [role="menuitem"].advised + [role="menuitem"]:not(.advised) { margin-top: 4px; }
+/* A bill on the day list: its printer, then its amount. */
+.bill-unit { display: inline-flex; align-items: stretch; margin: 2px 6px 2px 0; border: 1px solid transparent; border-radius: 6px; vertical-align: middle; }
+.bill-unit.paid { background: var(--ok-soft); border-color: var(--ok-line); }
+.bill-unit.unpaid { background: var(--danger-soft); border-color: var(--danger-line); }
+.bill-unit .bill-print { display: inline-flex; align-items: center; padding: 0 5px 0 7px; color: var(--brand); border-right: 1px solid rgba(31, 26, 36, 0.1); border-radius: 5px 0 0 5px; }
+.bill-unit .bill-print:hover, .bill-unit .bill-print:focus-visible { background: rgba(255, 255, 255, 0.7); color: var(--brand-dark); }
+.bill-unit .bill-chip { margin: 0; border: 0; background: none; padding: 2px 8px 2px 6px; }
+.as-cards .bill-unit .bill-print { padding: 0 10px; }
+/* The front desk's one bar: the day, the search, the doctor and New; then the kinds and the statuses, on the same line
+   where the screen has the room. */
+.desk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
+.desk-bar > .toolbar.desk-head { flex: 1 1 500px; margin: 0; gap: 8px; }
+.desk-bar > .desk-filters { flex: 0 1 auto; margin: 0; }
+.desk-head .search { flex: 1 1 150px; min-width: 130px; max-width: 340px; }
+.desk-bar > .toolbar.desk-head { flex-basis: 220px; }
+/* "New" beside the top bar's search: a small round button, on every screen of someone who works the front desk. */
+.top-new { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; margin-left: -4px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 50%; background: rgba(255, 255, 255, 0.16); color: #fff; cursor: pointer; }
+.top-new:hover, .top-new:focus-visible { background: #fff; color: var(--brand-dark); }
+.top-new:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+/* The day and the small tools at the right end of the row of tabs: the tools as drawings alone until the screen is
+   wide enough for their words too. */
+.strip-extra input[type="date"] { width: auto; min-height: 32px; padding: 3px 8px; }
+.strip-extra .toolbar.minor { gap: 4px; }
+.strip-extra .toolbar.minor > input[type="date"] { margin-right: 6px; }
+@media (max-width: 1439px) {
+  .strip-extra .tool-word { display: none; }
+  .strip-extra .btn > .icon { margin-right: 0; }
+  .strip-extra .btn.small-btn { padding: 6px 9px; }
+}
+/* The patient's window, the bill: its date and the advance, the day's lines with the box that adds to them, the summary. */
+.work-side { min-width: 0; }
+.pw-date { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.pw-date input { width: auto; min-height: 32px; padding: 3px 8px; }
+.pw-earlier { margin: 0 0 8px; padding: 6px 10px; border: 1px solid var(--accent-line); border-radius: 8px; background: var(--accent-soft); font-size: 0.86rem; }
+.work-side .deposit-box { margin: 0; padding: 4px 10px; flex: 0 1 auto; font-size: 0.9rem; }
+.day-lines { margin-bottom: 10px; }
+.day-lines table th, .day-lines table td { padding: 6px 8px; }
+.day-lines-bill > td { background: var(--surface-2); border-top: 1px solid var(--border); }
+.day-lines-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.day-lines-acts { display: inline-flex; align-items: center; gap: 10px; margin-left: auto; }
+.day-lines tbody.cancelled { opacity: 0.65; }
+.day-lines td.line-act { width: 34px; padding: 2px 4px; text-align: right; }
+.icon-btn.danger { color: var(--danger); }
+.icon-btn.danger:hover, .icon-btn.danger:focus-visible { background: var(--danger-soft); border-color: var(--danger-line); }
+.day-lines .icon-btn { width: 28px; height: 28px; }
+.day-lines-none { margin: 4px 0 10px; }
+.day-sum-bills { list-style: none; margin: 0 0 8px; padding: 0; }
+.day-sum-bills li { display: flex; align-items: center; gap: 8px; padding: 3px 0; border-bottom: 1px dashed var(--border); }
+.day-sum-bills li > span:first-child { flex: 1; min-width: 0; }
+.day-sum { margin: 0 0 8px; }
+.day-sum > div { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
+.day-sum dt, .day-sum dd { margin: 0; }
+.day-sum .total { margin-top: 4px; padding-top: 6px; border-top: 2px solid var(--border); font-size: 1.05rem; font-weight: 700; }
+.wide-btn { display: flex; width: 100%; justify-content: center; margin-top: 8px; }
+.details-part > h3:first-child { margin-top: 0; }
+/* The day list's links into those windows: the time (changes the appointment) and the lab tests (how far the lab has got). */
+.time-link { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline dotted color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px; }
+.time-link:hover, .time-link:focus-visible { color: var(--brand); text-decoration-color: currentColor; }
+.lab-link { font-size: 0.86rem; font-weight: 600; white-space: nowrap; }
+.lab-link.block { margin-top: 3px; }
+.as-cards .lab-link, .as-cards .time-link { min-height: 32px; }
+/* The lab tests of a day (components/LabTestsWindow.tsx). */
+.lab-tests { border: 1px solid var(--border); border-radius: 10px; margin-top: 10px; overflow: hidden; }
+.lab-tests > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 8px 12px; background: var(--surface-2); }
+.lab-tests > header span { margin-left: auto; font-weight: 700; }
+.lab-tests-foot { display: flex; gap: 16px; margin: 0; padding: 6px 12px 8px; }
+.lab-tests-foot:empty { display: none; }
 @media screen and (max-width: 640px) {
   .modal-back { padding: 12px 8px; }
   .modal { padding: 14px; }
@@ -590,6 +740,28 @@ input.result.low { border-color: var(--info); color: var(--info); font-weight: 7
 /* Pharmacy */
 .subnav { display: flex; gap: 2px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: -22px -22px 20px; padding: 0 20px; background: var(--surface); border-bottom: 1px solid var(--border); box-shadow: 0 2px 6px var(--shadow-soft); }
 .subnav::-webkit-scrollbar { display: none; }
+/* A row of tabs wider than the screen scrolls sideways; a soft shadow at an edge shows there is more that way, and
+   goes when the row is scrolled to that end (the covers move with the tabs, the shadows stay with the row). */
+.subnav:not(.grouped) {
+  background:
+    linear-gradient(to right, var(--surface) 40%, rgba(255, 255, 255, 0)) left center / 36px 100% no-repeat local,
+    linear-gradient(to left, var(--surface) 40%, rgba(255, 255, 255, 0)) right center / 36px 100% no-repeat local,
+    linear-gradient(to right, rgba(40, 20, 60, 0.2), rgba(40, 20, 60, 0)) left center / 14px 100% no-repeat scroll,
+    linear-gradient(to left, rgba(40, 20, 60, 0.2), rgba(40, 20, 60, 0)) right center / 14px 100% no-repeat scroll,
+    var(--surface);
+}
+/* A section's row of tabs (TabStrip) bleeds to the page's edges as the bare row did; an arrow sits at each end that
+   has more tabs, over a fade, and moves the row along when pressed. */
+.subnav-strip { position: relative; margin: -22px -22px 20px; }
+.subnav-strip > .subnav { margin: 0; }
+/* A page's small tools at the right end of its row of tabs (the front desk's Refresh, Summary…), on a wide screen. */
+.strip-extra { position: absolute; top: 0; right: 14px; bottom: 1px; z-index: 1; display: flex; align-items: center; }
+.strip-extra .toolbar.minor { margin: 0; flex-wrap: nowrap; }
+.strip-arrow { position: absolute; top: 0; bottom: 1px; z-index: 2; display: flex; align-items: center; width: 48px; padding: 0 6px; border: 0; font: inherit; cursor: pointer; }
+.strip-arrow.after { right: 0; justify-content: flex-end; background: linear-gradient(to right, rgba(255, 255, 255, 0), var(--surface) 45%); }
+.strip-arrow.before { left: 0; justify-content: flex-start; background: linear-gradient(to left, rgba(255, 255, 255, 0), var(--surface) 45%); }
+.strip-arrow span { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--brand-soft); color: var(--brand-dark); font-size: 1.35rem; font-weight: 700; line-height: 1; box-shadow: 0 1px 4px var(--shadow-soft); }
+.strip-arrow:hover span { background: var(--brand); color: #fff; }
 .subnav a, .subnav-menu > button { font: inherit; font-weight: 500; white-space: nowrap; padding: 11px 13px 8px; border: 0; border-bottom: 3px solid transparent; background: none; text-decoration: none; color: var(--muted); cursor: pointer; transition: background 0.15s, color 0.15s, border-color 0.15s; }
 .subnav a:hover, .subnav-menu > button:hover { background: var(--hover); color: var(--text); }
 .subnav a.active, .subnav-menu > button.active { color: var(--brand-dark); font-weight: 700; border-bottom-color: var(--brand); }
@@ -691,8 +863,9 @@ tr.added-line td { background: var(--ok-soft); }
 @media print { .backup-alert { display: none; } }
 /* On a phone the reminders above a screen take one line each, so the screen's own work starts near the top: the
    backup reminder's words end in "…" (a tap opens it in full on the backups page), and the install offer keeps only
-   its heading and buttons until "Show me how" is pressed. */
-@media screen and (max-width: 640px) {
+   its heading and buttons until "Show me how" is pressed. Up to 768px, where the phone layout and its bottom bar
+   begin (live test 2026-11-30: at 660px the two took a third of the screen). */
+@media screen and (max-width: 768px) {
   .backup-alert { gap: 10px; margin-bottom: 10px; padding: 7px 12px; font-size: 0.86rem; }
   .backup-alert a { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .install-hint:not(.how) { flex-wrap: nowrap; margin-bottom: 10px; padding: 8px 12px; }
@@ -976,6 +1149,17 @@ td.wrap.wide { max-width: 640px; }
   .topbar nav { order: 9; flex: 0 0 calc(100% + 32px); margin: 0 -16px; padding: 5px 12px; gap: 4px; background: var(--bar-2); overflow-x: auto; scrollbar-width: none; }
   .topbar nav::-webkit-scrollbar { display: none; }
   .topbar nav a { padding: 8px 13px; opacity: 0.88; }
+  /* The menu row scrolls sideways when it is wider than the screen: a light glow at an edge shows there is more. */
+  .topbar nav {
+    background:
+      linear-gradient(to right, var(--bar-2) 40%, rgba(0, 0, 0, 0)) left center / 36px 100% no-repeat local,
+      linear-gradient(to left, var(--bar-2) 40%, rgba(0, 0, 0, 0)) right center / 36px 100% no-repeat local,
+      linear-gradient(to right, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0)) left center / 18px 100% no-repeat scroll,
+      linear-gradient(to left, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0)) right center / 18px 100% no-repeat scroll,
+      var(--bar-2);
+  }
+  /* And the last tab in view fades out at the right edge while more of the row is hidden that way. */
+  .topbar nav::after { content: ''; position: sticky; right: -12px; flex: none; width: 34px; margin-left: -22px; background: linear-gradient(to right, rgba(77, 31, 105, 0), var(--bar-2) 75%); pointer-events: none; }
 }
 @media (min-width: 769px) and (max-width: 860px) {
   .topbar nav { gap: 2px; padding: 5px 8px; }
@@ -1627,6 +1811,13 @@ td strong { font-weight: 650; }
 .pad-head h1 small { font-size: 0.95rem; font-weight: 500; }
 .save-state { font-size: 0.85rem; color: var(--ok); white-space: nowrap; }
 .save-state.unsaved { color: var(--warn); font-weight: 600; }
+/* A visit read, not written (finished, locked, or open to someone who may not change it): its boxes read as text,
+   with no frames and no hints in empty ones, and the buttons that would change it (add a line, apply a template,
+   phrase chips) are put away. */
+.pad-read input, .pad-read textarea, .pad-read select { border-color: transparent; background: transparent; box-shadow: none; resize: none; color: var(--text); -webkit-text-fill-color: var(--text); opacity: 1; cursor: default; }
+.pad-read ::placeholder { color: transparent; -webkit-text-fill-color: transparent; }
+.pad-read select { appearance: none; -webkit-appearance: none; background-image: none; }
+.pad-read button, .pad-read .pad-tools { display: none; }
 /* The visit's three steps look different: Save draft is plain, Waiting for lab reports is a pause (amber), and
    End consultation is the main step, set a little apart from the other two. */
 .btn.wait { background: var(--accent-soft); border-color: var(--accent-line); color: var(--text); }
@@ -1719,6 +1910,7 @@ tbody tr.empty .link { font-weight: 600; }
 }
 @media screen and (max-width: 700px) {
   .subnav { margin: -12px -12px 12px; padding: 0 6px; }
+  .subnav-strip { margin: -12px -12px 12px; }
   /* On a phone a group's list opens under the whole menu, as wide as the screen. */
   .subnav.grouped { flex-wrap: wrap; position: relative; }
   .subnav-menu { position: static; }
@@ -2227,19 +2419,17 @@ th.sortable button:focus-visible { outline: 3px solid var(--ring); outline-offse
    smaller, names, doctors and services wrap, and the "More" button stays in view at the right edge. */
 .desk-table { font-size: 0.92rem; }
 .desk-table th { padding: 9px 8px; font-size: 0.74rem; letter-spacing: 0.03em; }
-.desk-table td { padding: 10px 8px; }
+.desk-table td { padding: 7px 8px; }
+.desk-table td small { line-height: 1.25; }
 .desk-table td small { font-size: 0.8rem; }
-.desk-table td.who { white-space: normal; min-width: 150px; overflow-wrap: anywhere; }
+.desk-table td.who { white-space: normal; min-width: 180px; overflow-wrap: anywhere; }
 .desk-table td.who .mono { font-weight: 600; }
-.desk-table td.doctor { white-space: normal; min-width: 110px; }
+.desk-table td.doctor { white-space: normal; min-width: 140px; }
 .desk-table td.status-cell { white-space: normal; }
 .desk-table td.status-cell .btn { margin: 0 6px 4px 0; }
-.desk-table td.bills { min-width: 120px; }
-.desk-table td.advice { min-width: 90px; }
-.desk-table th.menu-cell, .desk-table td.menu-cell { position: sticky; right: 0; }
-.desk-table td.menu-cell { background: var(--surface); box-shadow: -10px 0 8px -8px rgba(31, 26, 36, 0.1); }
-.desk-table tbody tr.static:hover td.menu-cell { background: var(--surface-2); }
-.desk-table tr.walkin td.menu-cell { background: var(--surface-2); }
+.desk-table td.bills { min-width: 170px; }
+.desk-table td.advice { min-width: 110px; }
+.desk-table th.menu-cell, .desk-table td.menu-cell { width: 40px; padding-left: 0; padding-right: 0; text-align: center; }
 /* A pinned cell is its own layer; the one whose menu is open must lie above the pinned cells of the rows below it. */
 .desk-table td.menu-cell:has(.menu) { z-index: 5; }
 /* With a panel open beside the list there is room for less: the advice, then the doctor, give way until the panel
@@ -2247,7 +2437,7 @@ th.sortable button:focus-visible { outline: 3px solid var(--ring); outline-offse
 @media (max-width: 1540px) { .desk-table.beside-panel .advice { display: none; } }
 @media (max-width: 1420px) { .desk-table.beside-panel .doctor { display: none; } }
 /* As cards: who and the menu, then the time and the status, then the doctor, the bills and the doctor's advice. */
-.as-cards .desk-table tbody tr { grid-template-areas: "who menu" "time status" "doctor doctor" "bills bills" "advice advice"; }
+.as-cards .desk-table tbody tr { grid-template-areas: "who menu" "time status" "doctor doctor" "bills bills"; }
 .as-cards .desk-table td.who { grid-area: who; min-width: 0; }
 .as-cards .desk-table td.bills { grid-area: bills; min-width: 0; }
 .as-cards .desk-table td.time { grid-area: time; }
@@ -2256,19 +2446,31 @@ th.sortable button:focus-visible { outline: 3px solid var(--ring); outline-offse
 .as-cards .desk-table td.status-cell small.block { flex-basis: 100%; text-align: right; }
 .as-cards .desk-table td.doctor:not(:empty) { display: block; grid-area: doctor; min-width: 0; }
 .as-cards .desk-table td.advice:not(:empty) { display: flex; flex-wrap: wrap; gap: 6px; grid-area: advice; min-width: 0; }
-.as-cards .desk-table td.menu-cell { grid-area: menu; position: static; box-shadow: none; background: none; }
-/* The doctor's queue as cards: who and when, the doctor and what for, the status and the wait, then the button. */
-.as-cards .queue-table tbody tr { grid-template-areas: "who time" "doctor purpose" "status wait" "last visits" "act act"; }
+.as-cards .desk-table td.menu-cell { grid-area: menu; width: auto; text-align: right; }
+.as-cards .desk-table td.menu-cell .icon-btn { width: 44px; height: 44px; border-color: var(--border); }
+/* The doctor's queue as a table: each column keeps room for its words, so on a narrower screen the list is cards
+   rather than a squeezed table (useListCards). */
+.queue-table td.who { min-width: 170px; }
+.queue-table td.doctor, .queue-table td.purpose { min-width: 130px; }
+.queue-table td.status { min-width: 130px; white-space: normal; }
+/* The doctor's queue as cards: who and the status first, then when they came and how long they have waited, the
+   doctor and what for, the visits, then the button. Lines with nothing to say ("—") are left out of a card. */
+.as-cards .queue-table tbody tr { grid-template-areas: "who status" "time wait" "doctor purpose" "last visits" "act act"; }
+.as-cards .queue-table.own tbody tr { grid-template-areas: "who status" "time wait" "purpose purpose" "last visits" "act act"; }
 .as-cards .queue-table td.who { grid-area: who; min-width: 0; }
-.as-cards .queue-table td.time { grid-area: time; text-align: right; }
+.as-cards .queue-table td.who > .link { font-size: 1.05rem; font-weight: 700; }
+.as-cards .queue-table td.status { grid-area: status; text-align: right; }
+.as-cards .queue-table td.time { grid-area: time; }
+.as-cards .queue-table td.time small.block, .as-cards .queue-table td.time .app-tag.block { display: inline-block; margin-left: 8px; }
+.as-cards .queue-table td.wait { grid-area: wait; text-align: right; font-weight: 700; }
 .as-cards .queue-table td.doctor { grid-area: doctor; }
 .as-cards .queue-table td.purpose { grid-area: purpose; text-align: right; }
-.as-cards .queue-table td.status { grid-area: status; }
-.as-cards .queue-table td.wait { grid-area: wait; text-align: right; }
+.as-cards .queue-table.own td.purpose { text-align: left; }
 .as-cards .queue-table td.last { grid-area: last; }
 .as-cards .queue-table td.visits { grid-area: visits; text-align: right; }
 .as-cards .queue-table td.act { grid-area: act; }
 .as-cards .queue-table td.act .btn { display: flex; width: 100%; max-width: 360px; margin-left: auto; align-items: center; justify-content: center; }
+.as-cards .queue-table td:has(> .none:only-child) { display: none; }
 /* The IPD list as cards: who and the IPD number, the bed and the status, the doctor and the stay, the bill and what is due. */
 .as-cards .ipd-table tbody tr { grid-template-areas: "who ipdno" "bed status" "doctor stay" "bill due"; }
 .as-cards .ipd-table td.who { grid-area: who; min-width: 0; }

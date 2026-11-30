@@ -242,6 +242,28 @@ class BillController extends Controller
             throw ValidationException::withMessages(['item' => 'Removing this would bring the bill below what is already paid. Refund the difference first.']);
         }
 
+        // A lab bill's line stands for tests on the lab's order: they come off the order with it, unless the lab has begun.
+        if ($bill->kind === 'lab' && ($order = $bill->labOrder()->with('items')->first())) {
+            if ($bill->items()->count() <= 1) {
+                throw ValidationException::withMessages(['item' => 'This is the only line on the bill. Cancel the bill instead.']);
+            }
+            $package = str_ends_with($item->description, ' (package)') ? substr($item->description, 0, -strlen(' (package)')) : null;
+            $tests = $package !== null
+                ? $order->items->where('package_name', $package)
+                : $order->items->whereNull('package_name')->where('test_name', $item->description)->sortByDesc('id')->take((int) $item->quantity);
+            if ($tests->contains(fn ($test) => $test->stage !== 'booked')) {
+                throw ValidationException::withMessages(['item' => "The lab has already taken the sample or entered results for {$item->description}, so it cannot be removed. Give a refund on the bill instead."]);
+            }
+            foreach ($tests as $test) {
+                $test->results()->delete();
+                $test->delete();
+            }
+            // The same test left once on the order needs no number; left more than once, they are numbered afresh.
+            foreach ($order->items()->orderBy('id')->get()->groupBy('lab_test_id') as $same) {
+                $same->values()->each(fn ($test, int $at) => $test->update(['repeat_no' => $same->count() > 1 ? $at + 1 : null]));
+            }
+        }
+
         AuditLog::record('bill.item_removed', $bill->patient_id, $bill, 'Bill '.$bill->bill_no.': '.$item->description.', ₹'.(float) $item->amount);
         $item->delete();
         $bill->recalculate();

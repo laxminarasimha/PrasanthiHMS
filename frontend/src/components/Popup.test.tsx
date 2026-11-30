@@ -17,7 +17,43 @@ describe('a window over the page', () => {
       </Popup>,
     )
     fireEvent.mouseDown(back())
+    fireEvent.click(back())
     expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not close on a press alone: the rest of a tap cannot land on the page under the cover', () => {
+    const close = vi.fn()
+    render(
+      <Popup title="Summary of the day" onClose={close}>
+        <p>Figures</p>
+      </Popup>,
+    )
+    // Pressed outside, let go inside (or the other way round, selecting words): not a click outside.
+    fireEvent.mouseDown(back())
+    expect(close).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Figures'))
+    fireEvent.mouseDown(screen.getByText('Figures'))
+    fireEvent.click(back())
+    expect(close).not.toHaveBeenCalled()
+  })
+
+  it('keeps the page behind still and out of reach while it is open', () => {
+    const root = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'root' }))
+    try {
+      const view = render(
+        <Popup title="Summary of the day" onClose={() => undefined}>
+          <p>Figures</p>
+        </Popup>,
+      )
+      expect(root.hasAttribute('inert')).toBe(true)
+      expect(root.getAttribute('aria-hidden')).toBe('true')
+      expect(document.documentElement.classList.contains('window-open')).toBe(true)
+      view.unmount()
+      expect(root.hasAttribute('inert')).toBe(false)
+      expect(document.documentElement.classList.contains('window-open')).toBe(false)
+    } finally {
+      root.remove()
+    }
   })
 
   it('keeps what was typed: a click outside only nudges, and Escape asks first', async () => {
@@ -35,6 +71,7 @@ describe('a window over the page', () => {
     const notes = screen.getByLabelText('Notes')
     fireEvent.input(notes, { target: { value: 'Wants the morning slot' } })
     fireEvent.mouseDown(back())
+    fireEvent.click(back())
     expect(close).not.toHaveBeenCalled()
     expect(screen.getByRole('dialog', { name: 'New appointment' }).className).toContain('nudge')
 
@@ -186,6 +223,7 @@ describe('a window over the page', () => {
     // Sent, and refused by the form: the window still holds the work.
     fireEvent.click(screen.getByRole('button', { name: 'Save order' }))
     fireEvent.mouseDown(back())
+    fireEvent.click(back())
     expect(screen.getByRole('dialog', { name: 'New order' }).className).toContain('nudge')
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Keep typing' }))
@@ -207,6 +245,7 @@ describe('a window over the page', () => {
     fireEvent.click(closeButton)
     fireEvent.keyDown(document.body, { key: 'Escape' })
     fireEvent.mouseDown(back())
+    fireEvent.click(back())
     expect(close).not.toHaveBeenCalled()
 
     // Answered: it closes as before.

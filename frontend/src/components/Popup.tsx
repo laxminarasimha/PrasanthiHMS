@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ask } from '../questions'
-import { isWork, keepTabIn, nextLayer, pageBehind, windows } from '../layers'
+import { SAVED, isWork, keepTabIn, nextLayer, pageBehind, windows } from '../layers'
 
 type Props = {
   title: ReactNode
@@ -12,6 +12,8 @@ type Props = {
   onSubmit?: (e: FormEvent) => void
   /** "slim" for a short form (a reason, a date), "wide" for a long one or one with a list in it. */
   size?: 'slim' | 'wide'
+  /** A name for a window with a look of its own, such as the patient's window with its band of tabs ("patient-window"). */
+  kind?: string
   children: ReactNode
   /** The buttons along the foot. */
   foot?: ReactNode
@@ -58,10 +60,11 @@ type Props = {
  *
  * A longer piece of work done beside a list (a bill, a registration) stays in a side panel (sidePanel.ts).
  */
-export function Popup({ title, sub, onClose, onSubmit, size, children, foot, actions, focus, noClose, alert, describedBy, busy, unsaved }: Props) {
+export function Popup({ title, sub, onClose, onSubmit, size, kind, children, foot, actions, focus, noClose, alert, describedBy, busy, unsaved }: Props) {
   const box = useRef<HTMLDivElement & HTMLFormElement>(null)
   const titleId = useId()
   const typed = useRef(false)
+  const pressedOutside = useRef(false)
   const [nudge, setNudge] = useState(false)
   // The latest close, without re-running the opening below each time the page draws (that would pull the cursor back).
   const close = useRef(onClose)
@@ -99,8 +102,14 @@ export function Popup({ title, sub, onClose, onSubmit, size, children, foot, act
       if (e.key === 'Escape') leaving.current()
     }
     window.addEventListener('keydown', key)
+    // A part inside the window (a bill's new lines, a payment) says when it has saved: nothing typed is at risk then.
+    const kept = () => {
+      typed.current = false
+    }
+    el?.addEventListener(SAVED, kept)
     return () => {
       window.removeEventListener('keydown', key)
+      el?.removeEventListener(SAVED, kept)
       windows.splice(windows.indexOf(me), 1)
       if (windows.length === 0) pageBehind(false)
       // The keyboard goes back where it was, unless it has already moved on somewhere else on the page.
@@ -132,7 +141,7 @@ export function Popup({ title, sub, onClose, onSubmit, size, children, foot, act
       {foot && <div className="panel-foot row end wrap">{foot}</div>}
     </>
   )
-  const cls = `modal popup ${size ?? ''}${nudge ? ' nudge' : ''}`
+  const cls = `modal popup ${size ?? ''}${kind ? ` ${kind}` : ''}${nudge ? ' nudge' : ''}`
   const common = {
     className: cls,
     role: alert ? 'alertdialog' : 'dialog',
@@ -150,8 +159,17 @@ export function Popup({ title, sub, onClose, onSubmit, size, children, foot, act
   return createPortal(
     <div
       className="modal-back"
+      // A click outside counts once it is over: pressed and let go on the dark cover. Closing on the press itself let
+      // the rest of a tap land on whatever lay under the cover (a filter, a tab of the bottom bar), so the page behind
+      // changed as the window closed. A press that starts inside the window and ends outside (selecting words) is not
+      // a click outside either.
       onMouseDown={(e) => {
-        if (e.target !== e.currentTarget || busy) return
+        pressedOutside.current = e.target === e.currentTarget
+      }}
+      onClick={(e) => {
+        const outside = pressedOutside.current && e.target === e.currentTarget
+        pressedOutside.current = false
+        if (!outside || busy) return
         if (typed.current || unsaved) setNudge(true)
         else onClose()
       }}

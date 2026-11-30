@@ -45,18 +45,34 @@ export function keepTabIn(box: HTMLElement, e: KeyboardEvent): boolean {
 }
 
 /**
- * While a window is open, the page behind it is out of reach: screen readers do not read it and nothing in it can be
- * clicked or reached with the keyboard. (Browsers too old for "inert" still have the dark cover over the page, which
+ * While a window is open, the page behind it is out of reach: screen readers do not read it, nothing in it can be
+ * clicked or reached with the keyboard, and it does not scroll. (Browsers too old for "inert" still have the dark cover over the page, which
  * takes the clicks, and Tab kept inside the window.)
  */
 export function pageBehind(covered: boolean) {
   const page = document.getElementById('root')
   if (!page) return
+  // The page behind does not scroll either, so it stays still under the window (it used to move with the wheel or a
+  // finger on the dark cover). The room the page's scroll bar took is kept, so nothing behind shifts sideways.
+  const whole = document.documentElement
   if (covered) {
     page.setAttribute('aria-hidden', 'true')
     page.setAttribute('inert', '')
+    const bar = window.innerWidth - whole.clientWidth
+    whole.style.setProperty('--scroll-bar', bar > 0 && bar < 40 ? `${bar}px` : '0px')
+    whole.classList.add('window-open')
   } else {
     page.removeAttribute('aria-hidden')
     page.removeAttribute('inert')
+    whole.classList.remove('window-open')
+    whole.style.removeProperty('--scroll-bar')
   }
+}
+
+/** The event a part of a window sends up when it has saved what was typed in it: the window then closes without asking. */
+export const SAVED = 'hms:saved'
+
+/** Says, from inside a window, that what was typed there is saved (a bill's new lines, a payment, a patient's details). */
+export function saved(from: Element | null | undefined) {
+  from?.dispatchEvent(new CustomEvent(SAVED, { bubbles: true }))
 }

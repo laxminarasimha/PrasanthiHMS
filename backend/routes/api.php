@@ -265,6 +265,7 @@ Route::middleware(['auth:sanctum', 'actor:staff', 'limits', 'activity', 'money']
     Route::middleware('ability:canWorkFrontDesk')->controller(ChargeController::class)->group(function () {
         Route::get('/front-desk/due', 'due');
         Route::get('/front-desk/day-bills', 'day');
+        Route::get('/front-desk/payments', 'payments');
         Route::post('/front-desk/charges', 'store');
         Route::post('/front-desk/collect', 'collect');
     });

@@ -159,8 +159,89 @@ class FrontDeskChargesTest extends TestCase
             ->assertJsonPath('paid', 1300)->assertJsonPath('due', 0)->assertJsonPath('bills.1.payments.0.mode', 'upi');
         $this->getJson("/api/front-desk/day-bills?patient_id={$patient->id}&date=".now()->subDays(3)->toDateString())->assertOk()->assertJsonCount(1, 'bills');
 
+        // A lab bill says which tests it is for and how far the lab has got; a services bill has none.
+        $this->assertSame([[], 'CBP', 'booked', 350], [$day['bills'][0]['tests'], $day['bills'][1]['tests'][0]['name'], $day['bills'][1]['tests'][0]['stage'], $day['bills'][1]['tests'][0]['price']]);
+        $this->assertNotNull($day['bills'][1]['lab_order_id']);
+        // The advance the patient has left is sent with the day, to take more or use on these bills.
+        $this->assertSame(0, (int) $day['deposit_balance']);
+        // The day list counts a visit's lab tests from the same order.
+        $this->getJson('/api/appointments?date='.now()->toDateString())->assertOk()->assertJsonCount(1, 'data.0.bills.1.lab_order.items');
+
+        // What has been received from the patient, newest first: one line for each bill the payment was shared over.
+        $this->getJson("/api/front-desk/payments?patient_id={$patient->id}")->assertOk()->assertJsonCount(3)
+            ->assertJsonPath('0.type', 'payment')->assertJsonPath('0.mode', 'upi')->assertJsonPath('0.kind', 'lab')
+            ->assertJsonPath('2.amount', 600)->assertJsonPath('2.bill_no', $day['bills'][0]['bill_no']);
+        $this->getJson("/api/front-desk/payments?patient_id={$other->id}")->assertOk()->assertJsonCount(0);
+
         Sanctum::actingAs(User::factory()->create(['role' => 'pharmacist']));
         $this->getJson("/api/front-desk/day-bills?patient_id={$patient->id}")->assertForbidden();
+        $this->getJson("/api/front-desk/payments?patient_id={$patient->id}")->assertForbidden();
+    }
+
+    public function test_what_the_desk_adds_later_in_the_day_joins_the_same_bill_numbers(): void
+    {
+        $doctor = User::factory()->create(['role' => 'doctor']);
+        $patient = Patient::factory()->create();
+        $visit = Appointment::create(['patient_id' => $patient->id, 'doctor_id' => $doctor->id, 'scheduled_at' => now()->format('Y-m-d H:i'), 'status' => 'arrived', 'token_no' => 1]);
+        $ecg = Service::create(['name' => 'ECG', 'type' => 'other', 'price' => 300, 'is_active' => true]);
+        $dressing = Service::create(['name' => 'Dressing', 'type' => 'other', 'price' => 150, 'is_active' => true]);
+        $cbp = LabTest::create(['name' => 'CBP', 'price' => 350]);
+        $cbp->parameters()->create(['name' => 'Haemoglobin']);
+        $fbs = LabTest::create(['name' => 'FBS', 'price' => 80]);
+        $fbs->parameters()->create(['name' => 'Fasting Blood Sugar']);
+
+        Sanctum::actingAs(User::factory()->create(['role' => 'frontdesk']));
+        $first = $this->postJson('/api/front-desk/charges', ['patient_id' => $patient->id, 'appointment_id' => $visit->id, 'services' => [['service_id' => $ecg->id]], 'test_ids' => [$cbp->id]])->assertCreated()->json('made');
+        // Paid in full, then more is asked for: it goes on the same two bills, which are then partly due.
+        $this->postJson('/api/front-desk/collect', ['patient_id' => $patient->id, 'bill_ids' => $first, 'amount' => 650, 'mode' => 'cash'])->assertOk();
+        $second = $this->postJson('/api/front-desk/charges', ['patient_id' => $patient->id, 'appointment_id' => $visit->id, 'services' => [['service_id' => $dressing->id]], 'test_ids' => [$fbs->id, $cbp->id]])->assertCreated()->json('made');
+
+        $this->assertSame($first, $second);
+        $this->assertSame([2, 1], [Bill::count(), LabOrder::count()]);
+        [$services, $lab] = [Bill::find($first[0]), Bill::find($first[1])];
+        $this->assertSame(['ECG', 'Dressing'], $services->items->pluck('description')->all());
+        $this->assertSame([450.0, 300.0, 150.0], [(float) $services->total, (float) $services->paid, (float) $services->due]);
+        $this->assertSame([780.0, 350.0, 430.0], [(float) $lab->total, (float) $lab->paid, (float) $lab->due]);
+        // The test asked for again is a second sample on the same order, numbered so the lab tells them apart.
+        $this->assertSame(['CBP (1st)', 'CBP (2nd)', 'FBS'], LabOrder::firstOrFail()->items()->orderBy('test_name')->orderBy('repeat_no')->get()->map(fn ($i) => $i->label())->all());
+
+        // With no visit, the same patient's additions make bills of their own, apart from the visit's.
+        $walkIn = $this->postJson('/api/front-desk/charges', ['patient_id' => $patient->id, 'services' => [['service_id' => $ecg->id]]])->assertCreated()->json('made');
+        $this->assertNotSame($first[0], $walkIn[0]);
+        // A cancelled bill is not added to: the next charge makes a new one.
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+        $this->postJson("/api/bills/{$walkIn[0]}/cancel", ['reason' => 'Entered twice'])->assertOk();
+        $again = $this->postJson('/api/front-desk/charges', ['patient_id' => $patient->id, 'services' => [['service_id' => $ecg->id]]])->assertCreated()->json('made');
+        $this->assertNotSame($walkIn[0], $again[0]);
+    }
+
+    public function test_one_line_is_removed_from_a_bill_and_a_lab_test_leaves_the_lab_order_with_it(): void
+    {
+        $patient = Patient::factory()->create();
+        $ecg = Service::create(['name' => 'ECG', 'type' => 'other', 'price' => 300, 'is_active' => true]);
+        $dressing = Service::create(['name' => 'Dressing', 'type' => 'other', 'price' => 150, 'is_active' => true]);
+        $cbp = LabTest::create(['name' => 'CBP', 'price' => 350]);
+        $cbp->parameters()->create(['name' => 'Haemoglobin']);
+        $fbs = LabTest::create(['name' => 'FBS', 'price' => 80]);
+        $fbs->parameters()->create(['name' => 'Fasting Blood Sugar']);
+
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+        [$servicesId, $labId] = $this->postJson('/api/front-desk/charges', ['patient_id' => $patient->id, 'services' => [['service_id' => $ecg->id], ['service_id' => $dressing->id]], 'test_ids' => [$cbp->id, $fbs->id], 'test_counts' => [$cbp->id => 2]])->assertCreated()->json('made');
+        [$services, $lab] = [Bill::find($servicesId), Bill::find($labId)];
+        $order = LabOrder::firstOrFail();
+        $this->assertSame(3, $order->items()->count());
+
+        // A service entered by mistake comes off its bill alone.
+        $this->deleteJson("/api/bills/{$services->id}/items/".$services->items->firstWhere('description', 'Dressing')->id)->assertOk()->assertJsonPath('total', 300);
+
+        // A test entered by mistake comes off the lab bill and off the lab's order, its result lines with it.
+        $this->deleteJson("/api/bills/{$lab->id}/items/".$lab->items->firstWhere('description', 'FBS')->id)->assertOk()->assertJsonPath('total', 700);
+        $this->assertSame(['CBP (1st)', 'CBP (2nd)'], $order->items()->orderBy('repeat_no')->get()->map(fn ($i) => $i->label())->all());
+
+        // Once the lab has the sample, the test stays: a refund is the way then. And the last line is not removed: the bill is cancelled instead.
+        $this->putJson("/api/lab/orders/{$order->id}/collect", ['all' => true])->assertOk();
+        $this->deleteJson("/api/bills/{$lab->id}/items/".$lab->items()->first()->id)->assertStatus(422)->assertJsonValidationErrors('item');
+        $this->assertSame(2, $order->items()->count());
     }
 
     public function test_the_lab_takes_one_payment_for_several_lab_bills_but_not_for_other_bills(): void
@@ -172,6 +253,8 @@ class FrontDeskChargesTest extends TestCase
 
         Sanctum::actingAs(User::factory()->create(['role' => 'frontdesk']));
         $this->postJson('/api/front-desk/charges', ['patient_id' => $patient->id, 'test_ids' => [$cbp->id]])->assertCreated();
+        // Yesterday's lab bill: today's tests are a bill of their own (the same day's would join it).
+        Bill::where('kind', 'lab')->firstOrFail()->forceFill(['created_at' => now()->subDay()])->save();
         $this->postJson('/api/front-desk/charges', ['patient_id' => $patient->id, 'test_ids' => [$cbp->id]])->assertCreated();
         $this->postJson('/api/front-desk/charges', ['patient_id' => $patient->id, 'services' => [['service_id' => $ecg->id]]])->assertCreated();
         $lab = Bill::where('kind', 'lab')->pluck('id')->all();

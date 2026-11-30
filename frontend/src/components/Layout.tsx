@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useState } from 'react'
-import { Navigate, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { BottomBar } from './BottomBar'
 import { BrandMark } from './Brand'
 import { ErrorBoundary } from './ErrorBoundary'
@@ -9,6 +9,8 @@ import { useTodoCount } from '../todoCount'
 import { syncPush } from '../push'
 import { getsNotices, useOpenFromNotice } from '../notices'
 import { PatientSearch } from './PatientSearch'
+import { Icon } from './Icon'
+import { deskAsk } from '../deskAsk'
 import { clearLoadTrouble, onLoadTrouble } from '../api'
 import { useAuth } from '../auth'
 import { keepPrintPrefsFresh } from '../printPaper'
@@ -40,7 +42,8 @@ export function Layout() {
   const { user, signOut } = useAuth()
   const todoCount = useTodoCount(user)
   const [open, setOpen] = useState(false)
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
+  const navigate = useNavigate()
   // Since when something this screen asked for has not arrived (and the screen does not say so itself), if anything.
   const [trouble, setTrouble] = useState<number | null>(null)
   // Until a screen has everything it first asked for, its figures are greyed and "nothing here" messages held back.
@@ -48,6 +51,17 @@ export function Layout() {
   useEffect(() => onLoadTrouble(setTrouble), [])
   // Each screen starts with a clean slate: what failed on the last one is not this one's business.
   useEffect(() => clearLoadTrouble(), [pathname])
+  // A menu row or a row of tabs that scrolls sideways (a tablet, a small laptop) shows the page that is open: its tab
+  // is brought into the middle of the row, without moving the page itself.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      for (const row of Array.from(document.querySelectorAll<HTMLElement>('.topbar nav, .subnav:not(.grouped)'))) {
+        const here = row.querySelector<HTMLElement>('a.active, button.active')
+        if (here && row.scrollWidth > row.clientWidth) row.scrollLeft = here.offsetLeft - row.clientWidth / 2 + here.offsetWidth / 2
+      }
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [pathname])
   // A notice tapped while the app is open goes to its page, asking first if something typed is not saved.
   useOpenFromNotice()
   // Today's attendance, read once for the card and the call-out: while the call-out asks, nothing else is asked.
@@ -149,6 +163,19 @@ export function Layout() {
           </div>
         </nav>
         {!ownOnly && <PatientSearch />}
+        {/* Beside the search, for someone it does not find: add them, then an appointment or a bill.
+            The window itself is the front desk's, so the button goes there, keeping its day and filters if already on it. */}
+        {!ownOnly && user.can_front_desk && (
+          <button
+            type="button"
+            className="top-new"
+            aria-label="New patient"
+            title="New patient: add someone the search does not find, then book an appointment or make a bill"
+            onClick={() => leaveThen(() => navigate(pathname === '/front-desk' ? { pathname, search } : '/front-desk', deskAsk()))}
+          >
+            <Icon name="newPatient" size={18} />
+          </button>
+        )}
         <div className="whoami">
           <NavLink className="avatar" to="/account" title={`${user.name} · ${user.role_label}: my account`} aria-label="My account">
             {initials(user.name)}
