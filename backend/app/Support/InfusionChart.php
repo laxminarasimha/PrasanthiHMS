@@ -27,7 +27,7 @@ final class InfusionChart
         $now = now();
         $orders = AdmissionOrder::query()->where('admission_id', $admission->id)->infusions()->with('stopper:id,name')->orderBy('id')->get()->keyBy('id');
         $doses = $orders->isEmpty() ? collect() : AdmissionDose::query()->whereIn('admission_order_id', $orders->keys()->all())->where('status', 'given')
-            ->with(['giver:id,name', 'ender:id,name', 'intake:id,admission_dose_id', 'rates.changer:id,name'])
+            ->with(['giver:id,name', 'ender:id,name', 'intake:id,admission_dose_id,recorded_by,created_at', 'rates.changer:id,name'])
             ->orderBy('given_at')->orderBy('id')->get();
 
         $rows = [];
@@ -54,6 +54,10 @@ final class InfusionChart
         $intake = $dose->intake;
         $ended = $dose->ended_at;
         $discharged = $admission->discharged_at;
+        // The end, by who recorded it, on the day it was entered (it may be dated the day before), with nothing on the
+        // intake, or only the intake entry that person made from it that day, which goes with it.
+        $endRemovable = $ended !== null && (int) $dose->ended_by === $viewer->id && $dose->ended_entered_at !== null && $dose->ended_entered_at->gte($today)
+            && ($intake === null || self::intakeGoesWithEnd($intake->recorded_by, $intake->created_at, $dose->ended_by, $dose->ended_entered_at));
 
         return [
             'dose_id' => $dose->id,
@@ -79,11 +83,23 @@ final class InfusionChart
             'order_stopped' => $order->stopped_at !== null ? ['at' => $order->stopped_at->format('Y-m-d H:i'), 'by' => self::who($order->stopper)] : null,
             // The start, as any entry: one's own, made today, while the patient is admitted, and nothing on the intake from it.
             'removable' => $open && $intake === null && (int) $dose->given_by === $viewer->id && $dose->created_at !== null && $dose->created_at->gte($today),
-            // The end, by who recorded it, on the day it was entered (it may be dated the day before), nothing on the intake.
-            'end_removable' => $ended !== null && $intake === null && (int) $dose->ended_by === $viewer->id && $dose->ended_entered_at !== null && $dose->ended_entered_at->gte($today),
+            'end_removable' => $endRemovable,
+            // Taking it back takes that intake entry too: the screen asks first, then says so (with_intake).
+            'end_takes_intake' => $endRemovable && $intake !== null,
             // Added later, once: the patient admitted, or a bottle that ended by the discharge.
             'intake_addable' => $ended !== null && $intake === null && $viewer->chartsIpd() && ($open || ($discharged !== null && $ended->lte($discharged))),
         ];
+    }
+
+    /**
+     * Whether a bottle's intake entry goes with its end when the end is taken back: only the entry made by who entered
+     * the end, on the day the end was entered (one slip, put right together, also once the patient has gone home). Any
+     * other intake entry stays, and so does the end.
+     */
+    public static function intakeGoesWithEnd(mixed $intakeBy, ?CarbonInterface $intakeMade, mixed $endedBy, ?CarbonInterface $endEntered): bool
+    {
+        return $intakeBy !== null && $endedBy !== null && (int) $intakeBy === (int) $endedBy
+            && $intakeMade !== null && $endEntered !== null && $intakeMade->isSameDay($endEntered);
     }
 
     /** @return array{id: int, name: string}|null */

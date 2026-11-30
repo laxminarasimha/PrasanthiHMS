@@ -1723,6 +1723,10 @@ final class DoseSlots
             $endedBy = self::raw($dose, 'ended_by');
             $entered = self::moment(self::raw($dose, 'ended_entered_at'));
             $rates = $dose->relationLoaded('rates') ? $dose->getRelation('rates') : null;
+            // Taken back by who recorded it, on the day it was entered, while nothing was added to the intake from it, or
+            // only what that person added from it that day, which goes with it (InfusionChart's rule).
+            $endRemovable = $ended !== null && $viewer !== null && $endedBy !== null && (int) $endedBy === $viewer && $entered !== null && $entered >= $today
+                && ($intakeId === null || ($intake instanceof Model && InfusionChart::intakeGoesWithEnd(self::raw($intake, 'recorded_by'), self::moment(self::raw($intake, 'created_at')), $endedBy, $entered)));
             $out += [
                 'rate' => self::text($dose, 'rate'),
                 'rates' => $rates instanceof Collection ? $rates->sortBy(fn (Model $r) => [(string) self::raw($r, 'changed_at'), (int) $r->getKey()])->values()->map(function (Model $r) use ($viewer, $today, $chart, $ended) {
@@ -1739,8 +1743,9 @@ final class DoseSlots
                 'ender' => self::loadedWho($dose, 'ender'),
                 'volume_ml' => self::raw($dose, 'volume_ml') !== null ? (int) self::raw($dose, 'volume_ml') : null,
                 'intake_id' => $intakeId,
-                // Taken back by who recorded it, on the day it was entered, while nothing was added to the intake from it.
-                'end_removable' => $ended !== null && $viewer !== null && $endedBy !== null && (int) $endedBy === $viewer && $entered !== null && $entered >= $today && $intakeId === null,
+                'end_removable' => $endRemovable,
+                // Taking it back takes that intake entry too: the screen asks first.
+                'end_takes_intake' => $endRemovable && $intakeId !== null,
                 // Added later, once: the patient admitted, or a bottle that ended by the discharge.
                 'intake_addable' => $ended !== null && $intakeId === null && ($chart['open'] || ($chart['discharged'] !== null && $ended <= $chart['discharged'])),
             ];

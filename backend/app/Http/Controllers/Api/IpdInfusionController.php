@@ -100,6 +100,11 @@ class IpdInfusionController extends Controller
                 if ($at->lt($locked->given_at)) {
                     throw ValidationException::withMessages(['ended_at' => 'It cannot have finished before it was started at '.$locked->given_at->format('g:i A').'.']);
                 }
+                // Nor before a rate change already recorded on it: the IV sheet would show a rate after the end.
+                $last = AdmissionDoseRate::where('admission_dose_id', $locked->id)->orderByDesc('changed_at')->orderByDesc('id')->first();
+                if ($last && $at->lt($last->changed_at)) {
+                    throw ValidationException::withMessages(['ended_at' => 'The rate was changed at '.$last->changed_at->format('g:i A').': it cannot have finished before that.']);
+                }
                 $locked->update(['ended_at' => $at, 'ended_by' => $user->id, 'ended_entered_at' => now(), 'volume_ml' => $data['volume_ml'] ?? null]);
                 if ($toIntake) {
                     $this->intakeOf($admission, $order, $locked, (int) $data['volume_ml'], $data['kind'] ?? 'IV fluid', $user->id);
@@ -116,23 +121,30 @@ class IpdInfusionController extends Controller
      * DELETE …/chart/doses/{dose}/end: an end recorded by mistake taken back, by who recorded it, on the day it was
      * entered (a bottle that ended at 11:50 PM, entered at 12:20 AM, is taken back that day), while nothing of it is on
      * the intake. As Finished, it may be done once the patient has gone home. The volume typed with it goes with it.
+     * Sent with with_intake, it also takes off the intake entry made from the bottle, when that person made it on the
+     * day the end was entered (asked first on the screen): the one slip put right together, also after discharge.
      */
     public function undo(Request $request, Admission $admission, AdmissionDose $dose): JsonResponse
     {
         ChartRules::mustChart($request);
         $order = $this->bottleOf($admission, $dose);
+        $withIntake = $request->boolean('with_intake');
         $what = null;
-        DB::transaction(function () use ($request, $order, $dose, $admission, &$what) {
+        DB::transaction(function () use ($request, $order, $dose, $admission, $withIntake, &$what) {
             $locked = $this->hold($dose);
             if ($locked->ended_at === null) {
                 throw ValidationException::withMessages(['entry' => 'This bottle has no end recorded.']);
             }
             ChartRules::mustBeOwnAndRecentAt($request, $locked->ended_entered_at, $locked->ended_by);
-            if (AdmissionFluid::where('admission_dose_id', $locked->id)->exists()) {
+            $intake = AdmissionFluid::where('admission_dose_id', $locked->id)->first();
+            if ($intake && ! ($withIntake && InfusionChart::intakeGoesWithEnd($intake->recorded_by, $intake->created_at, $locked->ended_by, $locked->ended_entered_at))) {
                 throw ValidationException::withMessages(['entry' => 'This bottle’s volume is on the intake: remove that intake entry on the TPR and I/O chart first.']);
             }
+            // The intake entry's own words are never written here: its kind and amount only.
+            $gone = $intake ? AdmissionFluid::whereKey($intake->id)->delete() : 0;
             $what = "IPD {$admission->ipd_no}: Took back a bottle’s end · {$order->title} · started {$locked->given_at->format('j M g:i A')} · end {$locked->ended_at->format('j M g:i A')}"
-                .($locked->volume_ml !== null ? " · {$locked->volume_ml} ml" : '');
+                .($locked->volume_ml !== null ? " · {$locked->volume_ml} ml" : '')
+                .($gone > 0 ? " · with its intake entry, {$intake->kind} {$intake->amount_ml} ml" : '');
             $locked->update(['ended_at' => null, 'ended_by' => null, 'ended_entered_at' => null, 'volume_ml' => null]);
         });
         AuditLog::record('ipd.infusion_end_removed', $admission->patient_id, $admission, $what);
@@ -196,7 +208,8 @@ class IpdInfusionController extends Controller
 
     /**
      * POST …/chart/doses/{dose}/rate: a running bottle's rate changed, at the server's now unless a time is sent: never
-     * before the bottle started or its last change, never once it has ended. Written as the nurse set it.
+     * before the bottle started or its last change, never once it has ended, and never after its order was stopped (that
+     * bottle is taken down and finished; a change made before the stop may still be entered). Written as the nurse set it.
      */
     public function rate(Request $request, Admission $admission, AdmissionDose $dose): JsonResponse
     {
@@ -215,9 +228,15 @@ class IpdInfusionController extends Controller
         $user = $request->user();
 
         DB::transaction(function () use ($dose, $data, $at, $user) {
-            $locked = $this->hold($dose);
+            $held = null;
+            $locked = $this->hold($dose, $held);
             if ($locked->ended_at !== null) {
                 throw ValidationException::withMessages(['rate' => 'This bottle has finished, so its rate stays as recorded. Start a new bottle at the new rate.']);
+            }
+            // The order as held: a stop written meanwhile is seen. To the minute, as the stop is shown and doses read it.
+            $stopped = $held?->stopped_at?->copy()->startOfMinute();
+            if ($stopped && $at->gt($stopped)) {
+                throw ValidationException::withMessages(['rate' => 'This order was stopped at '.$stopped->format('g:i A').': take the bottle down and record Finished.']);
             }
             if ($at->lt($locked->given_at)) {
                 throw ValidationException::withMessages(['changed_at' => 'The rate cannot have changed before the bottle was started at '.$locked->given_at->format('g:i A').'.']);
@@ -276,11 +295,12 @@ class IpdInfusionController extends Controller
     }
 
     /**
-     * The first statements of every bottle's step: its order row held, then the bottle itself, as it is now.
+     * The first statements of every bottle's step: its order row held, then the bottle itself, as it is now. The order
+     * row as held is handed back in $order, for what may have changed on it meanwhile (a stop).
      */
-    private function hold(AdmissionDose $dose): AdmissionDose
+    private function hold(AdmissionDose $dose, ?AdmissionOrder &$order = null): AdmissionDose
     {
-        AdmissionOrder::whereKey($dose->admission_order_id)->lockForUpdate()->first();
+        $order = AdmissionOrder::whereKey($dose->admission_order_id)->lockForUpdate()->first();
         $locked = AdmissionDose::whereKey($dose->id)->lockForUpdate()->first();
         if (! $locked) {
             throw ValidationException::withMessages(['entry' => 'This bottle was removed from the chart meanwhile.']);

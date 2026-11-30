@@ -1592,6 +1592,26 @@ describe('a bottle on the medicine chart (the IV chart’s orders)', () => {
     expect(within(dialog()).queryByRole('button', { name: /the whole bottle/ })).toBeNull()
   })
 
+  it('offers a stopped order’s running bottle Finished in its window, never a rate change (W4)', async () => {
+    const stopped = { stopped_at: '2026-11-29 09:00', stopper: { id: 2, name: 'Dr Sample Rao' } }
+    showChart(ivBedside(ivMar('2026-11-29 09:30', { '06:00': six() }, stopped)))
+    fireEvent.click(await cellButton(/^6 AM: Running/))
+    expect(within(dialog()).getByText('Order stopped 9:00 AM by Dr Sample Rao')).toBeTruthy()
+    expect(inDialog('Finished…')).toBeTruthy()
+    expect(within(dialog()).queryByRole('button', { name: 'Change rate…' })).toBeNull()
+  })
+
+  it('takes back an end with the intake entry its maker made that day only once asked, from the bottle’s window (R2)', async () => {
+    const ended = bottle({ ended_at: '2026-11-29 08:00', ender: NURSE, volume_ml: 1500, intake_id: 31, end_removable: true, end_takes_intake: true })
+    showChart(ivBedside(ivMar('2026-11-29 09:00', { '06:00': six({ doses: [ended] }) }), [chartBottle({ ended_at: '2026-11-29 08:00' })]))
+    fireEvent.click(await cellButton(/^6 AM: /))
+    fireEvent.click(inDialog('Take back the end'))
+    const question = await screen.findByRole('alertdialog', { name: 'Its 1,500 ml is on the intake: take that off too?' })
+    del.mockResolvedValue({ data: ivBedside(ivMar('2026-11-29 09:01', { '06:00': six() })) })
+    fireEvent.click(within(question).getByRole('button', { name: 'Take back the end and the intake' }))
+    await waitFor(() => expect(del).toHaveBeenCalledWith(END, { data: { with_intake: true } }))
+  })
+
   it('says a running bottle in the plain list when the medicine chart could not be worked out, and finishes it from the chart’s own list', async () => {
     const chart = ivBedside(ivMar('2026-11-29 09:00', { '06:00': six() }))
     chart.mar = null

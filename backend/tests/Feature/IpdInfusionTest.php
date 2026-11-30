@@ -354,6 +354,77 @@ class IpdInfusionTest extends TestCase
         $this->deleteJson("{$this->url}/doses/{$bottle->id}/end")->assertStatus(422)->assertJsonValidationErrors('entry');
     }
 
+    public function test_an_end_put_on_the_intake_after_discharge_is_taken_back_with_that_intake_by_who_entered_both_that_day(): void
+    {
+        $order = $this->tds();
+        $this->travelTo('2026-11-29 06:05');
+        $this->start($order, ['slot' => '06:00', 'slot_on' => '2026-11-29'])->assertCreated();
+        $bottle = $this->bottleOf($order);
+        $this->travelTo('2026-11-29 15:00');
+        Sanctum::actingAs($this->doctor);
+        $this->postJson("/api/ipd/admissions/{$this->case->id}/discharge", ['status' => 'discharged', 'discharged_at' => '2026-11-29 14:00'])->assertOk();
+        Sanctum::actingAs($this->nurse);
+        // Finished at 1:50 PM, 1,500 ml typed for 500, and "Also add to intake".
+        $this->postJson("{$this->url}/doses/{$bottle->id}/end", ['ended_at' => '2026-11-29 13:50', 'volume_ml' => 1500, 'to_intake' => true])->assertOk();
+        $intake = AdmissionFluid::where('admission_dose_id', $bottle->id)->firstOrFail();
+
+        // The IV sheet and the medicine chart offer the end back to who entered it, saying its intake goes with it.
+        $cellOf = fn () => collect(collect($this->getJson($this->url)->assertOk()->json('mar.days'))->firstWhere('date', '2026-11-29')['rows'])->firstWhere('order_id', $order)['cells']['06:00']['doses'][0];
+        $row = $this->getJson("{$this->url}/iv")->assertOk()->json('rows.0');
+        $this->assertSame([true, true], [$row['end_removable'], $row['end_takes_intake'] ?? null]);
+        $this->assertSame([true, true], [$cellOf()['end_removable'], $cellOf()['end_takes_intake'] ?? null]);
+
+        // Without the flag, as before: refused. Another nurse, or the next day: refused, and not offered.
+        $this->deleteJson("{$this->url}/doses/{$bottle->id}/end")->assertStatus(422)->assertJsonPath('errors.entry.0', 'This bottle’s volume is on the intake: remove that intake entry on the TPR and I/O chart first.');
+        Sanctum::actingAs($this->other);
+        $this->deleteJson("{$this->url}/doses/{$bottle->id}/end", ['with_intake' => true])->assertStatus(422)->assertJsonPath('errors.entry.0', 'An entry can be removed only on the day it was made, by the person who made it.');
+        $this->assertSame([false, false], [$this->getJson("{$this->url}/iv")->json('rows.0.end_removable'), $this->getJson("{$this->url}/iv")->json('rows.0.end_takes_intake')]);
+        $this->assertSame([false, false], [$cellOf()['end_removable'], $cellOf()['end_takes_intake'] ?? null]);
+        Sanctum::actingAs($this->nurse);
+        $this->travelTo('2026-11-30 08:00');
+        $this->deleteJson("{$this->url}/doses/{$bottle->id}/end", ['with_intake' => true])->assertStatus(422)->assertJsonValidationErrors('entry');
+        $this->assertSame([false, false], [$this->getJson("{$this->url}/iv")->json('rows.0.end_removable'), $this->getJson("{$this->url}/iv")->json('rows.0.end_takes_intake')]);
+        $this->assertNotNull($bottle->fresh()->ended_at);
+
+        // That day, with the flag: the end and its intake go together, in one step that holds the order, then the bottle.
+        $this->travelTo('2026-11-29 15:30');
+        $lines = AuditLog::count();
+        $this->stepsOf(fn () => $this->deleteJson("{$this->url}/doses/{$bottle->id}/end", ['with_intake' => true])->assertOk());
+        $step = collect($this->steps)->first(fn (array $s) => preg_match('#"admission_(doses|fluids)"#', implode(' ', $s)) === 1);
+        $this->assertMatchesRegularExpression(self::ORDER_HELD, $step[0]);
+        $this->assertMatchesRegularExpression(self::DOSE_HELD, $step[1]);
+        $bottle->refresh();
+        $this->assertSame([null, null, null, null], [$bottle->ended_at, $bottle->ended_by, $bottle->ended_entered_at, $bottle->volume_ml]);
+        $this->assertSame([0, null], [AdmissionFluid::where('admission_dose_id', $bottle->id)->count(), AdmissionFluid::find($intake->id)]);
+        $this->assertSame(1, AuditLog::count() - $lines);
+        $line = AuditLog::latest('id')->first();
+        $this->assertSame(
+            ['ipd.infusion_end_removed', "IPD {$this->case->ipd_no}: Took back a bottle’s end · IVF Sample NS 500 ml · started 29 Nov 6:05 AM · end 29 Nov 1:50 PM · 1500 ml · with its intake entry, IV fluid 1500 ml"],
+            [$line->action, $line->summary],
+        );
+        // Finished again with the volume that went in, up to the discharge.
+        $this->postJson("{$this->url}/doses/{$bottle->id}/end", ['ended_at' => '2026-11-29 13:50', 'volume_ml' => 500, 'to_intake' => true])->assertOk();
+        $this->assertSame(500, AdmissionFluid::where('admission_dose_id', $bottle->id)->value('amount_ml'));
+    }
+
+    public function test_an_intake_entry_another_nurse_made_from_the_bottle_keeps_the_end_with_it(): void
+    {
+        $order = $this->tds();
+        $this->travelTo('2026-11-29 06:05');
+        $this->start($order, ['slot' => '06:00', 'slot_on' => '2026-11-29'])->assertCreated();
+        $bottle = $this->bottleOf($order);
+        $this->travelTo('2026-11-29 11:00');
+        $this->postJson("{$this->url}/doses/{$bottle->id}/end", ['volume_ml' => 500])->assertOk();
+        Sanctum::actingAs($this->other);
+        $this->postJson("{$this->url}/doses/{$bottle->id}/intake")->assertOk();
+
+        Sanctum::actingAs($this->nurse);
+        $row = $this->getJson("{$this->url}/iv")->assertOk()->json('rows.0');
+        $this->assertSame([false, false], [$row['end_removable'], $row['end_takes_intake'] ?? null]);
+        $this->deleteJson("{$this->url}/doses/{$bottle->id}/end", ['with_intake' => true])->assertStatus(422)->assertJsonPath('errors.entry.0', 'This bottle’s volume is on the intake: remove that intake entry on the TPR and I/O chart first.');
+        $this->assertSame([true, 1], [$bottle->fresh()->ended_at !== null, AdmissionFluid::where('admission_dose_id', $bottle->id)->count()]);
+    }
+
     public function test_a_finished_bottle_is_added_to_the_intake_later_once_with_one_volume(): void
     {
         $order = $this->tds();
@@ -431,6 +502,49 @@ class IpdInfusionTest extends TestCase
         $this->postJson("{$this->url}/doses/{$bottle->id}/end")->assertOk();
         $this->postJson("{$this->url}/doses/{$bottle->id}/rate", ['rate' => '20 ml/hr'])->assertStatus(422)->assertJsonPath('errors.rate.0', 'This bottle has finished, so its rate stays as recorded. Start a new bottle at the new rate.');
         $this->deleteJson("{$this->url}/doses/{$bottle->id}/rates/".AdmissionDoseRate::value('id'))->assertStatus(422)->assertJsonPath('errors.entry.0', 'This bottle has finished, so its rate changes stay as recorded.');
+    }
+
+    public function test_a_stopped_orders_running_bottle_takes_no_rate_change_after_the_stop_but_one_made_before_it(): void
+    {
+        $this->travelTo('2026-11-28 21:00');
+        $drip = $this->write(['title' => 'Inj Sample insulin drip', 'dose' => '50 units in 50 ml', 'frequency' => 'continuous', 'slots' => [], 'prn' => false, 'stat' => false, 'infusion' => 'drug', 'insulin' => true]);
+        $this->travelTo('2026-11-28 22:00');
+        $this->start($drip, ['rate' => '5 ml/hr'])->assertCreated();
+        $bottle = $this->bottleOf($drip);
+        // The doctor stops the drip at 3:10 AM for a low sugar; the bottle is still recorded as running.
+        $this->travelTo('2026-11-29 03:10');
+        Sanctum::actingAs($this->doctor);
+        $this->postJson("{$this->url}/orders/{$drip}/stop")->assertOk();
+        Sanctum::actingAs($this->nurse);
+
+        $this->travelTo('2026-11-29 03:20');
+        $this->postJson("{$this->url}/doses/{$bottle->id}/rate", ['rate' => '2 ml/hr'])->assertStatus(422)
+            ->assertJsonPath('errors.rate.0', 'This order was stopped at 3:10 AM: take the bottle down and record Finished.');
+        $this->postJson("{$this->url}/doses/{$bottle->id}/rate", ['rate' => '2 ml/hr', 'changed_at' => '2026-11-29 03:15'])->assertStatus(422)->assertJsonValidationErrors('rate');
+        $this->assertSame(0, AdmissionDoseRate::count());
+        // A change made before the stop and entered late is kept; the bottle is still finished as usual.
+        $this->postJson("{$this->url}/doses/{$bottle->id}/rate", ['rate' => '3 ml/hr', 'changed_at' => '2026-11-29 02:00'])->assertOk();
+        $this->assertSame(['3 ml/hr'], AdmissionDoseRate::pluck('rate')->all());
+        $this->postJson("{$this->url}/doses/{$bottle->id}/end")->assertOk();
+    }
+
+    public function test_finished_is_never_timed_before_the_bottles_last_rate_change(): void
+    {
+        $order = $this->write(['frequency' => 'continuous', 'slots' => [], 'prn' => false, 'stat' => false, 'infusion' => 'fluid']);
+        $this->travelTo('2026-11-29 09:00');
+        $this->start($order, ['rate' => '100 ml/hr'])->assertCreated();
+        $bottle = $this->bottleOf($order);
+        $this->travelTo('2026-11-29 11:00');
+        $this->postJson("{$this->url}/doses/{$bottle->id}/rate", ['rate' => '60 ml/hr'])->assertOk();
+
+        // An end typed before the change already recorded would leave the IV sheet a rate after the end: refused.
+        $this->travelTo('2026-11-29 11:30');
+        $this->postJson("{$this->url}/doses/{$bottle->id}/end", ['ended_at' => '2026-11-29 10:30'])->assertStatus(422)
+            ->assertJsonPath('errors.ended_at.0', 'The rate was changed at 11:00 AM: it cannot have finished before that.');
+        $this->assertNull($bottle->fresh()->ended_at);
+        // At the change itself, or after it: recorded.
+        $this->postJson("{$this->url}/doses/{$bottle->id}/end", ['ended_at' => '2026-11-29 11:00'])->assertOk();
+        $this->assertSame('2026-11-29 11:00', $bottle->fresh()->ended_at->format('Y-m-d H:i'));
     }
 
     // ---- Removals ----
@@ -558,7 +672,8 @@ class IpdInfusionTest extends TestCase
         [$night, $morning, $run] = $sheet['rows'];
         $this->assertSame(['fluid', 'IVF Sample NS 500 ml', '500 ml', 'Left hand cannula', '100 ml/hr', '2026-11-29 05:00', 500, 'Sample Nurse A'], [$night['side'], $night['title'], $night['dose'], $night['remarks'], $night['rate'], $night['ended_at'], $night['volume_ml'], $night['ended_by']['name']]);
         $this->assertNotNull($night['intake_id']);
-        $this->assertSame([false, false, false], [$night['removable'], $night['end_removable'], $night['intake_addable']]);
+        // Ended and put on the intake by this nurse this morning: the end may be taken back, its intake entry with it.
+        $this->assertSame([false, true, true, false], [$night['removable'], $night['end_removable'], $night['end_takes_intake'], $night['intake_addable']]);
         $this->assertSame([null, ['60 ml/hr'], true, true], [$morning['ended_at'], array_column($morning['rates'], 'rate'), $morning['removable'], $morning['rates'][0]['removable']]);
         $this->assertSame(['drug', '2026-11-29 08:30', true, true], [$run['side'], $run['ended_at'], $run['end_removable'], $run['intake_addable']]);
         $this->assertSame(['2026-11-29 09:00', 'Dr Sample Doctor'], [$run['order_stopped']['at'], $run['order_stopped']['by']['name']]);

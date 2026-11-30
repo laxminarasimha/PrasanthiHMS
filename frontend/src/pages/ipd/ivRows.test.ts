@@ -9,7 +9,9 @@ import {
   laterStartLine,
   logDays,
   logTime,
+  notBefore,
   openBottles,
+  ordersFromSheet,
   plainVolume,
   rateEntryLine,
   rateNow,
@@ -20,6 +22,7 @@ import {
   startChoiceLabel,
   stillRunningWords,
   stoppedLine,
+  takeBackQuestion,
   typedWhileRunning,
 } from './ivRows'
 import type { ChartDose, ChartFluid, ChartOrder } from './marGrid'
@@ -114,6 +117,13 @@ describe('a rate, as the nurse sets it', () => {
     expect(rateNow({ rate: null })).toBeNull()
   })
 
+  it('keeps an end or a later change from going before the last change, or before the start when there is none (B3)', () => {
+    expect(notBefore({ given_at: '2026-11-29 06:05', rates: [] })).toBe('2026-11-29 06:05')
+    expect(notBefore({ given_at: '2026-11-29 06:05' })).toBe('2026-11-29 06:05')
+    expect(notBefore({ given_at: '2026-11-29 06:05', rates: [{ rate: '60 ml/hr', at: '2026-11-29 09:00' }, { rate: '40 ml/hr', at: '2026-11-29 11:00' }] })).toBe('2026-11-29 11:00')
+    expect(notBefore({ given_at: '2026-11-28 22:05', rates: [{ rate: '60 ml/hr', changed_at: '2026-11-29 01:00' }] })).toBe('2026-11-29 01:00')
+  })
+
   it('reads every rate a bottle ran at in the log, and a change on its own for its removal', () => {
     expect(ratesLine(row(), '2026-11-29')).toBe('100 ml/hr from 6:05 AM')
     expect(ratesLine(row({ rates: [{ id: 3, at: '2026-11-29 11:00', rate: '60 ml/hr', by: B, removable: true }] }), '2026-11-29')).toBe('100 ml/hr from 6:05 AM · 60 ml/hr from 11:00 AM (Sample Nurse B)')
@@ -162,6 +172,39 @@ describe('which orders and bottles are on the IV chart', () => {
     expect(openBottles({ ...order, infusion: null })).toEqual([])
     // A server a release behind sends no end at all: nothing reads as running.
     expect(openBottles(chartOrder({ doses: [{ ...chartDose(), ended_at: undefined }] }))).toEqual([])
+  })
+})
+
+describe('the running list as the IV sheet last read it (W5)', () => {
+  const DR = { id: 2, name: 'Dr Sample Rao' }
+  const orders = [chartOrder({ doses: [chartDose()] }), chartOrder({ id: 2, title: 'IVF Sample RL 500 ml', frequency: 'continuous', doses: [chartDose({ id: 75 })] }), chartOrder({ id: 3, infusion: null, title: 'Inj Sample 1 g' })]
+
+  it('takes each infusion order’s bottles from the sheet’s rows, its words from the chart; an order with no row has none', () => {
+    const rows = [row({ ended_at: '2026-11-29 10:30', ended_by: B, volume_ml: 300, intake_id: 12 }), row({ dose_id: 71, started_at: '2026-11-29 10:35', started_by: B, rate: '80 ml/hr', rates: [{ id: 4, at: '2026-11-29 10:50', rate: '60 ml/hr', by: B, removable: true }] })]
+    const listed = ordersFromSheet(orders, rows)
+    expect(listed.map((o) => [o.id, o.frequency, openBottles(o).map((d) => d.id)])).toEqual([
+      [1, 'TDS', [71]],
+      [2, 'continuous', []],
+    ])
+    const [running] = openBottles(listed[0])
+    expect(runningLine(running, '2026-11-29')).toBe('Running · 60 ml/hr since 10:50 AM · started 10:35 AM at 80 ml/hr · Sample Nurse B')
+    expect(laterStartLine(listed[0], { id: 70, given_at: '2026-11-29 06:05' }, '2026-11-29')).toBe('No end recorded · a later bottle started 10:35 AM')
+  })
+
+  it('takes a stop from the sheet when the chart has not heard of it, and never undoes the chart’s own', () => {
+    const stopped = ordersFromSheet(orders, [row({ order_stopped: { at: '2026-11-29 10:40', by: DR } })])
+    expect(stoppedLine(stopped[0], '2026-11-29')).toBe('Order stopped 10:40 AM by Dr Sample Rao')
+    const chartStop = [chartOrder({ stopped_at: '2026-11-29 09:00', stopper: DR, doses: [chartDose()] })]
+    expect(stoppedLine(ordersFromSheet(chartStop, [row()])[0], '2026-11-29')).toBe('Order stopped 9:00 AM by Dr Sample Rao')
+  })
+
+  it('adds an order the chart does not hold yet from its rows, once one of them runs', () => {
+    const fresh = row({ dose_id: 90, order_id: 9, title: 'Inj Sample insulin drip', dose: '50 units in 50 ml', side: 'drug', insulin: true, started_at: '2026-11-29 10:45', rate: '5 ml/hr' })
+    const listed = ordersFromSheet(orders, [row(), fresh])
+    expect(listed.map((o) => o.id)).toEqual([1, 2, 9])
+    expect(listed[2]).toMatchObject({ kind: 'medicine', title: 'Inj Sample insulin drip', dose: '50 units in 50 ml', infusion: 'drug', insulin: true, stopped_at: null })
+    expect(openBottles(listed[2]).map((d) => d.id)).toEqual([90])
+    expect(ordersFromSheet(orders, [row(), { ...fresh, ended_at: '2026-11-29 10:55' }]).map((o) => o.id)).toEqual([1, 2])
   })
 })
 
@@ -258,6 +301,22 @@ describe('a bottle as the window shows it', () => {
   it('takes the IV sheet’s row when the chart’s two days do not hold it', () => {
     const bottle = bottleFrom([order], null, 70, [row({ ended_at: '2026-11-29 10:30', volume_ml: 300, end_removable: true, intake_addable: true })])
     expect(bottle).toMatchObject({ id: 70, orderId: 1, ended_at: '2026-11-29 10:30', volume_ml: 300, end_removable: true, intake_addable: true })
+  })
+
+  it('says when taking the end back takes its intake entry too, from the chart’s entry or the sheet’s row, and asks it so (R2)', () => {
+    const entry: MarDose = { id: 70, given_at: '2026-11-29 06:05', status: 'given', remarks: null, dose_given: null, slot: '06:00', slot_on: '2026-11-29', placed: false, giver: A, given_by: 9, created_at: '2026-11-29 06:05', removable: false, rate: '100 ml/hr', rates: [], ended_at: '2026-11-29 10:30', ender: A, volume_ml: 1500, intake_id: 12, end_removable: true, end_takes_intake: true, intake_addable: false }
+    expect(bottleFrom([order], marOf({ '06:00': cell('2026-11-29 06:00', { state: 'done', doses: [entry] }) }), 70)?.end_takes_intake).toBe(true)
+    expect(bottleFrom([order], null, 70, [row({ ended_at: '2026-11-29 10:30', volume_ml: 1500, intake_id: 12, end_removable: true, end_takes_intake: true })])?.end_takes_intake).toBe(true)
+    expect(bottleFrom([order], null, 70, [row({ ended_at: '2026-11-29 10:30', end_removable: true })])?.end_takes_intake).toBe(false)
+    expect(bottleFrom([order], null, 70)?.end_takes_intake).toBe(false)
+
+    expect(takeBackQuestion({ volume_ml: 500 })).toEqual({ title: 'Take back this end?', body: 'The bottle reads as running again, and the volume written with its end goes with it. Only if it was recorded by mistake.', yes: 'Take back the end' })
+    expect(takeBackQuestion({ volume_ml: 1500, end_takes_intake: true })).toEqual({
+      title: 'Its 1,500 ml is on the intake: take that off too?',
+      body: 'The end is taken back, and its entry comes off the TPR and I/O chart with it. The bottle reads as running again. Only if they were recorded by mistake.',
+      yes: 'Take back the end and the intake',
+    })
+    expect(takeBackQuestion({ volume_ml: null, end_takes_intake: true }).title).toBe('Its volume is on the intake: take that off too?')
   })
 
   it('else reads the chart’s own list, offering nothing it cannot tell: no end taken back, the intake only while the stay is open', () => {
