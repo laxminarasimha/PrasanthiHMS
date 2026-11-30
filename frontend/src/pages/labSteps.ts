@@ -4,7 +4,7 @@ import type { LabOrder } from '../types'
 export type Step = 'collect' | 'report' | 'approve' | 'ready'
 export const STEPS: Step[] = ['collect', 'report', 'approve', 'ready']
 export const STEP_LABEL = { collect: 'Sample to collect', report: 'Results to enter', approve: 'To approve', ready: 'Ready' } as const
-export const STEP_CLASS = { collect: 'status-arrived', report: 'status-ongoing', approve: 'status-booked', ready: 'ok' } as const
+export const STEP_CLASS = { collect: 'status-arrived', report: 'status-ongoing', approve: 'status-arrived', ready: 'ok' } as const
 
 export const stepOf = (order: LabOrder, approval: boolean): Step =>
   order.items.some((i) => i.stage === 'booked')

@@ -288,7 +288,7 @@ export function PharmacyBills() {
                       {rupees(s.paid)}
                       {s.ipd_transfer > 0 && <small className="block muted">{rupees(s.ipd_transfer)} on IPD bill</small>}
                     </td>
-                    <td className={`num ${s.due > 0 ? 'due strong' : ''}`}>{s.voided_at ? <span className="pill off">Deleted</span> : rupees(s.due)}</td>
+                    <td className={`num ${s.due > 0 ? 'due strong' : ''}`}>{s.voided_at ? <span className="pill status-cancelled">Deleted</span> : rupees(s.due)}</td>
                     <td className="num actions">
                       {!s.voided_at && canEdit && s.due > 0 && (
                         <button className="link" onClick={() => show(s, 'collect')}>
@@ -333,7 +333,7 @@ export function PharmacyBills() {
             <div className="panel-head">
               <div>
                 <h2>
-                  Bill {open.bill_no} {open.voided_at && <span className="pill off">Deleted</span>}
+                  Bill {open.bill_no} {open.voided_at && <span className="pill status-cancelled">Deleted</span>}
                 </h2>
                 <span className="muted">
                   <PatientLink id={open.patient_id} bills>

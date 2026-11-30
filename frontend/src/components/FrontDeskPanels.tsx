@@ -317,7 +317,7 @@ export function SummaryPanel({ date, onClose }: { date: string; onClose: () => v
                 <th className="num">Total</th>
                 <th className="num">Booked</th>
                 <th className="num">Arrived</th>
-                <th className="num">On-going</th>
+                <th className="num">Ongoing</th>
                 <th className="num">Reviewed</th>
               </tr>
             </thead>

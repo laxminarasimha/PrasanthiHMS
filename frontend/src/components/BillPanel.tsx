@@ -161,7 +161,7 @@ export function BillPanel({ billId, services, onClose, onChange, onAnotherBill, 
         onClose={onClose}
         title={
           <>
-            Bill {bill.bill_no} <span className="pill off">Cancelled</span>
+            Bill {bill.bill_no} <span className="pill status-cancelled">Cancelled</span>
           </>
         }
         sub={

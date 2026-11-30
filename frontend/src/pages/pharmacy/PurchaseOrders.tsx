@@ -13,7 +13,7 @@ import { PanelClose, SidePanel } from '../../components/SidePanel'
 type Line = { medicine_id: string; units_per_pack: string; packs: string }
 const emptyLine = (): Line => ({ medicine_id: '', units_per_pack: '', packs: '' })
 const STATUS = { draft: 'Draft, to be approved', open: 'Ordered', received: 'Received', cancelled: 'Cancelled' } as const
-const STATUS_CLASS = { draft: 'warn', open: 'status-arrived', received: 'ok', cancelled: 'off' } as const
+const STATUS_CLASS = { draft: 'warn', open: 'status-arrived', received: 'ok', cancelled: 'status-cancelled' } as const
 
 type MatchLine = NonNullable<PurchaseOrder['match']>['lines'][number]
 /**

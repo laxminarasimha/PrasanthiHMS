@@ -157,7 +157,7 @@ export function DayBills({ patient, date, onClose, onChange, onOpenBill, onAdd }
                     {b.doctor ? ` · ${b.doctor}` : ''}
                   </small>
                 </div>
-                <span className={`pill ${b.cancelled_at ? 'off' : b.due > 0 ? 'owed' : 'ok'}`}>{b.cancelled_at ? 'Cancelled' : settlement(b.due, b.moved_to_ipd, b.total)}</span>
+                <span className={`pill ${b.cancelled_at ? 'status-cancelled' : b.due > 0 ? 'owed' : 'ok'}`}>{b.cancelled_at ? 'Cancelled' : settlement(b.due, b.moved_to_ipd, b.total)}</span>
                 <span className="row">
                   <button type="button" className="link" onClick={() => onOpenBill(b.id)} title="Open this bill by itself: discount, refund, or change its lines">
                     Open

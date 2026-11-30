@@ -557,7 +557,7 @@ function CollectedList({ doctorId, month, counter, label }: { doctorId: number; 
                         </small>
                       )}
                       {l.bill?.on && l.bill.on !== l.on.slice(0, 10) && <small className="muted block">Bill of {longDate(l.bill.on)}</small>}
-                      {l.cancelled_lab_bill && <span className="pill off">Cancelled lab bill</span>}
+                      {l.cancelled_lab_bill && <span className="pill status-cancelled">Cancelled lab bill</span>}
                     </td>
                     <td className="fit-wrap">
                       {l.patient ? (

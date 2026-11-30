@@ -161,7 +161,7 @@ export type Appointment = {
   status: AppointmentStatus
   /** A free follow-up: to the same doctor within the hospital's follow-up days of a consultation. */
   is_follow_up?: boolean
-  /** On-going, paused while the patient is at the lab for the reports the doctor asked for. */
+  /** Ongoing, paused while the patient is at the lab for the reports the doctor asked for. */
   awaiting_reports?: boolean
   token_no: number | null
   /** When the front desk marked the patient as here. */
