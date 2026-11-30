@@ -3038,11 +3038,6 @@ span.soon { color: var(--warn); font-weight: 600; }
 .chart-part-print { display: none; margin: 14px 0 0; }
 /* Whose chart or notes these are, kept in sight under the top bar on a phone. */
 .case-identity { display: none; }
-/* A pop-up's foot: its buttons spaced by margins, so Cancel and Save stay apart on every phone. The gap a newer browser
-   would add is taken away, so the two never add up. */
-.modal.popup .panel-foot { margin-top: 8px; column-gap: 0; row-gap: 0; }
-.modal.popup .panel-foot > * { margin-top: 8px; }
-.modal.popup .panel-foot > * + * { margin-left: 8px; }
 @media screen and (max-width: 768px) {
   /* The top bar is 52 px here, below a notch where there is one: the line sits just under it. */
   .case-identity { display: block; position: sticky; top: 52px; top: calc(52px + env(safe-area-inset-top, 0px)); z-index: 4; margin: 0 0 10px; padding: 8px 0; background: var(--surface); border-bottom: 1px solid var(--border); font-weight: 600; line-height: 1.35; word-break: break-word; overflow-wrap: break-word; }
