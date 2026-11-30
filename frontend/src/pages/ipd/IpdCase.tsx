@@ -232,7 +232,7 @@ export function IpdCase() {
           </div>
           <div className="case-head-actions">
             <span className={`pill ${open ? 'status-ongoing' : admission.status === 'discharged' ? 'ok' : 'off'}`}>{ADMISSION_STATUS[admission.status]}</span>
-            <a className="btn ghost" href={`/ipd/${admission.id}/print`} target="_blank" rel="noreferrer" title="The whole bill, a summary, the break-up of services or the pharmacy bills, to choose and print">
+            <a className="btn ghost" href={`/ipd/${admission.id}/print`} target="_blank" rel="noreferrer" title="The final bill on one page, the break-up of services, each pharmacy bill or every charge in one list, to choose and print">
               Print bills
             </a>
             <a className="btn ghost" href={`/ipd/${admission.id}/booklet`} target="_blank" rel="noreferrer" title="The whole case sheet, to choose the parts and print">

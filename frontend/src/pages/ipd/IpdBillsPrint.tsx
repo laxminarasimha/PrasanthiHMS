@@ -1,17 +1,19 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { api, shownOnScreen } from '../../api'
 import { HospitalGstin, PaperBar, PaperFooter, PaperMargins, SheetHeader } from '../../components/PrintPaper'
-import { clock, expiryLabel, fullName, longDate, rupees, today } from '../../format'
+import { ADMISSION_STATUS, bedName, clock, expiryLabel, fullName, longDate, rupees, today } from '../../format'
 import { usePrintPaper, type Paper } from '../../printPaper'
 import type { Admission } from '../../types'
 import {
   choiceParams,
   count,
+  fitScale,
   pharmacyBills,
   readChoice,
   round2,
   serviceKinds,
+  stayDays,
   summaryLines,
   tickOne,
   tickPart,
@@ -30,9 +32,10 @@ type CaseWithBills = Admission & { pharmacy_bills?: PharmacyBillFacts[] }
 type Sheet = { key: string; title: string; suffix?: string; body: ReactNode }
 
 /**
- * An inpatient's bills, to choose and print (the owner, 2026-11-30): the whole bill as it always printed, a summary
- * with one line for each charge, the break-up of services by kind, and each pharmacy bill on its own as the counter
- * made it. Any of them, one or several, each on a page of its own; the choice stays in the address. It only reads the
+ * An inpatient's bills, to choose and print (the owner, 2026-11-30): the final bill on one page with one line for each
+ * charge and the pharmacy bills as one total (what prints when nothing else is chosen), the break-up of services by
+ * kind, each pharmacy bill on its own as the counter made it, and every charge in one long list as the bill printed
+ * before. Any of them, one or several, each on a page of its own; the choice stays in the address. It only reads the
  * case, and never opens the print window by itself: the Print button does.
  */
 export function IpdBillsPrint() {
@@ -41,6 +44,8 @@ export function IpdBillsPrint() {
   const paper = usePrintPaper()
   const [a, setA] = useState<CaseWithBills | null>(null)
   const [error, setError] = useState('')
+  const finalBill = useRef<HTMLElement>(null)
+  useOnePage(finalBill, paper, [a, params.toString()])
 
   useEffect(() => {
     let live = true
@@ -71,17 +76,11 @@ export function IpdBillsPrint() {
 
   // The bills ticked, in the order they print.
   const sheets: Sheet[] = []
-  if (has('whole'))
-    sheets.push({
-      key: 'whole',
-      title: wholeBillTitle(a),
-      body: <WholeBillBody a={a} paper={paper} />,
-    })
   if (has('summary'))
     sheets.push({
       key: 'summary',
-      title: `${wholeBillTitle(a)}: summary`,
-      body: <SummaryBody a={a} paper={paper} issued={issued} />,
+      title: wholeBillTitle(a),
+      body: <FinalBillBody a={a} issued={issued} />,
     })
   if (has('services')) {
     const chosen = kinds.filter((k) => choice.kinds.indexOf(k.key) !== -1)
@@ -107,6 +106,12 @@ export function IpdBillsPrint() {
         suffix: 'Pharmacy',
         body: <PharmacyBillBody a={a} paper={paper} bill={bill} />,
       })
+  if (has('whole'))
+    sheets.push({
+      key: 'whole',
+      title: `${wholeBillTitle(a)}: every charge`,
+      body: <WholeBillBody a={a} paper={paper} />,
+    })
 
   const servicesTotal = round2(kinds.reduce((total, k) => total + k.total, 0))
   const pharmacyTotal = round2(pharmacy.reduce((total, b) => total + b.onIpd, 0))
@@ -120,16 +125,10 @@ export function IpdBillsPrint() {
           {fullName(a.patient)} · {a.ipd_no} · admitted {longDate(a.admitted_at)}
         </p>
         <PartTick
-          checked={has('whole')}
-          onChange={(on) => choose(tickPart(choice, 'whole', on, pharmacy, kinds))}
-          label="Whole bill"
-          note="Every charge in one list, with the medicines, payments and what is due: the bill as it always printed."
-        />
-        <PartTick
           checked={has('summary')}
           onChange={(on) => choose(tickPart(choice, 'summary', on, pharmacy, kinds))}
-          label="Summary"
-          note="One line for each charge (rate × days where it applies), then the discount, payments and what is due."
+          label={`${a.status === 'admitted' ? 'Interim' : 'Final'} bill on one page`}
+          note="One line for each charge (rate × days where it applies), the pharmacy as one total, then the discount, payments and what is due. Always one page."
         />
         <PartTick
           checked={has('services')}
@@ -183,11 +182,22 @@ export function IpdBillsPrint() {
             </div>
           )}
         </PartTick>
+        <PartTick
+          checked={has('whole')}
+          onChange={(on) => choose(tickPart(choice, 'whole', on, pharmacy, kinds))}
+          label="Every charge, one long list"
+          note="Every charge with its date, the medicines under each pharmacy bill, payments and what is due: the bill as it printed before."
+        />
         <p className="muted small">{sheets.length === 0 ? 'Tick what to print.' : sheets.length === 1 ? 'One bill to print.' : `${count(sheets.length, 'bill')} to print, each on a new page.`}</p>
       </div>
       <PaperBar paper={paper} />
       {sheets.map((sheet, i) => (
-        <section key={sheet.key} className={i > 0 ? 'new-sheet' : undefined} data-sheet>
+        <section
+          key={sheet.key}
+          ref={sheet.key === 'summary' ? finalBill : undefined}
+          className={[i > 0 && 'new-sheet', sheet.key === 'summary' && 'final-bill'].filter(Boolean).join(' ') || undefined}
+          data-sheet
+        >
           <SheetHeader paper={paper} suffix={sheet.suffix}>
             <h2>{sheet.title}</h2>
           </SheetHeader>
@@ -241,22 +251,128 @@ function Signature({ a }: { a: Admission }) {
   )
 }
 
+/** The page the bills print on: A4, inside the browser's own margins on plain paper or the letterhead's (as PaperMargins sets them). */
+const A4 = { width: 210, height: 297, plainMargin: 10.2, letterheadSides: 12 }
+
 /**
- * The summary, as the hospital's final bill had it: one line for each charge with its rate and how many (days, for a
- * daily charge) where every line of it was the same, and what it came to; then the stay's money and its payments.
+ * Keeps the final bill on its one page on paper (the owner: "a single page summary"): the bill is laid out out of sight
+ * at the page's width, measured against the page's height inside its margins, and drawn that much smaller in print when
+ * it would not fit (`fitScale`; `zoom: var(--fit)` in print only). Measured again just before printing, when the logo
+ * and the fonts are in. A bill that fits is printed as it is.
  */
-function SummaryBody({ a, paper, issued }: { a: Admission; paper: Paper; issued: string }) {
-  const lines = summaryLines(a.charges ?? [])
+function useOnePage(sheet: RefObject<HTMLElement | null>, paper: Paper, when: unknown[]) {
+  const top = paper.letterhead ? paper.top : A4.plainMargin
+  const bottom = paper.letterhead ? paper.bottom : A4.plainMargin
+  const sides = paper.letterhead ? A4.letterheadSides : A4.plainMargin
+  useLayoutEffect(() => {
+    const fit = () => {
+      const node = sheet.current
+      if (!node) return
+      const px = 96 / 25.4
+      const box = document.createElement('div')
+      box.className = node.closest('.receipt')?.className ?? 'receipt'
+      box.setAttribute('aria-hidden', 'true')
+      Object.assign(box.style, {
+        position: 'absolute',
+        left: '-10000px',
+        top: '0',
+        width: `${(A4.width - 2 * sides) * px}px`,
+        maxWidth: 'none',
+        minHeight: '0',
+        padding: '0',
+        display: 'flow-root',
+        visibility: 'hidden',
+      })
+      const copy = node.cloneNode(true) as HTMLElement
+      copy.className = ''
+      copy.querySelectorAll('.no-print').forEach((part) => part.remove())
+      box.appendChild(copy)
+      document.body.appendChild(box)
+      const height = box.getBoundingClientRect().height
+      box.remove()
+      node.style.setProperty('--fit', String(fitScale(height, (A4.height - top - bottom) * px)))
+    }
+    fit()
+    let live = true
+    document.fonts?.ready.then(() => live && fit())
+    window.addEventListener('beforeprint', fit)
+    return () => {
+      live = false
+      window.removeEventListener('beforeprint', fit)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sheet, top, bottom, sides, ...when])
+}
+
+/** A line of facts on the final bill: what it is, and its value. */
+function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <>
-      <StayMeta a={a} paper={paper} issued={issued} />
-      <table>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </>
+  )
+}
+
+/**
+ * The final bill on one page, as the hospital's own final bill (its sheet "Inpatient final bill"): who and when in two
+ * columns, one line for each charge with its rate and days (or how many) where every line of it was the same, the
+ * pharmacy bills one total, then the bill's money and the two signatures, authorised and billing. The break-up of
+ * services and each pharmacy bill are given apart.
+ */
+function FinalBillBody({ a, issued }: { a: Admission; issued: string }) {
+  const lines = summaryLines(a.charges ?? [])
+  const days = stayDays(a.admitted_at, a.discharged_at)
+  const sex = a.patient.gender ? a.patient.gender.charAt(0).toUpperCase() : ''
+  const address = [a.patient.address, a.patient.city].filter(Boolean).join(', ')
+  return (
+    <>
+      <div className="final-meta">
+        <dl>
+          <Fact label="IPD no">
+            <strong>{a.ipd_no}</strong>
+          </Fact>
+          <Fact label="Patient">
+            <strong>{fullName(a.patient)}</strong>
+          </Fact>
+          <Fact label="Age / sex">{[a.patient.age_label, sex].filter(Boolean).join(' / ')}</Fact>
+          <Fact label="Patient ID">{a.patient.uhid}</Fact>
+          <Fact label="Phone">{a.patient.mobile}</Fact>
+          <Fact label="Doctor">{a.doctor.name}</Fact>
+          {a.payer && <Fact label="Bill to">{a.payer.name}</Fact>}
+          {a.gst_no && <Fact label="Patient's GSTIN">{a.gst_no}</Fact>}
+        </dl>
+        <dl>
+          <Fact label="Admitted">
+            {longDate(a.admitted_at)}, {clock(a.admitted_at)}
+          </Fact>
+          {a.discharged_at ? (
+            <Fact label={ADMISSION_STATUS[a.status]}>
+              {longDate(a.discharged_at)}, {clock(a.discharged_at)}
+            </Fact>
+          ) : (
+            <Fact label="Discharge">Still admitted</Fact>
+          )}
+          <Fact label="Days of stay">
+            {days}
+            {a.discharged_at ? '' : ' so far'}
+          </Fact>
+          {a.bed && <Fact label="Bed">{bedName(a.bed)}</Fact>}
+          <Fact label="Issued">{longDate(issued)}</Fact>
+        </dl>
+        {address && (
+          <dl className="wide">
+            <Fact label="Address">{address}</Fact>
+          </dl>
+        )}
+      </div>
+      <table className="final-lines">
         <thead>
           <tr>
-            <th className="num">#</th>
+            <th className="num">S. no</th>
             <th>Particulars</th>
             <th className="num">Rate</th>
-            <th className="num">Qty</th>
+            <th className="num">Days / qty</th>
             <th className="num">Amount</th>
           </tr>
         </thead>
@@ -264,10 +380,7 @@ function SummaryBody({ a, paper, issued }: { a: Admission; paper: Paper; issued:
           {lines.map((line, i) => (
             <tr key={line.key}>
               <td className="num">{i + 1}</td>
-              <td>
-                {line.label}
-                {line.detail && <small className="block">{line.detail}</small>}
-              </td>
+              <td>{line.label}</td>
               <td className="num">{line.rate === null ? '' : rupees(line.rate)}</td>
               <td className="num">{line.quantity === null ? '' : line.quantity}</td>
               <td className="num">{rupees(line.amount)}</td>
@@ -280,10 +393,13 @@ function SummaryBody({ a, paper, issued }: { a: Admission; paper: Paper; issued:
           )}
         </tbody>
       </table>
-      {/* The money and the signature go to the next page together, never the signature alone. */}
+      {/* The money and the signatures go together, never the signatures alone. */}
       <div className="bill-end">
         <StayMoney a={a} />
-        <Signature a={a} />
+        <div className="final-sign">
+          <span>Authorised signature</span>
+          <span>Billing</span>
+        </div>
       </div>
     </>
   )

@@ -2,11 +2,14 @@ import type { Admission, AdmissionCharge } from '../../types'
 
 /**
  * The inpatient bill as separate bills (the owner, 2026-11-30: "pharmacy bills ... as separate bills and other bills
- * like break up of all other services"). Besides the whole bill as it always was, a stay's charges print as:
+ * like break up of all other services"). A stay's charges print as:
+ *   - the final bill on one page, as the hospital's own final bill (the owner the same day: "Final Bill i want a single
+ *     page summary ... pharmacy total is enough not detailed ... all others we will give as separate bills"): one line
+ *     for each charge, the pharmacy bills one total, then the discount, payments and what is due;
  *   - each pharmacy bill on the IPD bill, on its own, as the counter made it (not joined by day: the owner's choice);
  *   - one services bill: every other charge grouped by its kind, each kind with its lines and its own total;
- *   - a summary: one line for each, then the discount, payments and what is due.
- * Each separate bill shows its own charges and total only; the stay's payments stay on the summary and the whole bill.
+ *   - every charge in one long list, the bill as it printed before.
+ * Each separate bill shows its own charges and total only; the stay's payments stay on the final bill and the long one.
  * Nothing is numbered or saved: these are read from the case as it stands.
  */
 
@@ -71,8 +74,8 @@ export const OTHER_KIND = { key: 'other', label: 'Other charges' }
 /** The daily bed charges, first on a hospital's bill. */
 export const BED_KIND = { key: 'bed', label: 'Bed charges' }
 
-/** The parts that can be ticked, in the order they print. */
-export const BILL_PARTS = ['whole', 'summary', 'services', 'pharmacy'] as const
+/** The parts that can be ticked, in the order they print: the final bill on its one page first, the long bill last. */
+export const BILL_PARTS = ['summary', 'services', 'pharmacy', 'whole'] as const
 export type BillPart = (typeof BILL_PARTS)[number]
 
 export const round2 = (n: number) => Math.round(n * 100) / 100
@@ -160,32 +163,37 @@ function firstsFirst<T extends { key: string }>(list: T[]): T[] {
     .map(({ item }) => item)
 }
 
-/** One line of the summary: a charge of the stay and what it came to, with its rate and how many when every line of it had the same. */
+/** One line of the final bill: a charge of the stay and what it came to, with its rate and how many when every line of it had the same. */
 export type SummaryLine = {
   key: string
   label: string
-  detail: string | null
   rate: number | null
   quantity: number | null
   amount: number
 }
 
+/** The line the lab's bills come to on the final bill, by the hospital's own word for it; a charge typed with that name joins it. */
+const INVESTIGATIONS = { key: 'name:investigations', label: 'Investigations' }
+
 /**
- * The summary's lines, as the hospital's final bill had them (one line for each charge, "Doctor visit, 800 × 5 days"):
- * a charge typed or taken from the service list is one line for each name; the lines the app writes itself (bed
- * charges, lab and front desk bills, consultants' visits) one for each kind, as their words differ line by line; the
- * pharmacy bills one line together. They add up to the stay's charges, the figure the bill's money starts from.
+ * The final bill's lines, as the hospital's own final bill had them (one line for each charge, "Doctor visit, 800 × 5
+ * days"): a charge typed or taken from the service list is one line for each name; the lines the app writes itself
+ * (bed charges, front desk bills, consultants' visits) one for each kind, as their words differ line by line; the lab's
+ * bills one line, Investigations; the pharmacy bills one line together, their total alone (each is printed apart).
+ * They add up to the stay's charges, the figure the bill's money starts from.
  */
 export function summaryLines(charges: AdmissionCharge[]): SummaryLine[] {
   const groups = new Map<string, { label: string; lines: AdmissionCharge[] }>()
   for (const line of charges) {
     const kind = kindOf(line)
     const [key, label] = isPharmacyLine(line)
-      ? ['pharmacy', 'Pharmacy']
-      : line.source_type || kind.key === BED_KIND.key
-        ? [`kind:${kind.key}`, kind.label]
-        : [`name:${line.description.trim().toLowerCase()}`, line.description.trim()]
-    const group = groups.get(key) ?? { label, lines: [] }
+      ? ['pharmacy', 'Pharmacy charges']
+      : line.source_type && kind.key === 'lab'
+        ? [INVESTIGATIONS.key, INVESTIGATIONS.label]
+        : line.source_type || kind.key === BED_KIND.key
+          ? [`kind:${kind.key}`, kind.label]
+          : [`name:${line.description.trim().toLowerCase()}`, line.description.trim()]
+    const group = groups.get(key) ?? { label: key === INVESTIGATIONS.key ? INVESTIGATIONS.label : label, lines: [] }
     group.lines.push(line)
     groups.set(key, group)
   }
@@ -193,15 +201,7 @@ export function summaryLines(charges: AdmissionCharge[]): SummaryLine[] {
   groups.forEach((group, key) => {
     const amount = sum(group.lines)
     if (key === 'pharmacy') {
-      const bills = pharmacyBills(group.lines)
-      lines.push({
-        key,
-        label: group.label,
-        detail: `${count(bills.length, 'bill')}: ${bills.map((b) => b.name.replace(/^Pharmacy bill /, '')).join(', ')}`,
-        rate: null,
-        quantity: null,
-        amount,
-      })
+      lines.push({ key, label: group.label, rate: null, quantity: null, amount })
       return
     }
     // A rate and a count are shown only when they make the amount: every line at the same rate, none with a discount.
@@ -211,13 +211,23 @@ export function summaryLines(charges: AdmissionCharge[]): SummaryLine[] {
     lines.push({
       key: key === `kind:${BED_KIND.key}` ? BED_KIND.key : key,
       label: group.label,
-      detail: null,
       rate: plain ? rate : null,
       quantity: plain ? quantity : null,
       amount,
     })
   })
   return firstsFirst(lines)
+}
+
+/**
+ * How much smaller the final bill is drawn on paper so that it fits on its one page: 1 when it fits as it is. `height`
+ * is the bill as laid out at the page's width, `room` the page's height inside its margins, both in the same unit.
+ * Rounded down, and a little to spare, so a bill that only just fits is never pushed onto a second page by rounding.
+ */
+export function fitScale(height: number, room: number): number {
+  if (!(height > 0) || !(room > 0)) return 1
+  const spare = room * 0.97
+  return height <= spare ? 1 : Math.max(0.3, Math.floor((spare / height) * 100) / 100)
 }
 
 /** The heading of the bill of the whole stay so far (interim while the patient is in, final after), or of a numbered bill. */
@@ -241,13 +251,14 @@ export type BillChoice = {
 }
 
 /**
- * The choice kept in the page's address, so a reload or a second print keeps it: `show` names the parts (the whole bill
- * alone when nothing is said, as the page always printed), `sale` and `kind` each pharmacy bill and kind when only
- * some are ticked (none said: all of them), `apart` a page for each kind. A part with nothing to print is left out.
+ * The choice kept in the page's address, so a reload or a second print keeps it: `show` names the parts (the final bill
+ * on one page alone when nothing is said: the owner's "single page summary"), `sale` and `kind` each pharmacy bill and
+ * kind when only some are ticked (none said: all of them), `apart` a page for each kind. A part with nothing to print
+ * is left out.
  */
 export function readChoice(params: URLSearchParams, pharmacy: PharmacyBill[], kinds: ServiceKind[]): BillChoice {
   const said = params.get('show')
-  const named = said === null ? ['whole'] : said.split(',')
+  const named = said === null ? ['summary'] : said.split(',')
   const sales = pharmacy.map((b) => b.id)
   const keys = kinds.map((k) => k.key)
   const pickedSales = params

@@ -3,7 +3,7 @@ import { useEffect, type ReactElement } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Admission, AdmissionCharge } from '../../types'
-import { BED_KIND, choiceParams, kindOf, OTHER_KIND, pharmacyBills, readChoice, serviceKinds, stayDays, summaryLines, tickOne, tickPart, type PharmacyBillFacts } from './billParts'
+import { BED_KIND, choiceParams, fitScale, kindOf, OTHER_KIND, pharmacyBills, readChoice, serviceKinds, stayDays, summaryLines, tickOne, tickPart, type PharmacyBillFacts } from './billParts'
 import { IpdBillsPrint } from './IpdBillsPrint'
 import { IpdPrint } from './IpdPrint'
 
@@ -236,30 +236,46 @@ describe('the parts of an inpatient bill', () => {
     expect(kindOf({ category: null, description: 'Bedside physiotherapy' })).toEqual(OTHER_KIND)
   })
 
-  it('sums the stay up as the hospital’s final bill did: one line for each charge, a rate and a count only where they make the amount', () => {
+  it('sums the stay up as the hospital’s final bill did: one line for each charge, the pharmacy one total, a rate and a count only where they make the amount', () => {
     const lines = summaryLines(charges())
     expect(lines.map((l) => [l.label, l.rate, l.quantity, l.amount])).toEqual([
       ['Bed charges', 2000, 5, 10000],
       ['Doctor visit', 800, 3, 2400],
-      ['Pharmacy', null, null, 1420],
+      // Both pharmacy bills and the medicines taken back: their total alone (the owner: "pharmacy total is enough").
+      ['Pharmacy charges', null, null, 1420],
       // One of the three had a discount: 500 × 3 would not make 1400.
       ['Nursing charges', null, null, 1400],
       ['Surgeon charges', 10000, 1, 10000],
       ['OT charges', 4000, 1, 4000],
-      ['Lab', 600, 1, 600],
+      // The lab's bills, by the hospital's own word for them.
+      ['Investigations', 600, 1, 600],
       // A first and a later visit, at different rates.
       ['Consultant visit', null, null, 1500],
       ['Ambulance', 800, 1, 800],
     ])
-    expect(lines[2].detail).toBe('2 bills: P00041, P00045')
+    expect(lines.filter((l) => /P000/.test(l.label))).toEqual([])
     expect(sum(lines.map((l) => l.amount))).toBe(TOTAL)
+
+    // A charge typed with that name joins the lab's line, whatever its capitals.
+    const typed = [line({ description: ' investigations ', category: 'Lab', unit_price: 300, amount: 300 }), ...charges()]
+    expect(summaryLines(typed).filter((l) => /investigations/i.test(l.label)).map((l) => [l.label, l.amount])).toEqual([['Investigations', 900]])
   })
 
-  it('keeps the choice in the address: the whole bill alone when nothing is said, a part with nothing in it left out', () => {
+  it('draws the final bill smaller on paper only when it would not fit on its one page, with a little to spare', () => {
+    expect(fitScale(800, 1000)).toBe(1)
+    expect(fitScale(970, 1000)).toBe(1)
+    expect(fitScale(1200, 1000)).toBe(0.8)
+    expect(fitScale(1000, 1000)).toBe(0.97)
+    // Never smaller than this, however long; and a bill not laid out (a test, or not shown yet) is left as it is.
+    expect(fitScale(50000, 1000)).toBe(0.3)
+    expect(fitScale(0, 1000)).toBe(1)
+  })
+
+  it('keeps the choice in the address: the final bill on one page alone when nothing is said, a part with nothing in it left out', () => {
     const pharmacy = pharmacyBills(charges(), facts())
     const kinds = serviceKinds(charges())
     const read = (query: string) => readChoice(new URLSearchParams(query), pharmacy, kinds)
-    expect(read('')).toEqual({ parts: ['whole'], sales: [], kinds: [], apart: false })
+    expect(read('')).toEqual({ parts: ['summary'], sales: [], kinds: [], apart: false })
     expect(read('show=pharmacy,summary&sale=45&sale=99')).toEqual({ parts: ['summary', 'pharmacy'], sales: [45], kinds: [], apart: false })
     expect(read('show=services&apart=1').kinds).toEqual(kinds.map((k) => k.key))
     expect(read('show=')).toEqual({ parts: [], sales: [], kinds: [], apart: false })
@@ -267,16 +283,18 @@ describe('the parts of an inpatient bill', () => {
 
     // Ticking a part ticks all of it; unticking its last bill unticks it; all ticked again is said as the part alone.
     let choice = tickPart(read(''), 'pharmacy', true, pharmacy, kinds)
-    expect(choiceParams(choice, pharmacy, kinds).toString()).toBe('show=whole%2Cpharmacy')
+    expect(choiceParams(choice, pharmacy, kinds).toString()).toBe('show=summary%2Cpharmacy')
     choice = tickOne(choice, 'pharmacy', 41, false, pharmacy, kinds)
-    expect(choiceParams(choice, pharmacy, kinds).toString()).toBe('show=whole%2Cpharmacy&sale=45')
+    expect(choiceParams(choice, pharmacy, kinds).toString()).toBe('show=summary%2Cpharmacy&sale=45')
     expect(readChoice(choiceParams(choice, pharmacy, kinds), pharmacy, kinds)).toEqual(choice)
     choice = tickOne(choice, 'pharmacy', 45, false, pharmacy, kinds)
-    expect(choice.parts).toEqual(['whole'])
+    expect(choice.parts).toEqual(['summary'])
     choice = tickOne(choice, 'services', 'lab', true, pharmacy, kinds)
-    expect(choiceParams(choice, pharmacy, kinds).toString()).toBe('show=whole%2Cservices&kind=lab')
+    expect(choiceParams(choice, pharmacy, kinds).toString()).toBe('show=summary%2Cservices&kind=lab')
     choice = tickPart(choice, 'services', true, pharmacy, kinds)
-    expect(choiceParams({ ...choice, apart: true }, pharmacy, kinds).toString()).toBe('show=whole%2Cservices&apart=1')
+    expect(choiceParams({ ...choice, apart: true }, pharmacy, kinds).toString()).toBe('show=summary%2Cservices&apart=1')
+    // The long list prints last, after the bills given apart.
+    expect(tickPart(choice, 'whole', true, pharmacy, kinds).parts).toEqual(['summary', 'services', 'whole'])
   })
 
   it('counts days of stay as the bed is charged: 24 hours from admission, part of a day whole', () => {
@@ -354,56 +372,72 @@ describe('the inpatient bills print', () => {
     post.mockClear()
   })
 
-  it('opens with the whole bill alone, printed as it always was, asks for the pharmacy bills, and neither prints nor saves anything by itself', async () => {
+  it('opens with the final bill on one page alone, asks for the bills given apart, and neither prints nor saves anything by itself', async () => {
     const root = await open('/ipd/5/print')
     expect(get.mock.calls.filter(([url]) => url === '/ipd/admissions/5').map(([, config]) => config)).toEqual([{ params: { pharmacy_bills: 1 }, shownOnScreen: true }])
     expect(titles(root)).toEqual(['Inpatient interim bill'])
-    expect(tick(root, 'Whole bill').checked).toBe(true)
-    expect(['Summary', 'Break-up of services', 'Pharmacy bills'].map((label) => tick(root, label).checked)).toEqual([false, false, false])
+    expect(sheets(root)[0].className).toBe('final-bill')
+    expect(tick(root, 'Interim bill on one page').checked).toBe(true)
+    expect(['Break-up of services', 'Pharmacy bills', 'Every charge'].map((label) => tick(root, label).checked)).toEqual([false, false, false])
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5000)
     })
     expect(window.print).not.toHaveBeenCalled()
     expect(post).not.toHaveBeenCalled()
 
-    // The whole bill reads exactly as the bill printed on its own does.
+    // Every charge in one long list reads exactly as the bill printed on its own does.
+    const long = await open('/ipd/5/print?show=whole')
+    expect(titles(long)).toEqual(['Inpatient interim bill: every charge'])
     const alone = await open('/ipd/5/whole', '/ipd/:id/whole', <IpdPrint />)
     const body = (sheet: Element) =>
       [...sheet.children].filter((child) => child.tagName !== 'HEADER' && child.tagName !== 'FOOTER' && !child.classList.contains('no-print')).map((child) => child.outerHTML)
-    expect(body(sheets(root)[0])).toEqual(body(alone.querySelector('.receipt') as Element))
-    expect(body(sheets(root)[0]).length).toBeGreaterThan(4)
+    expect(body(sheets(long)[0])).toEqual(body(alone.querySelector('.receipt') as Element))
+    expect(body(sheets(long)[0]).length).toBeGreaterThan(4)
   })
 
-  it('prints the summary, the break-up and each pharmacy bill ticked, each on a page of its own, in that order', async () => {
+  it('prints the final bill, the break-up, each pharmacy bill and the long list ticked, each on a page of its own, in that order', async () => {
     const root = await open('/ipd/5/print?show=whole,summary,services,pharmacy')
-    expect(titles(root)).toEqual(['Inpatient interim bill', 'Inpatient interim bill: summary', 'Break-up of services', 'Pharmacy bill', 'Pharmacy bill'])
-    expect(sheets(root).map((s) => s.className)).toEqual(['', 'new-sheet', 'new-sheet', 'new-sheet', 'new-sheet'])
+    expect(titles(root)).toEqual(['Inpatient interim bill', 'Break-up of services', 'Pharmacy bill', 'Pharmacy bill', 'Inpatient interim bill: every charge'])
+    expect(sheets(root).map((s) => s.className)).toEqual(['final-bill', 'new-sheet', 'new-sheet', 'new-sheet', 'new-sheet'])
     expect(root.querySelector('.bills-bar')?.textContent).toContain('5 bills to print, each on a new page.')
 
-    // The summary: the stay's charges, one line each, adding up to the bill's money below them.
-    const summary = sheets(root)[1]
+    // The final bill: the stay's charges, one line each, the pharmacy one total, adding up to the bill's money below them.
+    const summary = sheets(root)[0]
     expect(rows(summary.querySelector('table'))).toEqual([
       ['1', 'Bed charges', '₹2,000', '5', '₹10,000'],
       ['2', 'Doctor visit', '₹800', '3', '₹2,400'],
-      ['3', 'Pharmacy2 bills: P00041, P00045', '', '', '₹1,420'],
+      ['3', 'Pharmacy charges', '', '', '₹1,420'],
       ['4', 'Nursing charges', '', '', '₹1,400'],
       ['5', 'Surgeon charges', '₹10,000', '1', '₹10,000'],
       ['6', 'OT charges', '₹4,000', '1', '₹4,000'],
-      ['7', 'Lab', '₹600', '1', '₹600'],
+      ['7', 'Investigations', '₹600', '1', '₹600'],
       ['8', 'Consultant visit', '', '', '₹1,500'],
       ['9', 'Ambulance', '₹800', '1', '₹800'],
     ])
     expect(money(summary)).toEqual(['Charges ₹32,120', 'Discount −₹500', 'Bill total ₹31,620', 'Paid ₹25,000', 'Due ₹6,620'])
     expect(summary.querySelector('.receipt-payments')?.textContent).toBe('Advance ₹20,000 by Cash · Paid ₹5,000 by UPI / Mobile')
-    // As the hospital's own final bill: the address, the days of stay and the day it is issued.
-    const meta = summary.querySelector('.receipt-meta')?.textContent ?? ''
-    expect(meta).toContain('1 Sample Street, Sample Town')
-    expect(meta).toContain('Still admitted (3 days so far)')
-    expect(meta).toContain('Issued: 26 Nov 2026')
-    expect(summary.querySelector('.signature')?.textContent).toBe('Dr Sample Physician, MD')
+    // No pharmacy bill numbers, medicines, dates of charges or tests: those are on the bills given apart.
+    expect(summary.textContent).not.toMatch(/\bP\d{5}\b|Ceftriaxone|CBP/)
+    // As the hospital's own final bill: who and when in two columns, the address across them, and two signatures.
+    const facts = [...summary.querySelectorAll('.final-meta dt')].map((dt) => `${dt.textContent}: ${dt.nextElementSibling?.textContent}`)
+    expect(facts).toEqual(
+      expect.arrayContaining([
+        'Patient: Mr Sample Ravi Kumar',
+        'Age / sex: 45y / M',
+        'Patient ID: PH00012',
+        'Phone: 9000000001',
+        'Doctor: Dr Sample Physician',
+        'Discharge: Still admitted',
+        'Days of stay: 3 so far',
+        'Issued: 26 Nov 2026',
+        'Address: 1 Sample Street, Sample Town',
+      ]),
+    )
+    expect(summary.querySelector('.final-sign')?.textContent).toBe('Authorised signatureBilling')
+    expect(summary.querySelector('.signature')).toBeNull()
 
     // The break-up: each kind under its band with its total, then the total of them all; no payments.
-    const breakUp = sheets(root)[2]
+    const breakUp = sheets(root)[1]
     const bands = [...breakUp.querySelectorAll('tr.bill-group')].map((tr) => tr.textContent)
     expect(bands).toEqual(['Bed charges', 'Doctor', 'Nursing', 'Surgery', 'Lab', 'Consultant visit', 'Other charges'])
     expect([...breakUp.querySelectorAll('tr.bill-group-foot')].map((tr) => tr.textContent)).toEqual([
@@ -423,7 +457,7 @@ describe('the inpatient bills print', () => {
     expect(breakUp.textContent).not.toContain('Pharmacy bill P000')
 
     // Each pharmacy bill as the counter made it: batch, expiry, GST, what came back, and what it puts on the IPD bill.
-    const [first, second] = sheets(root).slice(3)
+    const [first, second] = sheets(root).slice(2, 4)
     expect(first.querySelector('.receipt-meta .right')?.textContent).toContain('Bill no: P00041')
     expect(first.querySelector('.receipt-meta .right')?.textContent).toContain('24 Nov 2026 10:15 AM')
     expect(rows(first.querySelector('table'))).toEqual([
@@ -445,21 +479,22 @@ describe('the inpatient bills print', () => {
 
   it('prints only what is ticked, keeps the ticks in the address, and can give each kind a page of its own', async () => {
     const root = await open('/ipd/5/print')
-    await click(tick(root, 'Summary'))
-    expect(address).toBe('/ipd/5/print?show=whole%2Csummary')
-    await click(tick(root, 'Whole bill'))
-    expect(titles(root)).toEqual(['Inpatient interim bill: summary'])
+    await click(tick(root, 'Every charge'))
+    expect(address).toBe('/ipd/5/print?show=summary%2Cwhole')
+    expect(titles(root)).toEqual(['Inpatient interim bill', 'Inpatient interim bill: every charge'])
+    await click(tick(root, 'Every charge'))
+    expect(titles(root)).toEqual(['Inpatient interim bill'])
 
     await click(tick(root, 'Pharmacy bills'))
     expect(['P00041', 'P00045'].map((bill) => tick(root, bill).checked)).toEqual([true, true])
     await click(tick(root, 'P00041'))
     expect(address).toBe('/ipd/5/print?show=summary%2Cpharmacy&sale=45')
-    expect(titles(root)).toEqual(['Inpatient interim bill: summary', 'Pharmacy bill'])
+    expect(titles(root)).toEqual(['Inpatient interim bill', 'Pharmacy bill'])
     expect(sheets(root)[1].textContent).toContain('P00045')
 
     await click(tick(root, 'Lab'))
     expect(tick(root, 'Break-up of services').checked).toBe(true)
-    expect(titles(root)).toEqual(['Inpatient interim bill: summary', 'Break-up of services', 'Pharmacy bill'])
+    expect(titles(root)).toEqual(['Inpatient interim bill', 'Break-up of services', 'Pharmacy bill'])
     // A kind printed alone: no band of its own, its total the bill's.
     expect(sheets(root)[1].querySelector('tr.bill-group')).toBeNull()
     expect(sheets(root)[1].querySelector('dl.totals')?.textContent).toBe('Total₹600')
@@ -469,7 +504,7 @@ describe('the inpatient bills print', () => {
     await click(tick(root, 'Each kind on a page of its own'))
     expect(address).toBe('/ipd/5/print?show=summary%2Cservices%2Cpharmacy&sale=45&apart=1')
     expect(titles(root)).toEqual([
-      'Inpatient interim bill: summary',
+      'Inpatient interim bill',
       'Break-up of services: Bed charges',
       'Break-up of services: Doctor',
       'Break-up of services: Nursing',
@@ -481,7 +516,7 @@ describe('the inpatient bills print', () => {
     ])
 
     // Nothing ticked: nothing to print, and the page says so.
-    for (const label of ['Summary', 'Break-up of services', 'Pharmacy bills']) await click(tick(root, label))
+    for (const label of ['Interim bill on one page', 'Break-up of services', 'Pharmacy bills']) await click(tick(root, label))
     expect(sheets(root)).toEqual([])
     expect(root.querySelector('.bills-bar')?.textContent).toContain('Tick what to print.')
     expect(window.print).not.toHaveBeenCalled()
