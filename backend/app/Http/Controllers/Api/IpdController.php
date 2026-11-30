@@ -383,7 +383,11 @@ class IpdController extends Controller
             // The bed the screen showed the patient in, sent with a move made on the bed board (empty: no bed). Not saved:
             // the move is refused when the patient is no longer there, moved on another screen after the board was read.
             'bed_from' => ['sometimes', 'nullable', 'integer'],
-        ], ['aadhaar_no.regex' => 'An Aadhaar number has 12 digits.']);
+        ], [
+            'aadhaar_no.regex' => 'An Aadhaar number has 12 digits.',
+            // A bed switched off in Setup (or removed) after the screen was read.
+            'bed_id.exists' => 'That bed has been switched off in Setup, so no one can be moved into it. Look at the beds again.',
+        ]);
         $seenIn = array_key_exists('bed_from', $data) ? ['bed' => $data['bed_from']] : null;
         unset($data['bed_from']);
         $data = self::bedAsNumber(AdmissionPapers::stayFields($data));
@@ -408,8 +412,10 @@ class IpdController extends Controller
                 }
             }
 
-            // A move to a bed other than the one the patient was in when the request came.
-            $moving = array_key_exists('bed_id', $data) && $data['bed_id'] !== $admission->bed_id && $admission->status === 'admitted';
+            // A move to a bed other than the one the patient was in when the request came. Whether the case is still open
+            // is judged on the held case below, never on the copy the request found: a bed board read before a discharge
+            // elsewhere must not write a bed onto the closed case.
+            $moving = array_key_exists('bed_id', $data) && $data['bed_id'] !== $admission->bed_id;
             if ($moving) {
                 // The new bed is claimed next, before anything else is read: who is in the bed, the bed history and the
                 // totals are then read as of now (see claimBed). Then what is owed for the old bed so far is settled.

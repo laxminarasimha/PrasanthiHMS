@@ -50,8 +50,9 @@ export function useBedDrag<T>({ enabled, targetAt, onDrop }: Options<T>) {
   const [carried, setCarried] = useState<T | null>(null)
   const [over, setOver] = useState<string | null>(null)
   const [byTouch, setByTouch] = useState(false)
+  const [board, setBoard] = useState<HTMLElement | null>(null)
 
-  // The latest of everything the window's listeners need, so they never act on an older drawing of the board.
+  // The latest of everything the listeners need, so they never act on an older drawing of the board.
   const latest = useRef({ enabled, targetAt, onDrop })
   useEffect(() => {
     latest.current = { enabled, targetAt, onDrop }
@@ -91,6 +92,22 @@ export function useBedDrag<T>({ enabled, targetAt, onDrop }: Options<T>) {
     [place],
   )
 
+  /**
+   * The board itself, attached by the board. While patients may be picked up it listens to every finger's moves in a way
+   * that may stop the page scrolling, before any press begins: an older phone's browser decides at the start of a touch
+   * whether its moves can be held, so a listener added only once the press has begun can come too late.
+   */
+  const boardRef = useCallback((el: HTMLElement | null) => setBoard(el), [])
+  useEffect(() => {
+    if (!board || !enabled) return
+    const hold = (e: TouchEvent) => {
+      if (dragging.current !== null && e.cancelable) e.preventDefault()
+    }
+    const options = { passive: false } as AddEventListenerOptions
+    board.addEventListener('touchmove', hold, options)
+    return () => board.removeEventListener('touchmove', hold, options)
+  }, [board, enabled])
+
   const aim = useCallback(() => {
     const item = dragging.current
     if (item === null) return
@@ -98,13 +115,12 @@ export function useBedDrag<T>({ enabled, targetAt, onDrop }: Options<T>) {
     setOver(latest.current.targetAt(item, document.elementFromPoint(x, y)))
   }, [])
 
-  const end = useCallback(() => {
+  /** What is carried is put back: the label goes, the cards look as before, the page stops scrolling by itself. */
+  const putBack = useCallback(() => {
     if (holdTimer.current !== null) window.clearTimeout(holdTimer.current)
     holdTimer.current = null
     if (frame.current !== null) window.cancelAnimationFrame(frame.current)
     frame.current = null
-    stopListening.current?.()
-    stopListening.current = null
     const was = dragging.current !== null
     pending.current = null
     dragging.current = null
@@ -112,6 +128,21 @@ export function useBedDrag<T>({ enabled, targetAt, onDrop }: Options<T>) {
     setCarried(null)
     setOver(null)
     return was
+  }, [])
+
+  /** The press is over: nothing is carried, and nothing more is listened to. */
+  const end = useCallback(() => {
+    stopListening.current?.()
+    stopListening.current = null
+    return putBack()
+  }, [putBack])
+
+  /** The click the browser makes of the press that has just ended opens nothing. */
+  const swallowNextClick = useCallback(() => {
+    swallowClick.current = true
+    window.setTimeout(() => {
+      swallowClick.current = false
+    }, 0)
   }, [])
 
   const begin = useCallback(
@@ -146,17 +177,11 @@ export function useBedDrag<T>({ enabled, targetAt, onDrop }: Options<T>) {
       const { x, y } = point.current
       target = latest.current.targetAt(item, document.elementFromPoint(x, y))
     }
-    const wasDragging = end()
-    if (wasDragging) {
-      swallowClick.current = true
-      window.setTimeout(() => {
-        swallowClick.current = false
-      }, 0)
-    }
+    if (end()) swallowNextClick()
     if (item !== null && target !== null) latest.current.onDrop(item, target)
-  }, [end])
+  }, [end, swallowNextClick])
 
-  // Leaving the board while holding something lets go of it, and of the window's listeners.
+  // Leaving the board while holding something lets go of it, and of every listener.
   useEffect(
     () => () => {
       end()
@@ -168,9 +193,16 @@ export function useBedDrag<T>({ enabled, targetAt, onDrop }: Options<T>) {
     if (!enabled && (pending.current || dragging.current)) end()
   }, [enabled, end])
 
-  /** Listeners on the whole window while a press lasts, so the pointer may leave the card it started on. */
+  /**
+   * Listeners while a press lasts. A mouse is followed over the whole window, so it may leave the card it started on. A
+   * finger is followed on the very element it touched, where the browser keeps sending its moves even if that card is
+   * redrawn away (the board read again while the patient is held).
+   */
   const listen = useCallback(
-    (touch: boolean) => {
+    (touched: EventTarget | null) => {
+      const touch = touched !== null
+      // Put back with Escape while still pressed: the release that follows opens nothing either.
+      let putBackPressed = false
       const moveTo = (x: number, y: number) => {
         point.current = { x, y }
         const p = pending.current
@@ -194,8 +226,10 @@ export function useBedDrag<T>({ enabled, targetAt, onDrop }: Options<T>) {
         if (dragging.current !== null) e.preventDefault()
       }
       const onMouseUp = () => {
-        if (dragging.current !== null) letGo()
-        else end()
+        if (dragging.current !== null) return letGo()
+        const swallow = putBackPressed
+        end()
+        if (swallow) swallowNextClick()
       }
       const ours = (e: TouchEvent) => {
         const id = pending.current?.touch
@@ -205,25 +239,41 @@ export function useBedDrag<T>({ enabled, targetAt, onDrop }: Options<T>) {
       const onTouchMove = (e: TouchEvent) => {
         const t = ours(e)
         if (!t) return
-        // While a patient is carried the finger moves them, not the page.
-        if (dragging.current !== null && e.cancelable) e.preventDefault()
+        if (dragging.current === null) {
+          // The browser has already taken this touch for scrolling the page: nobody is picked up from it.
+          if (!e.cancelable) {
+            end()
+            return
+          }
+        } else if (e.cancelable) {
+          // While a patient is carried the finger moves them, not the page.
+          e.preventDefault()
+        }
         moveTo(t.clientX, t.clientY)
       }
       const onTouchEnd = (e: TouchEvent) => {
+        if (!ours(e) && !putBackPressed) return
         const t = ours(e)
-        if (!t) return
-        if (dragging.current !== null) {
+        if (dragging.current !== null || putBackPressed) {
           // No tap is made of the finger lifting: the case under it does not open.
           if (e.cancelable) e.preventDefault()
-          point.current = { x: t.clientX, y: t.clientY }
-          letGo()
-        } else end()
+          if (dragging.current !== null && t) {
+            point.current = { x: t.clientX, y: t.clientY }
+            return letGo()
+          }
+        }
+        end()
       }
       const onTouchCancel = () => end()
+      // The page scrolled while a finger was still resting: it is a scroll, not a press to pick up.
+      const onScroll = () => {
+        if (dragging.current === null && pending.current) end()
+      }
       const onKey = (e: KeyboardEvent) => {
         if (e.key === 'Escape' && dragging.current !== null) {
           e.preventDefault()
-          end()
+          putBack()
+          putBackPressed = true
         }
       }
       // A long press on a phone would otherwise open the browser's own menu or start selecting words.
@@ -233,10 +283,12 @@ export function useBedDrag<T>({ enabled, targetAt, onDrop }: Options<T>) {
       const onBlur = () => end()
 
       const passive = { passive: false } as AddEventListenerOptions
-      if (touch) {
-        window.addEventListener('touchmove', onTouchMove, passive)
-        window.addEventListener('touchend', onTouchEnd, passive)
-        window.addEventListener('touchcancel', onTouchCancel)
+      const quiet = { passive: true } as AddEventListenerOptions
+      if (touched) {
+        touched.addEventListener('touchmove', onTouchMove as EventListener, passive)
+        touched.addEventListener('touchend', onTouchEnd as EventListener, passive)
+        touched.addEventListener('touchcancel', onTouchCancel)
+        window.addEventListener('scroll', onScroll, quiet)
       } else {
         window.addEventListener('mousemove', onMouseMove)
         window.addEventListener('mouseup', onMouseUp)
@@ -245,36 +297,40 @@ export function useBedDrag<T>({ enabled, targetAt, onDrop }: Options<T>) {
       window.addEventListener('contextmenu', onMenu)
       window.addEventListener('blur', onBlur)
       stopListening.current = () => {
-        window.removeEventListener('touchmove', onTouchMove, passive)
-        window.removeEventListener('touchend', onTouchEnd, passive)
-        window.removeEventListener('touchcancel', onTouchCancel)
-        window.removeEventListener('mousemove', onMouseMove)
-        window.removeEventListener('mouseup', onMouseUp)
+        if (touched) {
+          touched.removeEventListener('touchmove', onTouchMove as EventListener, passive)
+          touched.removeEventListener('touchend', onTouchEnd as EventListener, passive)
+          touched.removeEventListener('touchcancel', onTouchCancel)
+          window.removeEventListener('scroll', onScroll, quiet)
+        } else {
+          window.removeEventListener('mousemove', onMouseMove)
+          window.removeEventListener('mouseup', onMouseUp)
+        }
         window.removeEventListener('keydown', onKey)
         window.removeEventListener('contextmenu', onMenu)
         window.removeEventListener('blur', onBlur)
       }
     },
-    [aim, begin, end, letGo, place],
+    [aim, begin, end, letGo, place, putBack, swallowNextClick],
   )
 
   /** What a card that can be picked up is given: the start of a press by mouse and by finger. */
   const handle = useCallback(
     (item: T) => ({
       onMouseDown: (e: ReactMouseEvent) => {
-        if (!latest.current.enabled || e.button !== 0 || pending.current || dragging.current !== null) return
+        if (!latest.current.enabled || e.button !== 0 || pending.current || dragging.current !== null || stopListening.current) return
         // A touch screen also sends a mouse press after a tap; the touch has already been dealt with.
         if (swallowClick.current) return
         point.current = { x: e.clientX, y: e.clientY }
         pending.current = { item, start: { x: e.clientX, y: e.clientY }, touch: null }
-        listen(false)
+        listen(null)
       },
       onTouchStart: (e: ReactTouchEvent) => {
-        if (!latest.current.enabled || e.touches.length !== 1 || pending.current || dragging.current !== null) return
+        if (!latest.current.enabled || e.touches.length !== 1 || pending.current || dragging.current !== null || stopListening.current) return
         const t = e.touches[0]
         point.current = { x: t.clientX, y: t.clientY }
         pending.current = { item, start: { x: t.clientX, y: t.clientY }, touch: t.identifier }
-        listen(true)
+        listen(e.target)
         holdTimer.current = window.setTimeout(() => {
           holdTimer.current = null
           const p = pending.current
@@ -300,5 +356,5 @@ export function useBedDrag<T>({ enabled, targetAt, onDrop }: Options<T>) {
     swallowClick.current = false
   }, [])
 
-  return { carried, over, byTouch, handle, ghostRef, onClickCapture }
+  return { carried, over, byTouch, handle, boardRef, ghostRef, onClickCapture }
 }

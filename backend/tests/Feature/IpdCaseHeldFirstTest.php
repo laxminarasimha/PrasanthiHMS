@@ -323,6 +323,10 @@ class IpdCaseHeldFirstTest extends TestCase
         $this->heldFirst([$first, $second], fn () => $this->postJson("/api/ipd/admissions/{$second}/swap-bed", ['with' => $first, 'bed_from' => $icu->id, 'with_bed_from' => $spare->id]))->assertOk();
         $this->assertSame([$icu->id, $spare->id], [Admission::find($first)->bed_id, Admission::find($second)->bed_id]);
         $this->assertEquals([1600, 6000], [Admission::find($first)->total, Admission::find($second)->total]);
+
+        // Dropped the other way round (the lower number dragged), the lower number is still held first.
+        $this->heldFirst([$first, $second], fn () => $this->postJson("/api/ipd/admissions/{$first}/swap-bed", ['with' => $second, 'bed_from' => $icu->id, 'with_bed_from' => $spare->id]))->assertOk();
+        $this->assertSame([$spare->id, $icu->id], [Admission::find($first)->bed_id, Admission::find($second)->bed_id]);
     }
 
     public function test_the_daily_bed_charge_holds_the_case_before_it_reads_its_settings(): void

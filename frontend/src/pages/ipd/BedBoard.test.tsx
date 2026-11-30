@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AskHost } from '../../components/AskHost'
 import type { Admission, Bed } from '../../types'
@@ -40,13 +40,16 @@ const MOHAN = admission(13, 'Sample Mohan', null)
 const onOpen = vi.fn()
 const onAdmit = vi.fn()
 const onChanged = vi.fn()
-const board = (over: { canMove?: boolean; noBed?: Admission[] } = {}) =>
-  render(
-    <>
-      <BedBoard beds={BEDS} cases={CASES} noBed={over.noBed ?? []} canMove={over.canMove ?? true} onOpen={onOpen} onAdmit={onAdmit} onChanged={onChanged} />
-      <AskHost />
-    </>,
-  )
+type Drawn = { canMove?: boolean; noBed?: Admission[]; beds?: Bed[] }
+const drawn = (over: Drawn = {}) => (
+  <>
+    <BedBoard beds={over.beds ?? BEDS} cases={CASES} noBed={over.noBed ?? []} canMove={over.canMove ?? true} onOpen={onOpen} onAdmit={onAdmit} onChanged={onChanged} />
+    <AskHost />
+  </>
+)
+const board = (over: Drawn = {}) => render(drawn(over))
+/** One turn of the browser's task queue: the click that follows a drag has been and gone. */
+const tick = () => new Promise((r) => setTimeout(r, 0))
 
 const card = (name: RegExp) => screen.getByRole('button', { name })
 /** What the browser finds under the pointer: the board asks it with document.elementFromPoint, which jsdom lacks. */
@@ -141,22 +144,58 @@ describe('changing beds on the bed board', () => {
     expect(onAdmit).toHaveBeenCalledWith('2')
   })
 
-  it('puts the patient back on Escape, or when let go anywhere but a bed they may go to', async () => {
+  it('puts the patient back on Escape, and the release that follows opens nothing', async () => {
     board()
     const ravi = card(/Sample Ravi/)
     fireEvent.mouseDown(ravi, { button: 0, clientX: 100, clientY: 300 })
     under = card(/Free/)
     fireEvent.mouseMove(window, { clientX: 300, clientY: 320 })
+    expect(ravi.className).toContain('carried')
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(ravi.className).not.toContain('carried')
-    fireEvent.mouseUp(window, { clientX: 300, clientY: 320 })
+    expect(document.querySelector('.bed-ghost')).toBeNull()
+    // The button is let go over the patient's own card: the browser's click on it does not open the case.
+    fireEvent.mouseUp(window, { clientX: 100, clientY: 300 })
+    fireEvent.click(ravi)
+    expect(onOpen).not.toHaveBeenCalled()
+    await tick()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    // The next click opens it as usual.
+    fireEvent.click(ravi)
+    expect(onOpen).toHaveBeenCalledWith(11)
+  })
 
-    // Let go over their own bed, or over the ward's heading: nothing is asked.
-    mouseDrag(ravi, ravi)
-    mouseDrag(ravi, screen.getByText('General Ward', { selector: 'h3 *, h3' }))
-    await new Promise((r) => setTimeout(r, 0))
+  it('asks nothing when the patient is let go over their own bed, or anywhere but a bed', async () => {
+    board()
+    const ravi = card(/Sample Ravi/)
+    const heading = document.querySelector('.bed-board h3') as Element
+    for (const spot of [ravi, heading]) {
+      fireEvent.mouseDown(ravi, { button: 0, clientX: 100, clientY: 300 })
+      under = spot
+      fireEvent.mouseMove(window, { clientX: 300, clientY: 320 })
+      expect(ravi.className).toContain('carried')
+      fireEvent.mouseUp(window, { clientX: 300, clientY: 320 })
+      await tick()
+    }
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(put).not.toHaveBeenCalled()
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('lights up the new bed once the board, read again, shows the patient in it', async () => {
+    put.mockResolvedValue({ data: {} })
+    const view = board()
+    mouseDrag(card(/Sample Ravi/), card(/Free/))
+    fireEvent.click(await screen.findByRole('button', { name: 'Move to Bed 2' }))
+    await waitFor(() => expect(onChanged).toHaveBeenCalled())
+    // Saved, but not read again yet: the bed he is leaving does not light up.
+    expect(card(/Sample Ravi/).className).not.toContain('just-moved')
+    // Read again: Ravi is in bed 2, which lights up; bed 1 is free.
+    view.rerender(drawn({ beds: [bed(1, 'General Ward', '1', 800, null), bed(2, 'General Ward', '2', 800, stay(11, 'Sample Ravi')), BEDS[2]] }))
+    const ravi = card(/Sample Ravi/)
+    expect(ravi.className).toContain('just-moved')
+    expect(ravi.textContent).toContain('Bed 2')
+    expect(card(/Bed 1Free/).className).not.toContain('just-moved')
   })
 
   it('shows the server’s reason when the move is refused, and reads the board again', async () => {
@@ -168,7 +207,7 @@ describe('changing beds on the bed board', () => {
     expect(screen.getByText('This patient was moved to another bed on another screen a moment ago. Look at the beds again.')).toBeTruthy()
     // The board is read again at once, behind the message, and says nothing was done.
     expect(onChanged).toHaveBeenCalled()
-    expect(screen.getByRole('status').textContent).toMatch(/^To change a bed/)
+    expect(screen.getByRole('status').textContent).toBe('')
     fireEvent.click(screen.getByRole('button', { name: 'OK' }))
     await waitFor(() => expect(screen.queryByText('The bed was not changed')).toBeNull())
   })
@@ -212,9 +251,10 @@ describe('changing beds on a touch screen', () => {
     expect(ravi.className).toContain('carried')
 
     under = card(/Free/)
-    fireEvent.touchMove(window, { touches: [touch(300, 320)], changedTouches: [touch(300, 320)] })
+    // A finger's moves go to the element it first touched, wherever it goes.
+    fireEvent.touchMove(ravi, { touches: [touch(300, 320)], changedTouches: [touch(300, 320)] })
     expect(card(/Free/).className).toContain('drop-here')
-    fireEvent.touchEnd(window, { touches: [], changedTouches: [touch(300, 320)] })
+    fireEvent.touchEnd(ravi, { touches: [], changedTouches: [touch(300, 320)] })
     vi.useRealTimers()
 
     expect(await screen.findByText('Move Sample Ravi to General Ward · Bed 2?')).toBeTruthy()
@@ -228,21 +268,91 @@ describe('changing beds on a touch screen', () => {
     const ravi = card(/Sample Ravi/)
     // A swipe: the finger moves before the hold is over.
     fireEvent.touchStart(ravi, { touches: [touch(100, 300)], changedTouches: [touch(100, 300)] })
-    fireEvent.touchMove(window, { touches: [touch(100, 260)], changedTouches: [touch(100, 260)] })
+    fireEvent.touchMove(ravi, { touches: [touch(100, 260)], changedTouches: [touch(100, 260)] })
     act(() => {
       vi.advanceTimersByTime(HOLD_MS)
     })
     expect(ravi.className).not.toContain('carried')
-    fireEvent.touchEnd(window, { touches: [], changedTouches: [touch(100, 260)] })
+    fireEvent.touchEnd(ravi, { touches: [], changedTouches: [touch(100, 260)] })
 
     // A tap: lifted before the hold is over.
     fireEvent.touchStart(ravi, { touches: [touch(100, 300)], changedTouches: [touch(100, 300)] })
-    fireEvent.touchEnd(window, { touches: [], changedTouches: [touch(100, 300)] })
+    fireEvent.touchEnd(ravi, { touches: [], changedTouches: [touch(100, 300)] })
     act(() => {
       vi.advanceTimersByTime(HOLD_MS)
     })
     expect(ravi.className).not.toContain('carried')
     fireEvent.click(ravi)
     expect(onOpen).toHaveBeenCalledWith(11)
+  })
+
+  it('picks nobody up from a press the phone has already taken for scrolling', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    board()
+    const ravi = card(/Sample Ravi/)
+    // A small straight slip that the browser took for a scroll: its moves can no longer be held back.
+    fireEvent.touchStart(ravi, { touches: [touch(100, 300)], changedTouches: [touch(100, 300)] })
+    fireEvent.touchMove(ravi, { cancelable: false, touches: [touch(100, 309)], changedTouches: [touch(100, 309)] })
+    act(() => {
+      vi.advanceTimersByTime(HOLD_MS)
+    })
+    expect(ravi.className).not.toContain('carried')
+    fireEvent.touchEnd(ravi, { touches: [], changedTouches: [touch(100, 309)] })
+
+    // The page scrolling under a resting finger is a scroll too.
+    fireEvent.touchStart(ravi, { touches: [touch(100, 300)], changedTouches: [touch(100, 300)] })
+    fireEvent.scroll(window)
+    act(() => {
+      vi.advanceTimersByTime(HOLD_MS)
+    })
+    expect(ravi.className).not.toContain('carried')
+    fireEvent.touchEnd(ravi, { touches: [], changedTouches: [touch(100, 300)] })
+  })
+
+  it('holds the page still under a carried patient wherever the finger goes on the board, and only then', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    board()
+    const ravi = card(/Sample Ravi/)
+    const moveOn = (el: Element) => {
+      const e = createEvent.touchMove(el, { touches: [touch(300, 320)], changedTouches: [touch(300, 320)] })
+      fireEvent(el, e)
+      return e.defaultPrevented
+    }
+    // The board listens before any press, so an older phone's browser lets the drag hold the page.
+    expect(moveOn(card(/Free/))).toBe(false)
+    fireEvent.touchStart(ravi, { touches: [touch(100, 300)], changedTouches: [touch(100, 300)] })
+    act(() => {
+      vi.advanceTimersByTime(HOLD_MS)
+    })
+    expect(moveOn(card(/Free/))).toBe(true)
+    fireEvent.touchEnd(ravi, { touches: [], changedTouches: [touch(100, 300)] })
+    vi.useRealTimers()
+    expect(moveOn(card(/Free/))).toBe(false)
+  })
+
+  it('lets go cleanly when the card under the finger is redrawn away mid-drag', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const view = board({ noBed: [MOHAN] })
+    const mohan = card(/Sample Mohan/)
+    fireEvent.touchStart(mohan, { touches: [touch(100, 500)], changedTouches: [touch(100, 500)] })
+    act(() => {
+      vi.advanceTimersByTime(HOLD_MS)
+    })
+    expect(mohan.className).toContain('carried')
+    // The board is read again while he is held: another screen has given him bed 2, so his waiting card goes.
+    view.rerender(drawn({ beds: [BEDS[0], bed(2, 'General Ward', '2', 800, stay(13, 'Sample Mohan')), BEDS[2]] }))
+    expect(mohan.isConnected).toBe(false)
+    // The finger lifts: the browser still tells the card it touched, and the drag ends.
+    fireEvent.touchEnd(mohan, { touches: [], changedTouches: [touch(120, 300)] })
+    expect(document.body.classList.contains('bed-dragging')).toBe(false)
+    expect(document.querySelector('.bed-ghost')).toBeNull()
+    // Someone else can be picked up next.
+    const ravi = card(/Sample Ravi/)
+    fireEvent.touchStart(ravi, { touches: [touch(100, 300)], changedTouches: [touch(100, 300)] })
+    act(() => {
+      vi.advanceTimersByTime(HOLD_MS)
+    })
+    expect(ravi.className).toContain('carried')
+    fireEvent.touchEnd(ravi, { touches: [], changedTouches: [touch(100, 300)] })
   })
 })

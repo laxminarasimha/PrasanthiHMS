@@ -49,7 +49,7 @@ describe('what is asked before a bed changes', () => {
     const q = moveQuestion(carried(), bed(6, 'ICU', '2', 3000))
     expect(q.title).toBe('Move Sample Ravi to ICU · Bed 2?')
     expect(q.sub).toBe('IP00011 · now in General Ward · Bed 1')
-    expect(q.body).toBe('General Ward · Bed 1 becomes free.\nICU · Bed 2 is ₹3,000 a day; General Ward · Bed 1 is ₹800.')
+    expect(q.body).toBe('General Ward · Bed 1 becomes free.\nThe new bed is ₹3,000 a day instead of ₹800.')
     expect(q.yes).toBe('Move to Bed 2')
     // The same rate is not mentioned.
     expect(moveQuestion(carried(), general2).body).toBe('General Ward · Bed 1 becomes free.')
@@ -57,21 +57,37 @@ describe('what is asked before a bed changes', () => {
 
   it('charges a day-care stay at the day-care rate where the bed has one', () => {
     const day = moveQuestion(carried({ dayCare: true, bed: bed(1, 'General Ward', '1', 2000, ravi, { day_care_charge: 800 }) }), bed(7, 'General Ward', '4', 2000, null, { day_care_charge: 500 }))
-    expect(day.body).toContain('General Ward · Bed 4 is ₹500 a day; General Ward · Bed 1 is ₹800.')
+    expect(day.body).toContain('The new bed is ₹500 a day (day care) instead of ₹800.')
   })
 
   it('gives a first bed its rate', () => {
     const q = moveQuestion(carried({ bed: null }), general2)
     expect(q.sub).toBe('IP00011 · no bed assigned yet')
-    expect(q.body).toBe('General Ward · Bed 2 is ₹800 a day.')
+    expect(q.body).toBe('The new bed is ₹800 a day.')
   })
 
   it('says where each of the two patients goes in a swap', () => {
     const q = swapQuestion({ ...carried(), bed: general1 }, icu)
     expect(q.title).toBe('Swap the beds of Sample Ravi and Sample Sita?')
     expect(q.sub).toBe('IP00011 · IP00012')
-    expect(q.body).toBe('Sample Ravi moves to ICU · Bed 1.\nSample Sita moves to General Ward · Bed 1.\nICU · Bed 1 is ₹3,000 a day; General Ward · Bed 1 is ₹800.')
+    expect(q.body).toBe(
+      'Sample Ravi moves to ICU · Bed 1.\nSample Sita moves to General Ward · Bed 1.\nSample Ravi’s new bed is ₹3,000 a day instead of ₹800.\nSample Sita’s new bed is ₹800 a day instead of ₹3,000.',
+    )
     expect(q.yes).toBe('Swap beds')
+  })
+
+  it('gives each patient in a swap their own rate, a day-care stay at the day-care rate', () => {
+    const ward = bed(1, 'General Ward', '1', 2000, ravi, { day_care_charge: 800 })
+    const icuDay = bed(3, 'ICU', '1', 3000, sita, { day_care_charge: 1500 })
+    // Ravi is the day-care stay: the ICU's day-care rate is his; Sita pays the ward's full rate.
+    expect(swapQuestion({ ...carried({ dayCare: true }), bed: ward }, icuDay).body).toContain('Sample Ravi’s new bed is ₹1,500 a day (day care) instead of ₹800.\nSample Sita’s new bed is ₹2,000 a day instead of ₹3,000.')
+    // Sita is the day-care stay instead.
+    expect(swapQuestion({ ...carried(), bed: ward }, icuDay, true).body).toContain('Sample Ravi’s new bed is ₹3,000 a day instead of ₹2,000.\nSample Sita’s new bed is ₹800 a day (day care) instead of ₹1,500.')
+    // Same daily rate, different day-care rates: only the day-care stay's rate changes, and only that is said.
+    const twin = bed(2, 'General Ward', '2', 2000, sita, { day_care_charge: 500 })
+    const body = swapQuestion({ ...carried({ dayCare: true }), bed: ward }, twin).body
+    expect(body).toContain('Sample Ravi’s new bed is ₹500 a day (day care) instead of ₹800.')
+    expect(body).not.toContain('Sample Sita’s new bed')
   })
 
   it('says what happened, and what letting go here would do', () => {
@@ -80,6 +96,8 @@ describe('what is asked before a bed changes', () => {
     expect(overWords('move', general2)).toBe('Move to General Ward · Bed 2')
     expect(overWords('swap', icu)).toBe('Swap with Sample Sita')
     expect(overWords(null, null)).toBe('Drop on a free bed, or on a patient to swap')
+    // A patient with no bed has none to give in a swap.
+    expect(overWords(null, null, false)).toBe('Drop on a free bed')
   })
 })
 

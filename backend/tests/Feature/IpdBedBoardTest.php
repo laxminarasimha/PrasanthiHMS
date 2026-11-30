@@ -107,6 +107,40 @@ class IpdBedBoardTest extends TestCase
         $this->assertSame($this->general1->id, $this->bedOf($case['id']));
     }
 
+    public function test_a_board_read_before_a_discharge_cannot_put_a_bed_on_the_closed_case(): void
+    {
+        $case = $this->admit($this->general1);
+        $url = "/api/ipd/admissions/{$case['id']}";
+        $this->travel(1)->hours();
+        // Discharged on the case page; a board read before still shows the patient in bed 1, and they are dropped in the ICU.
+        $this->postJson("{$url}/discharge", ['status' => 'discharged', 'discharged_at' => now()->format('Y-m-d H:i')])->assertOk();
+        $history = $this->history($case['id']);
+
+        $this->putJson($url, ['bed_id' => $this->icu->id, 'bed_from' => $this->general1->id])
+            ->assertStatus(422)->assertJsonPath('errors.bed_id.0', 'This case has just been closed. Reopen it to change the bed.');
+        $this->assertSame($this->general1->id, $this->bedOf($case['id']));
+        $this->assertSame($history, $this->history($case['id']));
+        $this->assertNull(collect($this->getJson('/api/ipd/beds')->json())->firstWhere('id', $this->icu->id)['current_admission']);
+
+        // Nor is a patient discharged while still waiting for a bed given one.
+        $waiting = $this->admit(null);
+        $this->postJson("/api/ipd/admissions/{$waiting['id']}/discharge", ['status' => 'discharged', 'discharged_at' => now()->format('Y-m-d H:i')])->assertOk();
+        $this->putJson("/api/ipd/admissions/{$waiting['id']}", ['bed_id' => $this->icu->id, 'bed_from' => null])->assertStatus(422)->assertJsonValidationErrors('bed_id');
+        $this->assertNull($this->bedOf($waiting['id']));
+        $this->assertSame([], $this->history($waiting['id']));
+    }
+
+    public function test_a_drop_on_a_bed_switched_off_since_the_board_was_read_says_so_plainly(): void
+    {
+        $case = $this->admit($this->general1);
+        // A free bed may be switched off in Setup while a board still shows it free.
+        $this->general2->update(['is_active' => false]);
+
+        $this->putJson("/api/ipd/admissions/{$case['id']}", ['bed_id' => $this->general2->id, 'bed_from' => $this->general1->id])
+            ->assertStatus(422)->assertJsonPath('errors.bed_id.0', 'That bed has been switched off in Setup, so no one can be moved into it. Look at the beds again.');
+        $this->assertSame($this->general1->id, $this->bedOf($case['id']));
+    }
+
     public function test_two_patients_swap_beds_in_one_step(): void
     {
         $ravi = $this->admit($this->general1);
@@ -152,6 +186,24 @@ class IpdBedBoardTest extends TestCase
         $this->postJson("/api/ipd/admissions/{$sita['id']}/discharge", ['status' => 'discharged', 'discharged_at' => now()->format('Y-m-d H:i')])->assertOk();
         $swap(['with_bed_from' => $this->general2->id])->assertStatus(422)->assertJsonPath('errors.with.0', "IPD {$sita['ipd_no']} has just been closed. Look at the beds again.");
         $this->assertSame($this->general1->id, $this->bedOf($ravi['id']));
+        $this->assertSame(0, AuditLog::where('action', 'ipd.bed_swapped')->count());
+    }
+
+    public function test_a_swap_is_refused_when_the_patient_dragged_was_moved_or_has_left(): void
+    {
+        $ravi = $this->admit($this->general1);
+        $sita = $this->admit($this->icu);
+        $swap = fn (int $from) => $this->postJson("/api/ipd/admissions/{$ravi['id']}/swap-bed", ['with' => $sita['id'], 'bed_from' => $from, 'with_bed_from' => $this->icu->id]);
+
+        // Ravi, the one dragged, was moved on his case page after the board was read.
+        $this->putJson("/api/ipd/admissions/{$ravi['id']}", ['bed_id' => $this->general2->id])->assertOk();
+        $swap($this->general1->id)->assertStatus(422)
+            ->assertJsonPath('errors.with.0', 'One of these patients was moved to another bed on another screen a moment ago. Look at the beds again.');
+
+        // Then he went home.
+        $this->postJson("/api/ipd/admissions/{$ravi['id']}/discharge", ['status' => 'discharged', 'discharged_at' => now()->format('Y-m-d H:i')])->assertOk();
+        $swap($this->general2->id)->assertStatus(422)->assertJsonPath('errors.with.0', "IPD {$ravi['ipd_no']} has just been closed. Look at the beds again.");
+        $this->assertSame($this->icu->id, $this->bedOf($sita['id']));
         $this->assertSame(0, AuditLog::where('action', 'ipd.bed_swapped')->count());
     }
 

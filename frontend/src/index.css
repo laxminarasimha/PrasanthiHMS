@@ -2285,12 +2285,17 @@ tr.asked > td:first-child { box-shadow: inset 4px 0 0 var(--brand); }
   .bed { min-height: 112px; padding: 10px; }
 }
 /* Changing beds by dragging a patient on the bed board (BedBoard.tsx, bedDrag.ts). Margins only: no flex gap, for old phones. */
-.bed-board-hint { margin: 0 0 12px; }
-.bed-board-hint.said { color: var(--ok); font-weight: 700; }
+/* The hint and the line saying what was just done share one cell, so the beds never move when one replaces the other. */
+.bed-board-note { display: grid; margin: 0 0 12px; }
+.bed-board-note > p { grid-area: 1 / 1; margin: 0; }
+.bed-board-note .unseen { visibility: hidden; }
+.bed-board-note .said { color: var(--ok); font-weight: 700; }
 .bed.movable { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 body.bed-dragging { -webkit-user-select: none; user-select: none; cursor: grabbing; }
 body.bed-dragging .bed { cursor: grabbing; }
-.bed-board.dragging .bed:hover { transform: none; box-shadow: none; }
+/* While carrying, a card under the pointer that is not the place to let go looks as it does at rest. */
+.bed-board.dragging .bed:not(.drop-here):hover { transform: none; box-shadow: none; border-top-color: var(--border); border-right-color: var(--border); border-bottom-color: var(--border); }
+.bed-board.dragging .bed.drop-here:hover { transform: none; }
 .bed-board .bed.carried { opacity: 0.4; }
 .bed-board .bed.can-drop { border-color: var(--brand); }
 .bed-board .bed.drop-here { border-style: solid; border-color: var(--brand); background: var(--brand-soft); box-shadow: 0 0 0 3px var(--ring); }

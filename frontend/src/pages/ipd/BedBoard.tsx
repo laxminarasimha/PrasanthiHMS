@@ -28,17 +28,24 @@ type Props = {
  * patient's bed by dragging them onto a free bed, or onto another patient to swap the two; the app asks first. A
  * click (a tap) still opens the case, or the admit form on a free bed.
  */
+/** A patient's new place after a change: their new bed lights up for a moment once the board shows them in it. */
+type NewPlace = { bedId: number; caseId: number }
+
+/** The hint over the board, for those who may change beds. */
+const HINT = 'To change a bed, drag the patient onto a free bed, or onto another patient to swap them. On a phone, press and hold the patient first.'
+
 export function BedBoard({ beds, cases, noBed, canMove, onOpen, onAdmit, onChanged }: Props) {
   const [sending, setSending] = useState(false)
-  // What the board says after a change, and the patients whose new beds light up for a moment.
+  // What the board says after a change, and where the patients went.
   const [said, setSaid] = useState<string | null>(null)
-  const [moved, setMoved] = useState<number[]>([])
+  const [moved, setMoved] = useState<NewPlace[]>([])
   const byId = useMemo(() => new Map(beds.map((b) => [String(b.id), b])), [beds])
   const wards = [...new Set(beds.map((b) => b.ward))]
 
+  // Long enough for a slow phone to read the board again: the light comes on only when the bed shows the patient.
   useEffect(() => {
     if (moved.length === 0) return
-    const t = window.setTimeout(() => setMoved([]), 3000)
+    const t = window.setTimeout(() => setMoved([]), 8000)
     return () => window.clearTimeout(t)
   }, [moved])
   useEffect(() => {
@@ -71,17 +78,21 @@ export function BedBoard({ beds, cases, noBed, canMove, onOpen, onAdmit, onChang
       if (!bed || !kind) return
       const other = bed.current_admission
       const swapping = kind === 'swap' && item.bed !== null && other
-      if (!(await ask(swapping && item.bed ? swapQuestion({ ...item, bed: item.bed }, bed) : moveQuestion(item, bed)))) return
+      const question = swapping && item.bed ? swapQuestion({ ...item, bed: item.bed }, bed, Boolean(other && cases.get(other.id)?.is_day_care)) : moveQuestion(item, bed)
+      if (!(await ask(question))) return
       setSending(true)
       setSaid(null)
       try {
         if (swapping && item.bed && other) {
           // Each bed as the board showed it: the server refuses if either patient has been moved since.
           await api.post(`/ipd/admissions/${item.caseId}/swap-bed`, { with: other.id, bed_from: item.bed.id, with_bed_from: bed.id })
-          setMoved([item.caseId, other.id])
+          setMoved([
+            { bedId: bed.id, caseId: item.caseId },
+            { bedId: item.bed.id, caseId: other.id },
+          ])
         } else {
           await api.put(`/ipd/admissions/${item.caseId}`, { bed_id: bed.id, bed_from: item.bed ? item.bed.id : null })
-          setMoved([item.caseId])
+          setMoved([{ bedId: bed.id, caseId: item.caseId }])
         }
         setSaid(movedWords(kind, item, bed))
       } catch (err) {
@@ -94,10 +105,10 @@ export function BedBoard({ beds, cases, noBed, canMove, onOpen, onAdmit, onChang
         onChanged()
       }
     },
-    [byId, onChanged],
+    [byId, cases, onChanged],
   )
 
-  const { carried, over, byTouch, handle, ghostRef, onClickCapture } = useBedDrag<Carried>({
+  const { carried, over, byTouch, handle, boardRef, ghostRef, onClickCapture } = useBedDrag<Carried>({
     enabled: canMove && !sending,
     targetAt,
     onDrop: (item, target) => void drop(item, target),
@@ -115,20 +126,26 @@ export function BedBoard({ beds, cases, noBed, canMove, onOpen, onAdmit, onChang
       else if (kind) parts.push(kind === 'move' ? 'can-drop' : 'can-swap')
       if (over === String(b.id)) parts.push('drop-here')
     }
-    if (b.current_admission && moved.includes(b.current_admission.id)) parts.push('just-moved')
+    const stay = b.current_admission
+    if (stay && moved.some((m) => m.bedId === b.id && m.caseId === stay.id)) parts.push('just-moved')
     return parts.join(' ')
   }
   const anyone = beds.some((b) => b.current_admission) || noBed.length > 0
 
   return (
     <>
-      {/* What was just done takes the hint's place for a few seconds, so the beds below do not jump down and back up. */}
-      {(said || (canMove && anyone)) && (
-        <p className={`small bed-board-hint${said ? ' said' : ' muted'}`} role="status">
-          {said ?? 'To change a bed, drag the patient onto a free bed, or onto another patient to swap them. On a phone, press and hold the patient first.'}
-        </p>
+      {/* What was just done shows over the hint, in the same place and height, so the beds below never jump. */}
+      {canMove && anyone && (
+        <div className="bed-board-note small">
+          <p className={said ? 'muted unseen' : 'muted'} aria-hidden={said ? true : undefined}>
+            {HINT}
+          </p>
+          <p className="said" role="status">
+            {said ?? ''}
+          </p>
+        </div>
       )}
-      <div className={`bed-board${carried ? ' dragging' : ''}`} onClickCapture={onClickCapture} aria-busy={sending || undefined}>
+      <div ref={boardRef} className={`bed-board${carried ? ' dragging' : ''}`} onClickCapture={onClickCapture} aria-busy={sending || undefined}>
         {wards.map((ward) => {
           const wardBeds = beds.filter((b) => b.ward === ward)
           const taken = wardBeds.filter((b) => b.current_admission).length
@@ -187,7 +204,7 @@ export function BedBoard({ beds, cases, noBed, canMove, onOpen, onAdmit, onChang
                 <button
                   key={c.id}
                   type="button"
-                  className={`bed taken${canMove ? ' movable' : ''}${carried && carried.caseId === c.id ? ' carried' : ''}${moved.includes(c.id) ? ' just-moved' : ''}`}
+                  className={`bed taken${canMove ? ' movable' : ''}${carried && carried.caseId === c.id ? ' carried' : ''}`}
                   onClick={() => onOpen(c.id)}
                   title={canMove ? `Open ${c.ipd_no}, or drag onto a free bed` : `Open ${c.ipd_no}`}
                   {...(canMove ? handle(carriedOf(c, null)) : {})}
@@ -214,7 +231,7 @@ export function BedBoard({ beds, cases, noBed, canMove, onOpen, onAdmit, onChang
         createPortal(
           <div ref={ghostRef} className={`bed-ghost${byTouch ? ' by-touch' : ''}${overKind ? ` will-${overKind}` : ''}`} aria-hidden="true">
             <strong>{carried.name}</strong>
-            <small>{overWords(overKind, overBed)}</small>
+            <small>{overWords(overKind, overBed, carried.bed !== null)}</small>
           </div>,
           document.body,
         )}
