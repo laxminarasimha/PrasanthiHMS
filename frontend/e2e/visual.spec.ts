@@ -251,8 +251,47 @@ test.describe('the patient’s window at the front desk', () => {
   })
 })
 
+test.describe('the top bar on a computer', () => {
+  test('folds the modules into one button, shows the open module’s pages, and keeps pinned modules one press away', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await open(page, '/front-desk', 'Sample Lakshmi Devi')
+    const bar = page.locator('.topbar')
+    // The open module's own pages are in the top bar; there is no second bar of tabs under it.
+    await expect(bar.getByRole('link', { name: 'Day list' })).toBeVisible()
+    await expect(bar.getByRole('link', { name: 'All bills' })).toBeVisible()
+    await expect(page.locator('.content .subnav')).toHaveCount(0)
+    // The other modules are behind the button that names this one.
+    const button = bar.getByRole('button', { name: /Front Desk/ })
+    await expect(bar.getByRole('link', { name: 'Pharmacy', exact: true })).toHaveCount(0)
+    await button.click()
+    const tiles = page.getByRole('menu', { name: 'Modules' })
+    await expect(tiles.getByRole('menuitem', { name: 'Pharmacy' })).toBeVisible()
+    await expect(tiles.getByRole('menuitem', { name: 'Doctor' })).toBeVisible()
+    expect(await cutOff(page)).toEqual([])
+    await expect(page).toHaveScreenshot('module-menu-1280.png')
+
+    // Pinned, a module stays on the bar for one press; the tile goes to its screen and the bar shows that module's pages.
+    await tiles.getByRole('button', { name: 'Keep Pharmacy on the top bar' }).click()
+    await page.keyboard.press('Escape')
+    await expect(tiles).toBeHidden()
+    await bar.getByRole('link', { name: 'Pharmacy', exact: true }).click()
+    await expect(bar.getByRole('button', { name: /Pharmacy/ })).toBeVisible()
+    await expect(bar.getByRole('button', { name: /^Inventory/ })).toBeVisible()
+    // To do stays in sight on every screen.
+    await expect(bar.getByRole('link', { name: /^To do/ })).toBeVisible()
+  })
+
+  test('on a phone nothing changes: the tabs stay under the bar and the foot bar leads everywhere', async ({ page }) => {
+    await page.setViewportSize({ width: 380, height: 760 })
+    await open(page, '/front-desk', 'Sample Lakshmi Devi')
+    await expect(page.locator('.content .subnav')).toHaveCount(1)
+    await expect(page.locator('.module-button')).toHaveCount(0)
+    await expect(page.locator('.bottom-bar')).toBeVisible()
+  })
+})
+
 test.describe('on laptops', () => {
-  for (const width of [1024, 1280, 1366, 1440]) {
+  for (const width of [1024, 1256, 1280, 1366, 1440]) {
     test(`at ${width}px nothing is cut off on the front desk, doctor, lab and inventory screens`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 })
       for (const [path, ready] of [

@@ -11,6 +11,10 @@ import { getsNotices, useOpenFromNotice } from '../notices'
 import { PatientSearch } from './PatientSearch'
 import { Icon } from './Icon'
 import { deskAsk } from '../deskAsk'
+import { ModuleMenu } from './ModuleMenu'
+import { TopSlot } from '../topSlot'
+import { usePins } from '../pins'
+import { usePhone } from '../phone'
 import { clearLoadTrouble, onLoadTrouble } from '../api'
 import { useAuth } from '../auth'
 import { keepPrintPrefsFresh } from '../printPaper'
@@ -42,6 +46,10 @@ export function Layout() {
   const { user, signOut } = useAuth()
   const todoCount = useTodoCount(user)
   const [open, setOpen] = useState(false)
+  // A computer's screen has the module button and the open module's pages in the top bar; a phone keeps its own bar at the foot.
+  const phone = usePhone()
+  const [slot, setSlot] = useState<HTMLElement | null>(null)
+  const [pins, setPins] = usePins(user?.id)
   const { pathname, search } = useLocation()
   const navigate = useNavigate()
   // Since when something this screen asked for has not arrived (and the screen does not say so itself), if anything.
@@ -107,6 +115,8 @@ export function Layout() {
   }, [pathname, user])
 
   if (!user) return null
+  const tabs = menuTabs(user)
+  const here = allowedTabs(user).find((t) => onTab(t, pathname))
   // An own-record login has two places: its own record and its own account. Any other address goes home.
   if (ownOnly && !pathname.startsWith('/workforce/me') && !pathname.startsWith('/account')) return <Navigate to={homeFor(user)} replace />
 
@@ -119,8 +129,33 @@ export function Layout() {
             Prasanthi <span>HMS</span>
           </span>
         </div>
+        {/* On a computer's screen: every module behind one button that names the open one, the few a person pinned
+            beside it, then the open module's own pages (drawn here by that module's row of tabs, topSlot.ts). */}
+        {!phone && (
+          <>
+            {tabs.length > 1 && <ModuleMenu tabs={tabs} current={here} todoCount={todoCount} pins={pins} onPins={setPins} />}
+            {tabs
+              .filter((t) => pins.includes(t.key) && t.key !== here?.key && t.key !== 'todo')
+              .map((t) => (
+                <NavLink key={t.key} to={t.to} className="top-pin" title={t.label} aria-label={t.label}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d={NAV_ICONS[t.key]} />
+                  </svg>
+                </NavLink>
+              ))}
+            <div className="top-pages" ref={setSlot} />
+            {/* What is waiting for this person stays in sight on every screen. */}
+            {tabs.some((t) => t.key === 'todo') && (
+              <NavLink to="/todo" className={`top-todo${here?.key === 'todo' ? ' active' : ''}`} title={todoCount > 0 ? `To do: ${todoCount} of your tasks are due today or late` : 'To do'} aria-label={todoCount > 0 ? `To do, ${todoCount} due` : 'To do'}>
+                <Icon name="tasks" size={18} />
+                {todoCount > 0 && <span className="nav-count">{todoCount}</span>}
+              </NavLink>
+            )}
+          </>
+        )}
         {/* On phones the menu is opened by "More" on the bar at the foot and covers the screen, so close it once a page is chosen. */}
         {/* Notes typed but not saved are asked about before any link acts, for every link at once (unsaved.ts). */}
+        {phone && (
         <nav
           onClick={() => setOpen(false)}
         >
@@ -162,6 +197,7 @@ export function Layout() {
             </button>
           </div>
         </nav>
+        )}
         {!ownOnly && <PatientSearch />}
         {/* Beside the search, for someone it does not find: add them, then an appointment or a bill.
             The window itself is the front desk's, so the button goes there, keeping its day and filters if already on it. */}
@@ -218,7 +254,9 @@ export function Layout() {
         {/* One broken screen shows a message in place; the menu stays, and going elsewhere starts afresh. */}
         <ErrorBoundary key={pathname}>
           <Suspense fallback={<ScreenComing />}>
-            <Outlet />
+            <TopSlot.Provider value={phone ? null : slot}>
+              <Outlet />
+            </TopSlot.Provider>
           </Suspense>
         </ErrorBoundary>
         {trouble !== null && (

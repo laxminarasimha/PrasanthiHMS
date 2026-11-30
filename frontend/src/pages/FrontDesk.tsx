@@ -19,7 +19,7 @@ import { dayIn, useKeptInAddress } from '../rangeInAddress'
 import { ask } from '../questions'
 import { PanelClose, SidePanel } from '../components/SidePanel'
 import { useListCards } from '../listCards'
-import { useScreen } from '../phone'
+import { usePhone } from '../phone'
 import { Icon } from '../components/Icon'
 import type { DeskAsk } from '../deskAsk'
 import { useFreshness } from '../freshness'
@@ -332,10 +332,8 @@ export function FrontDesk() {
   // The follow-ups or a patient's papers sit beside the list and take part of its width. Every other step, a bill and
   // its charges included, opens in a window over the list, which keeps its full width behind it.
   const beside = panel !== null && ['followups', 'attachments'].indexOf(panel.kind) >= 0
-  // On a wide screen the day and the small tools sit at the right end of the row of tabs above, which is empty there,
-  // so the card starts with the search and the statuses on one row and the list right under them.
-  const roomy = useScreen('(min-width: 1100px)')
-  const topTools = roomy && !beside
+  // A phone folds the small tools away with the filters; a computer's screen ends the bar's one row with them.
+  const phone = usePhone()
   const dayPicker = (
     <>
       <input type="date" className="date" value={date} onChange={(e) => setDate(e.target.value || today())} aria-label="Day" />
@@ -366,16 +364,7 @@ export function FrontDesk() {
 
   return (
     <>
-    <FrontDeskTabs
-      extra={
-        topTools ? (
-          <span className="toolbar minor">
-            {dayPicker}
-            {tools}
-          </span>
-        ) : undefined
-      }
-    />
+    <FrontDeskTabs />
     <div className="split">
       <section className="card">
         {/* Beside a panel the heading goes (the menu and the tabs above already say where this is) and the small tools
@@ -385,12 +374,11 @@ export function FrontDesk() {
         <h1 className="sr-only">Front Desk</h1>
         <div className={`desk-bar${beside ? ' desk-beside' : ''}`}>
           <div className="toolbar desk-head">
-            {!topTools && dayPicker}
+            {dayPicker}
             <button type="button" className={`btn ghost phone-only${folded ? '' : ' on'}`} onClick={() => setFolded(!folded)} aria-expanded={!folded}>
               Filters{filtersOn > 0 && <span className="count">{filtersOn}</span>}
             </button>
-            <input ref={filterBox} className={`search ${fold}`} type="search" placeholder="Patient name, mobile or ID" title="Narrows the day's list. Press / to come back to this box." value={query} onChange={(e) => setQuery(e.target.value)} />
-            {beside && <span className="toolbar minor desk-tools">{tools}</span>}
+            <input ref={filterBox} className={`search ${fold}`} type="search" placeholder="Name, mobile or ID" title="Narrows the day's list to a patient, by name, mobile or ID. Press / to come back to this box." value={query} onChange={(e) => setQuery(e.target.value)} />
           </div>
           <div className="desk-filters">
             <div className={`tabs flush ${fold}`} role="group" aria-label="Status of the visit">
@@ -410,8 +398,10 @@ export function FrontDesk() {
               </button>
             )}
           </div>
+          {/* The small tools end the same row on a computer's screen; on a phone they fold away with the filters. */}
+          {!phone && <span className="toolbar minor desk-tools">{tools}</span>}
         </div>
-        {!beside && !topTools && <div className={`toolbar minor ${fold}`}>{tools}</div>}
+        {phone && !beside && <div className={`toolbar minor ${fold}`}>{tools}</div>}
 
         {notice && <p className="notice">{notice}</p>}
 

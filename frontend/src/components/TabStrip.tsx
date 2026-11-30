@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { useTopSlot } from '../topSlot'
 
 /**
  * A section's row of tabs under the top bar (the doctor's, the lab's, the front desk's, setup's). When the row is
@@ -10,6 +12,8 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 export function TabStrip({ label, children, extra }: { label?: string; children: ReactNode; /** Small tools of the page, shown at the row's right end where a wide screen leaves it empty. */ extra?: ReactNode }) {
   const row = useRef<HTMLElement>(null)
   const [more, setMore] = useState({ before: false, after: false })
+  // On a computer's screen the row belongs in the top bar, beside the module's name (topSlot.ts).
+  const slot = useTopSlot()
   useLayoutEffect(() => {
     const el = row.current
     if (!el) return
@@ -28,7 +32,7 @@ export function TabStrip({ label, children, extra }: { label?: string; children:
       window.removeEventListener('resize', check)
       watch?.disconnect()
     }
-  }, [])
+  }, [slot])
   const move = (way: 1 | -1) => {
     const el = row.current
     if (!el) return
@@ -36,7 +40,7 @@ export function TabStrip({ label, children, extra }: { label?: string; children:
     if (typeof el.scrollBy === 'function') el.scrollBy({ left: by, behavior: 'smooth' })
     else el.scrollLeft += by
   }
-  return (
+  const strip = (
     <div className="subnav-strip no-print">
       <nav ref={row} className="subnav" aria-label={label}>
         {children}
@@ -54,4 +58,5 @@ export function TabStrip({ label, children, extra }: { label?: string; children:
       )}
     </div>
   )
+  return slot ? createPortal(strip, slot) : strip
 }

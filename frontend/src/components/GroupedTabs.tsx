@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { NavLink, useLocation } from 'react-router-dom'
+import { useTopSlot } from '../topSlot'
 
 /** One entry on the strip: its name and the pages under it, each as [address, name]. */
 export type TabGroup = [string, [string, string][]]
@@ -30,7 +32,9 @@ export function GroupedTabs({ label, groups, exact = [], lead }: { label: string
 
   const on = (to: string) => (exact.includes(to) ? pathname === to : pathname === to || pathname.startsWith(to + '/'))
 
-  return (
+  // On a computer's screen the strip belongs in the top bar, beside the module's name (topSlot.ts).
+  const slot = useTopSlot()
+  const strip = (
     <nav className="subnav grouped no-print" ref={bar} aria-label={label}>
       {lead}
       {groups.map(([group, links]) => {
@@ -66,4 +70,5 @@ export function GroupedTabs({ label, groups, exact = [], lead }: { label: string
       })}
     </nav>
   )
+  return slot ? createPortal(strip, slot) : strip
 }
