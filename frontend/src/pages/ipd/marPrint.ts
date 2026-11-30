@@ -1,5 +1,5 @@
 import { clock } from '../../format'
-import { initialsOf, type Mar, type MarCell, type MarDay, type MarDose, type MarOrder, type MarRow } from './marTypes'
+import { initialsOf, type Mar, type MarCell, type MarDay, type MarDose, type MarOrder, type MarWho } from './marTypes'
 
 /*
  * The medication administration record laid out for paper, from the server's medicine chart and nothing else: the
@@ -58,6 +58,73 @@ export type MarPrint = {
   notes: { n: number; text: string }[]
   /** Everyone who recorded an entry on the days printed. */
   key: { initials: string; name: string }[]
+}
+
+/**
+ * Someone who recorded an entry, as an initials key knows them: by staff number (null when the entry names nobody),
+ * and by name when the server sent one.
+ */
+export type Recorder = { id: number | null; name: string | null }
+
+/** Who recorded an entry, from what the server sent: the person, or only their staff number. */
+export const recorderOf = (who: MarWho | undefined, id: number | null = null): Recorder => (who ? { id: who.id, name: who.name } : { id, name: null })
+
+/** The one key a recorder is known by, on every sheet of the case sheet. */
+export const recorderKey = (r: Recorder) => (r.id === null ? 'none' : `u${r.id}`)
+
+/**
+ * The initials everyone who recorded on the sheets printed is known by, worked out once for the whole case sheet, so
+ * one person reads the same on the medicine record, the TPR sheet and the pain sheet. Two people with the same
+ * initials are told apart by staff number: the lower keeps them, the next is SN2, then SN3. Someone the server could
+ * not name is "?".
+ */
+export function initialsMap(people: Recorder[]): Map<string, string> {
+  const known = new Map<string, Recorder>()
+  for (const person of people) {
+    const key = recorderKey(person)
+    const was = known.get(key)
+    if (!was || (was.name === null && person.name !== null)) known.set(key, person)
+  }
+  const groups = new Map<string, string[]>()
+  known.forEach((person, key) => {
+    const initials = person.name === null ? '?' : initialsOf(person.name)
+    groups.set(initials, [...(groups.get(initials) ?? []), key])
+  })
+  const labels = new Map<string, string>()
+  groups.forEach((keys, initials) => {
+    const ordered = [...keys].sort((x, y) => (known.get(x)?.id ?? Infinity) - (known.get(y)?.id ?? Infinity))
+    ordered.forEach((key, i) => labels.set(key, i === 0 ? initials : `${initials}${i + 1}`))
+  })
+  return labels
+}
+
+/**
+ * One sheet's initials key: the people on that sheet, by the labels of the whole case sheet (or of this sheet alone),
+ * in the order of their initials.
+ */
+export function initialsKey(people: Recorder[], labels: Map<string, string>): { initials: string; name: string }[] {
+  const named = new Map<string, Recorder>()
+  for (const person of people) {
+    const key = recorderKey(person)
+    const was = named.get(key)
+    if (!was || (was.name === null && person.name !== null)) named.set(key, person)
+  }
+  const own = initialsMap([...named.values()])
+  return [...named.keys()]
+    .map((key) => ({ initials: labels.get(key) ?? own.get(key) ?? '?', name: named.get(key)?.name ?? 'Not known' }))
+    .sort((x, y) => x.initials.localeCompare(y.initials))
+}
+
+/** Everyone who recorded an entry on the medicine record's days. */
+export function marRecorders(mar: Pick<Mar, 'days'>): Recorder[] {
+  const people: Recorder[] = []
+  for (const day of mar.days)
+    for (const row of day.rows) {
+      for (const slot of Object.keys(row.cells)) for (const d of row.cells[slot].doses) people.push(recorderOf(d.giver, d.given_by))
+      if (row.stat) for (const d of row.stat.doses) people.push(recorderOf(d.giver, d.given_by))
+      for (const d of [...row.prn, ...row.other]) people.push(recorderOf(d.giver, d.given_by))
+    }
+  return people
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -147,8 +214,12 @@ function orderLine(o: MarOrder, days: MarDay[]): MarOrderLine {
   }
 }
 
-/** The medicine record laid out for paper. `mar` is already kept to the days to print. */
-export function marPrint(mar: Mar): MarPrint {
+/**
+ * The medicine record laid out for paper. `mar` is already kept to the days to print. `labels` are the initials of
+ * the whole case sheet (initialsMap), so one person reads the same on every sheet; left out, the record works out its
+ * own, telling apart only those on it.
+ */
+export function marPrint(mar: Mar, labels?: Map<string, string>): MarPrint {
   const days = [...mar.days].sort((x, y) => x.date.localeCompare(y.date)).filter((day) => day.rows.length > 0)
   const orders = new Map<number, MarOrder>()
   for (const o of mar.orders) orders.set(o.id, o)
@@ -159,37 +230,12 @@ export function marPrint(mar: Mar): MarPrint {
   const columns = [...times].sort()
 
   // Initials, told apart when two people share them: the lower staff number keeps them, the next is SN2, then SN3.
-  const people = new Map<string, { id: number | null; name: string | null }>()
-  const whoOf = (d: MarDose) => {
-    const id = d.giver ? d.giver.id : d.given_by
-    return { key: id === null ? 'none' : `u${id}`, id, name: d.giver ? d.giver.name : null }
-  }
-  const entries = (row: MarRow) => {
-    const all: MarDose[] = []
-    for (const slot of Object.keys(row.cells)) all.push(...row.cells[slot].doses)
-    if (row.stat) all.push(...row.stat.doses)
-    all.push(...row.prn, ...row.other)
-    return all
-  }
-  for (const day of days)
-    for (const row of day.rows)
-      for (const d of entries(row)) {
-        const who = whoOf(d)
-        if (!people.has(who.key)) people.set(who.key, { id: who.id, name: who.name })
-      }
-  const label = new Map<string, string>()
-  const groups = new Map<string, string[]>()
-  people.forEach((person, key) => {
-    const initials = person.name === null ? '?' : initialsOf(person.name)
-    groups.set(initials, [...(groups.get(initials) ?? []), key])
-  })
-  groups.forEach((keys, initials) => {
-    const ordered = [...keys].sort((x, y) => (people.get(x)?.id ?? Infinity) - (people.get(y)?.id ?? Infinity))
-    ordered.forEach((key, i) => label.set(key, i === 0 ? initials : `${initials}${i + 1}`))
-  })
-  const key = [...people.keys()]
-    .map((who) => ({ initials: label.get(who) ?? '?', name: people.get(who)?.name ?? 'Not known' }))
-    .sort((x, y) => x.initials.localeCompare(y.initials))
+  // Only those who recorded on the days printed are keyed, by the case sheet's own labels when it gave them.
+  const people = marRecorders({ days })
+  const own = initialsMap(people)
+  const label = labels ? new Map([...own.keys()].map((who): [string, string] => [who, labels.get(who) ?? own.get(who) ?? '?'])) : own
+  const key = initialsKey(people, label)
+  const whoOf = (d: MarDose) => recorderKey(recorderOf(d.giver, d.given_by))
 
   // Notes are numbered as they are first met, reading the log day by day, row by row, left to right. Entries that need
   // the same words share one note.
@@ -207,7 +253,7 @@ export function marPrint(mar: Mar): MarPrint {
     const where = lane === 'other' ? OTHER_NOTE : lane === 'box' && d.placed ? PLACED_NOTE : ''
     const text = [where, said ? sentence(said) : ''].filter(Boolean).join(' ')
     return {
-      initials: label.get(whoOf(d).key) ?? '?',
+      initials: label.get(whoOf(d)) ?? '?',
       omitted: d.status !== 'given',
       amount: d.dose_given ? d.dose_given.trim() || null : null,
       time: boxTime(d.given_at, rowDate),
@@ -219,6 +265,11 @@ export function marPrint(mar: Mar): MarPrint {
 
   const covered = (cell: MarCell, rowDate: string) => {
     const by = cell.covered_by
+    // Held off while a bottle of this order ran: said as a bottle, never as a dose given near the time.
+    if (cell.running) {
+      if (!by) return `${cell.slot} not asked: a bottle was still running.`
+      return `${cell.slot} not asked: the bottle started ${by.at.slice(0, 10) === rowDate ? clock(by.at) : shortAt(by.at)} was still running.`
+    }
     if (!by) return `${cell.slot} not asked: a dose was given close to it.`
     const when = by.at.slice(0, 10) === rowDate ? clock(by.at) : shortAt(by.at)
     const filed = by.slot && by.slot_on ? `filed under ${dayLabel(by.slot_on)} ${by.slot}` : 'not at a chart time'
