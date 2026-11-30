@@ -768,6 +768,11 @@ export type AdmissionNote = {
     temperature_f?: number | null
     spo2?: number | null
     pain?: number | null
+    /**
+     * The scale it was scored on; null for an older score. Shown with painWords(pain_scale, pain), as TprRow.pain is.
+     * Spelt out here (nursingTypes' PainScale), since this file imports nothing.
+     */
+    pain_scale?: 'nrs' | 'flacc' | null
   } | null
 }
 

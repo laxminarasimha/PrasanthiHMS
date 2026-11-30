@@ -245,12 +245,15 @@ final class NursingTimes
     }
 
     /**
-     * Whether this person may take this handover now: the one rule for the Taken button, its endpoint and the "to
-     * take" line, so they never disagree. A nursing note marked as a handover; a login that works on the ward (charts
-     * and does not approve IPD work, the nurses by default); never the note's own author; from TAKE_EARLY_MINUTES
-     * before the handover (or from its marking, if later) until takeUntil(). Not taken yet, or taken by this person and
-     * changed since, to say she read it again. Whether the stay is still admitted is the caller's to check. Read from
-     * the whole note (its fingerprint is compared).
+     * Whether this person may take this handover now: the rule for the Taken button and its endpoint, which the "to
+     * take" line also applies. A nursing note marked as a handover; a login that works on the ward (charts and does
+     * not approve IPD work, the nurses by default); never the note's own author; from TAKE_EARLY_MINUTES before the
+     * handover (or from its marking, if later) until takeUntil(); not taken yet, or taken by this person and changed
+     * since, to say she read it again. The To do "to take" line lists a note only when this is true and now is at or
+     * after handover_for: its rows start at the handover's time, while Taken shows from TAKE_EARLY_MINUTES before it,
+     * for a nurse who comes early. For a handover at another time or for a bed move, handover_for is the marking, so
+     * the two start together. Whether the stay is still admitted is the caller's to check. Read from the whole note
+     * (its fingerprint is compared).
      */
     public static function toTake(AdmissionNote $note, User $user, CarbonInterface $now, array $settings): bool
     {

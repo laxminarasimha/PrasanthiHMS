@@ -28,6 +28,13 @@ class AdmissionDose extends Model
     public const STATUSES = ['given', 'held', 'refused'];
 
     /**
+     * A bottle of an order with no set times recorded as running this long is asked about: "No end recorded since
+     * 28 Nov 10:30 AM (26 h): check it" on the Ward card and in To do, from running_since plus these hours (the untimed
+     * Ward item's check_from), so both turn at the same minute.
+     */
+    public const UNENDED_CHECK_HOURS = 24;
+
+    /**
      * @return array<string, string>
      */
     protected function casts(): array

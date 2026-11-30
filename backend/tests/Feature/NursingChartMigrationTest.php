@@ -21,14 +21,22 @@ use Tests\TestCase;
 
 /**
  * The nursing chart's one migration: what it adds, that it takes it all away again, that a run stopped halfway
- * finishes on a re-run, and that the screens of today still answer, with every key they have, on a database that has
- * not been given it yet (code uploaded before the sync). Made-up staff, patients and medicines throughout.
+ * finishes on a re-run, and that the screens of today still answer, with every key they had before the nursing chart,
+ * on a database that has not been given it yet (code uploaded before the sync). Those keys are frozen in a fixture
+ * (as the code at ad6d36e answered), so a part's new keys, or one it leaves out when it cannot be worked out, never
+ * read as lost: no part edits this file. On SQLite a column that is not there, named without its table, is read as a
+ * word where MySQL refuses it, so this test sees an unguarded read of a new column only when the read names its table
+ * or reads a new table: the guard (DoseSlots::safely()) is what keeps the live screens answering. Made-up staff,
+ * patients and medicines throughout.
  */
 class NursingChartMigrationTest extends TestCase
 {
     use RefreshDatabase;
 
     private const MIGRATION = 'migrations/2027_01_23_100001_nursing_chart_and_handover.php';
+
+    /** The keys of today's screens, as the code before the nursing chart answered them for this test's stay. */
+    private const TODAY = __DIR__.'/../Fixtures/nursing-chart-screens-ad6d36e.json';
 
     /** Every column it adds, by table. */
     private const COLUMNS = [
@@ -145,19 +153,22 @@ class NursingChartMigrationTest extends TestCase
             'booklet' => fn () => $this->getJson("/api/ipd/admissions/{$stay->id}/booklet"),
         ];
         Sanctum::actingAs($nurse);
-        $before = array_map(fn (callable $get) => $this->shape($get()->assertOk()->json()), $screens);
+        foreach ($screens as $get) {
+            $get()->assertOk();
+        }
+        /** @var array<string, list<string>> $today */
+        $today = json_decode((string) file_get_contents(self::TODAY), true, 512, JSON_THROW_ON_ERROR)['screens'];
+        $this->assertSame(array_keys($screens), array_keys($today));
 
         Exceptions::fake();
         $this->migration()->down();
 
-        // What the nursing chart added is all that may go: its columns, and a dose's new relations with what they hold.
-        $added = [...array_merge(...array_values(self::COLUMNS)), 'ender', 'intake', 'rates'];
+        // Every key each screen had before the nursing chart is still there; what the parts add may come or go.
         foreach ($screens as $name => $get) {
             $after = $this->shape($get()->assertOk()->json());
-            $kept = array_filter($before[$name], fn (string $path) => ! in_array(preg_replace('/^.*\./', '', $path), $added, true) && ! preg_match('/\.(ender|intake|rates)(\[\])?\./', $path));
-            $this->assertSame([], array_values(array_diff($kept, $after)), "{$name} lost a key");
+            $this->assertSame([], array_values(array_diff($today[$name], $after)), "{$name} lost a key");
         }
-        $this->assertSame(['open', 'vitals', 'orders', 'fluids', 'fluid_days', 'fluid_kinds', 'round_times', 'mar'], array_keys($this->getJson($chart)->json()));
+        $this->assertSame([], array_values(array_diff(['open', 'vitals', 'orders', 'fluids', 'fluid_days', 'fluid_kinds', 'round_times', 'mar'], array_keys($this->getJson($chart)->json()))));
         $this->assertNotNull($this->getJson($chart)->json('mar'));
 
         // A dose recorded on such a database is saved, and answered with the chart.

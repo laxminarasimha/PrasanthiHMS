@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import type { NoteFigures, PainScale } from './nursingTypes'
 import { FLACC, NRS_SCORES, NRS_WORDS, SCALE_NAMES, flaccTotal, painWords } from './painScales'
+
+/** True only when the two types are one and the same. */
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
 
 describe('the booklet’s pain scales', () => {
   it('has FLACC’s five items in the booklet’s order, each with its words for 0, 1 and 2', () => {
@@ -37,5 +41,16 @@ describe('the booklet’s pain scales', () => {
     expect(painWords('flacc', 7)).toBe('FLACC 7')
     // An older score, whose scale was not said, is only its number with the booklet's word: never called FLACC.
     expect(painWords(null, 4)).toBe('4 · Uncomfortable')
+  })
+
+  it('reads a nursing note’s pain on the scale it was scored on, as a TPR row’s', () => {
+    const figures: NoteFigures = { vital_id: 1, at: '2026-11-29 08:00', readable: true, pain: 7, pain_scale: 'flacc' }
+    expect(painWords(figures.pain_scale, figures.pain ?? 0)).toBe('FLACC 7')
+    // A note's figures from a server that does not send the scale: the number with the 0-10 words, as an older score.
+    const older: NoteFigures = { vital_id: 2, at: '2026-11-29 08:00', readable: true, pain: 7 }
+    expect(painWords(older.pain_scale, older.pain ?? 0)).toBe('7 · Strong')
+    // The note's scale is the chart's, spelt out where types.ts cannot import it.
+    const same: Same<NonNullable<NoteFigures['pain_scale']>, PainScale> = true
+    expect(same).toBe(true)
   })
 })

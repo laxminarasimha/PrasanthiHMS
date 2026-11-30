@@ -102,4 +102,36 @@ class AdmissionNote extends Model
             'fell_at' => $this->fell_at?->format('Y-m-d H:i'),
         ]));
     }
+
+    /**
+     * Whether a note says anything in words: its text, or any of its boxes filled in (spaces are not words). A nursing
+     * note saved only for the figures of its round says nothing of its own. The one meaning of "no words", for the
+     * note's save and for the round such a note charted.
+     *
+     * @param  array<array-key, mixed>|null  $details
+     */
+    public static function hasWords(?string $body, ?array $details): bool
+    {
+        return filled($body) || collect($details ?? [])->contains(fn ($value) => filled($value));
+    }
+
+    /**
+     * Which of these rounds a note with no words charted: such a round is not removed while that note links it, since
+     * the note would be left saying nothing at all. One query, whatever the number of rows; what counts as no words
+     * is decided here by hasWords(), never by a test of the boxes' JSON in the database.
+     *
+     * @param  iterable<int|null>  $vitalIds
+     * @return list<int>
+     */
+    public static function wordlessLinking(iterable $vitalIds): array
+    {
+        $ids = collect($vitalIds)->filter()->map(fn ($id) => (int) $id)->unique()->values();
+        if ($ids->isEmpty()) {
+            return [];
+        }
+
+        return self::query()->whereIn('admission_vital_id', $ids)->get(['admission_vital_id', 'body', 'details'])
+            ->reject(fn (self $note) => self::hasWords($note->body, is_array($note->details) ? $note->details : null))
+            ->map(fn (self $note) => (int) $note->admission_vital_id)->unique()->sort()->values()->all();
+    }
 }

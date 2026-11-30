@@ -170,6 +170,12 @@ export type WardUntimed = {
   about_next: string | null
   /** An infusion order with no set times whose bottle runs: since when. Present only while it runs. */
   running_since?: string | null
+  /**
+   * running_since + AdmissionDose::UNENDED_CHECK_HOURS: from then the line reads "No end recorded since 28 Nov 10:30 AM
+   * (26 h): check it", pressing, on the Ward card and in To do alike (moved by the clock at this time, as itemAt moves
+   * a medicine's). Present only while the bottle runs.
+   */
+  check_from?: string | null
 }
 
 export type WardBed = {

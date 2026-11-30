@@ -31,9 +31,11 @@ use ReflectionParameter;
 use Tests\TestCase;
 
 /**
- * What the nursing chart's groundwork gives every part before any is built: its addresses, each answering "Not built
- * yet" and none failing; what a removal from the chart records; the case's reopening time; the marks a note's save can
- * never touch; the rules written once; and the practice records cleared with the rest. Made-up staff, patients and
+ * What the nursing chart's groundwork gives every part before any is built: its addresses, each routed and none
+ * failing, whether its stub or its part answers it; what a removal from the chart records; the case's reopening time;
+ * the marks a note's save can never touch; the rules written once; and the practice records cleared with the rest.
+ * Nothing here is about a stub's own answer, so no part edits this file when it fills its controller: each part's
+ * stubs are pinned by that part's own "not built yet" test, which it deletes then. Made-up staff, patients and
  * medicines throughout.
  */
 class NursingChartSeamsTest extends TestCase
@@ -78,7 +80,7 @@ class NursingChartSeamsTest extends TestCase
         return $note;
     }
 
-    public function test_every_new_address_answers_not_built_yet_and_none_fails(): void
+    public function test_every_new_address_is_routed_and_none_fails(): void
     {
         $bottle = $this->dose($this->order(['infusion' => 'fluid']));
         $rate = AdmissionDoseRate::create(['admission_dose_id' => $bottle->id, 'changed_at' => '2026-11-29 07:00', 'rate' => '60 ml/hr', 'changed_by' => $this->nurse->id]);
@@ -95,15 +97,16 @@ class NursingChartSeamsTest extends TestCase
             ['post', "{$notes}/handover"], ['delete', "{$notes}/handover"], ['post', "{$notes}/taken"], ['delete', "{$notes}/taken"],
             ['get', '/api/ipd/nursing-times'],
         ];
-        $lines = AuditLog::count();
+        // Found, with its method, and answered without failing: by its stub until its part is built, then by the part,
+        // whatever the part answers an empty request with (a refusal, a list, a change made).
         Sanctum::actingAs($this->nurse);
         foreach ($addresses as [$method, $address]) {
-            $this->json(strtoupper($method), $address)->assertStatus(501)->assertExactJson(['message' => 'Not built yet.']);
+            $status = $this->json(strtoupper($method), $address)->status();
+            $this->assertNotContains($status, [404, 405, 500], strtoupper($method).' '.$address);
         }
         Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
-        $this->putJson('/api/ipd/nursing-times', ['handover_times' => ['08:00', '20:00']])->assertStatus(501);
-        // Nothing was done, so nothing is recorded as done.
-        $this->assertSame($lines, AuditLog::count());
+        $status = $this->putJson('/api/ipd/nursing-times', ['handover_times' => ['08:00', '20:00']])->status();
+        $this->assertNotContains($status, [404, 405, 500], 'PUT /api/ipd/nursing-times');
 
         // A record named in an address that is not this one is not found, as on every other address.
         $this->postJson("{$chart}/doses/999999/end")->assertNotFound();
@@ -246,6 +249,29 @@ class NursingChartSeamsTest extends TestCase
         $this->assertSame([$sugar->id], AdmissionVital::linkedToDoses([$tpr->id, $sugar->id, $sugar->id, null]));
         $this->assertSame([], AdmissionVital::linkedToDoses([]));
         $this->assertSame($sugar->id, $insulin->vital->id);
+        // A bottle of an order with no set times recorded as running a day is asked about: the 24 hours, written once.
+        $this->assertSame(24, AdmissionDose::UNENDED_CHECK_HOURS);
+
+        // A round charted by a note with no words of its own (its figures only), which the round's removal must not
+        // leave saying nothing: text, or any box filled in, is words; spaces and empty boxes are not.
+        $charted = function (AdmissionVital $round, ?string $body, ?array $details): void {
+            AdmissionNote::create(['admission_id' => $this->stay->id, 'kind' => 'nursing', 'noted_at' => '2026-11-29 06:00', 'body' => $body, 'details' => $details, 'created_by' => $this->nurse->id])
+                ->forceFill(['admission_vital_id' => $round->id])->save();
+        };
+        $figuresOnly = $vital(['pulse' => 90]);
+        $withWords = $vital(['pulse' => 92]);
+        $withABox = $vital(['pulse' => 94]);
+        $charted($figuresOnly, null, null);
+        $charted($figuresOnly, '  ', ['bp' => '', 'pulse' => null]);
+        $charted($withWords, 'Sample: settled, sleeping.', null);
+        $charted($withABox, null, ['bp' => '120/80']);
+        $this->assertSame([$figuresOnly->id], AdmissionNote::wordlessLinking([$tpr->id, $withABox->id, $figuresOnly->id, $withWords->id, $figuresOnly->id, null]));
+        $this->assertSame([], AdmissionNote::wordlessLinking([]));
+        $this->assertSame([], AdmissionNote::wordlessLinking([null]));
+        $this->assertSame(
+            [false, false, false, true, true, true],
+            [AdmissionNote::hasWords(null, null), AdmissionNote::hasWords(' ', []), AdmissionNote::hasWords('', ['bp' => ' ', 'spo2' => null]), AdmissionNote::hasWords('Settled', null), AdmissionNote::hasWords(null, ['pulse' => '84']), AdmissionNote::hasWords(null, ['spo2' => '0'])],
+        );
 
         // The booklet's columns of intake and output.
         $this->assertSame(['iv', 'iv', 'oral_rt', 'oral_rt', null, 'output', 'others', 'others', null], [
@@ -313,10 +339,6 @@ class NursingChartSeamsTest extends TestCase
             array_map(fn (ReflectionMethod $m) => $m->getName(), (new \ReflectionClass(ChartRules::class))->getMethods(ReflectionMethod::IS_PUBLIC | ReflectionMethod::IS_STATIC)),
         );
         $this->assertSame('static toTake(App\Models\AdmissionNote $note, App\Models\User $user, Carbon\CarbonInterface $now, array $settings): bool', $signature(NursingTimes::class, 'toTake'));
-
-        // Until their parts fill them in, nothing may call them by mistake and seem to have written something.
-        $this->expectException(\LogicException::class);
-        DoseWriter::record($this->stay, $this->order(), $this->nurse, [], [], []);
     }
 
     public function test_the_practice_records_of_the_nursing_chart_are_cleared_with_the_rest(): void

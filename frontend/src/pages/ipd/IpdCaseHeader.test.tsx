@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AskHost } from '../../components/AskHost'
 import type { Admission } from '../../types'
 import { IpdCase } from './IpdCase'
+import type { IpdNotes } from './IpdNotes'
 import type { FallRisk } from './nursingTypes'
 
 const get = vi.fn()
@@ -14,9 +15,17 @@ vi.mock('../../api', () => ({
 }))
 let user: Record<string, unknown> = {}
 vi.mock('../../auth', () => ({ useAuth: () => ({ user }) }))
-// The chart and the admission papers as the case gives them their callbacks: the header is what is looked at here.
+// The chart, the notes and the admission papers as the case gives them their props and callbacks: the header, and
+// what the case hands them, is what is looked at here, never what they draw or read for themselves.
 let tell: ((risk: FallRisk | null) => void) | null = null
 let saved: ((admission: Admission) => void) | null = null
+let notes: Parameters<typeof IpdNotes>[0] | null = null
+vi.mock('./IpdNotes', () => ({
+  IpdNotes: (props: Parameters<typeof IpdNotes>[0]) => {
+    notes = props
+    return <p>The notes</p>
+  },
+}))
 vi.mock('./IpdCharts', () => ({
   IpdCharts: ({ onFallRisk }: { onFallRisk?: (risk: FallRisk | null) => void }) => {
     tell = onFallRisk ?? null
@@ -35,6 +44,7 @@ afterEach(() => {
   get.mockReset()
   tell = null
   saved = null
+  notes = null
   vi.restoreAllMocks()
 })
 
@@ -89,8 +99,10 @@ describe('whose chart it is, on a phone', () => {
     expect(screen.getByText('Seven Sample')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Notes' }))
-    expect(await screen.findByRole('button', { name: '+ Clinical note' })).toBeTruthy()
+    expect(await screen.findByText('The notes')).toBeTruthy()
     expect(identity()).not.toBeNull()
+    // The notes are told whether the stay is open, whether this login charts and works on the ward, and who it is.
+    expect([notes?.admissionId, notes?.open, notes?.charts, notes?.onWard, notes?.userId]).toEqual([7, true, true, true, 9])
 
     fireEvent.click(screen.getByRole('button', { name: 'Bill' }))
     expect(identity()).toBeNull()

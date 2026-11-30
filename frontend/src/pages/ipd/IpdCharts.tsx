@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigationType, useSearchParams } from 'react-router-dom'
 import type { AxiosError } from 'axios'
 import { api, fieldErrors, shownOnScreen } from '../../api'
 import { ObservationGraphs } from '../../components/ObservationGraphs'
@@ -85,12 +85,19 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
   // The part shown is kept in the address, so a link from the Ward view, To do or a notice opens the medicines.
   const [section, setSection] = useChoiceInAddress<ChartPart>('part', usualPart, CHART_PARTS)
   const shown = shownPart(section)
-  // The part the address named when the chart was opened: it brings its form into view once. A sub-tab tapped never does.
+  // The part a link named: it brings its form into view once. A link, a notice, Back and a fresh load push or pop the
+  // address; the page's own choices (a sub-tab, the case's tabs, which leave part= in the address, a choice kept by
+  // useKeptInAddress) replace it, and name nothing. So a part chosen by a tap never lands, even when the Charts tab is
+  // left and opened again; a link that comes while the chart is open names its part afresh.
   const [params] = useSearchParams()
-  const [linked, setLinked] = useState<string | null>(() => {
+  const arrived = useLocation().key
+  const how = useNavigationType()
+  const namedPart = (): string | null => {
     const named = params.get('part')
-    return named && (CHART_PARTS as readonly string[]).indexOf(named) !== -1 ? shownPart(named as ChartPart) : null
-  })
+    return how !== 'REPLACE' && named && (CHART_PARTS as readonly string[]).indexOf(named) !== -1 ? shownPart(named as ChartPart) : null
+  }
+  const [linked, setLinked] = useState(() => ({ at: arrived, part: namedPart() }))
+  if (how !== 'REPLACE' && linked.at !== arrived) setLinked({ at: arrived, part: namedPart() })
   const [vitals, setVitals] = useState(blankVitals)
   const [fluid, setFluid] = useState({ recorded_at: nowLocal(), direction: 'in' as 'in' | 'out', kind: 'Oral', amount_ml: '', notes: '' })
   const [error, setError] = useState('')
@@ -289,11 +296,11 @@ export function IpdCharts({ admissionId, userId, canChart, canOrder, canTelephon
   const choose = (next: ChartPart) => {
     if (shownPart(next) === shown) return
     leaveThen(() => {
-      setLinked(null)
+      setLinked((l) => ({ ...l, part: null }))
       setSection(next)
     })
   }
-  const fromLink = linked === shown
+  const fromLink = linked.part === shown
   const parts: ChartPartProps = {
     admissionId,
     chart,
