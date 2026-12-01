@@ -1,18 +1,25 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
-import { api, shownOnScreen } from '../../api'
+import { api, fieldErrors, shownOnScreen } from '../../api'
+import { useAuth } from '../../auth'
 import { HospitalGstin, PaperBar, PaperFooter, PaperMargins, SheetHeader } from '../../components/PrintPaper'
 import { ADMISSION_STATUS, bedName, clock, expiryLabel, fullName, longDate, rupees, today } from '../../format'
 import { usePrintPaper, type Paper } from '../../printPaper'
+import { ask } from '../../questions'
+import { useSendOnce } from '../../sendOnce'
 import type { Admission } from '../../types'
 import {
   choiceParams,
   count,
   fitScale,
   issuedOn,
+  kindsInOrder,
+  movedLines,
+  orderLines,
   pharmacyBills,
   readChoice,
   round2,
+  sameOrder,
   serviceKinds,
   stayDays,
   summaryLines,
@@ -20,15 +27,17 @@ import {
   tickPart,
   type BillChoice,
   type BillPart,
+  type LineMove,
   type PharmacyBill,
   type PharmacyBillFacts,
   type ServiceKind,
+  type SummaryLine,
   wholeBillTitle,
 } from './billParts'
 import { ChargeRow, StayMeta, StayMoney, WholeBillBody } from './IpdPrint'
 
-/** The case as the print reads it: with each pharmacy bill on it in full. */
-type CaseWithBills = Admission & { pharmacy_bills?: PharmacyBillFacts[] }
+/** The case as the print reads it: with each pharmacy bill on it in full, and the order its final bill's lines are kept in. */
+type CaseWithBills = Admission & { pharmacy_bills?: PharmacyBillFacts[]; bill_order?: string[] }
 /** One bill of the print: its heading, the word after the hospital's name, and what goes under them. */
 type Sheet = { key: string; title: string; suffix?: string; body: ReactNode }
 
@@ -36,15 +45,26 @@ type Sheet = { key: string; title: string; suffix?: string; body: ReactNode }
  * An inpatient's bills, to choose and print (the owner, 2026-11-30): the final bill on one page with one line for each
  * charge and the pharmacy bills as one total (what prints when nothing else is chosen), the break-up of services by
  * kind, each pharmacy bill on its own as the counter made it, and every charge in one long list as the bill printed
- * before. Any of them, one or several, each on a page of its own; the choice stays in the address. It only reads the
- * case, and never opens the print window by itself: the Print button does.
+ * before. Any of them, one or several, each on a page of its own; the choice stays in the address. The final bill's
+ * lines can be moved up and down for the print, and the order kept for every bill by someone who can change Setup
+ * (see LineMove). It only reads the case, and never opens the print window by itself: the Print button does.
  */
 export function IpdBillsPrint() {
   const { id } = useParams()
   const [params, setParams] = useSearchParams()
+  const { user } = useAuth()
   const paper = usePrintPaper()
   const [a, setA] = useState<CaseWithBills | null>(null)
   const [error, setError] = useState('')
+  // The order kept for every bill once it has been changed here; until then, the one that came with the case.
+  const [keptNow, setKeptNow] = useState<string[] | null>(null)
+  const [orderTrouble, setOrderTrouble] = useState('')
+  const [keeping, once] = useSendOnce()
+  // The address as it is now, for a step that ends after a reply: a tick changed meanwhile must not be undone.
+  const address = useRef(params)
+  useEffect(() => {
+    address.current = params
+  }, [params])
   const finalBill = useRef<HTMLElement>(null)
   useOnePage(finalBill, paper, [a, params.toString()])
 
@@ -52,7 +72,7 @@ export function IpdBillsPrint() {
     let live = true
     api
       .get<CaseWithBills>(`/ipd/admissions/${id}`, {
-        params: { pharmacy_bills: 1 },
+        params: { pharmacy_bills: 1, bill_order: 1 },
         ...shownOnScreen,
       })
       .then(
@@ -79,16 +99,74 @@ export function IpdBillsPrint() {
   const issueOn = (day: string) => choose({ ...choice, issued: day && day !== today() ? day : null })
   const leftOn = a.discharged_at ? a.discharged_at.slice(0, 10) : null
 
+  // The final bill's lines: in the order kept for every bill, then as moved for this print. The break-up's kinds follow.
+  const kept = keptNow ?? a.bill_order ?? []
+  const usual = summaryLines(charges)
+  const start = orderLines(usual, kept).map((line) => line.key)
+  const lines = orderLines(usual, movedLines(start, choice.moves))
+  const moved = !sameOrder(lines.map((line) => line.key), start)
+  const kindsShown = kept.length > 0 || moved ? kindsInOrder(kinds, lines) : kinds
+  // Moves that come back to where the lines started leave nothing in the address.
+  const moveTo = (moves: LineMove[]) => choose({ ...choice, moves: sameOrder(movedLines(start, moves), start) ? [] : moves })
+  const dropMoves = () => {
+    const next = new URLSearchParams(address.current)
+    next.delete('move')
+    setParams(next, { replace: true })
+  }
+  const trouble = (e: unknown) => setOrderTrouble(Object.values(fieldErrors(e))[0] ?? 'Something went wrong. Please try again.')
+  const keepOrder = () => {
+    setOrderTrouble('')
+    once(() => api.put<{ ipd_bill_order: string[] }>('/billing-preferences/ipd-bill-order', { lines: start, moves: choice.moves })).then((res) => {
+      if (!res) return
+      setKeptNow(res.data.ipd_bill_order)
+      dropMoves()
+    }, trouble)
+  }
+  const usualOrder = async () => {
+    const sure = await ask({
+      title: 'Use the usual order on every bill?',
+      body: 'Bed charges first, then the other lines in the order they came on the bill. The order kept now is let go.',
+      yes: 'Use the usual order',
+    })
+    if (!sure) return
+    setOrderTrouble('')
+    once(() => api.delete('/billing-preferences/ipd-bill-order')).then((res) => {
+      if (!res) return
+      setKeptNow([])
+      dropMoves()
+    }, trouble)
+  }
+  const order: LineOrder = {
+    move: (line, way) => {
+      setOrderTrouble('')
+      moveTo(choice.moves.concat([{ line, way }]))
+    },
+    busy: keeping,
+    bar: (
+      <LineOrderBar
+        moved={moved}
+        kept={kept.length > 0}
+        canKeep={Boolean(user?.can_manage_setup)}
+        busy={keeping}
+        trouble={orderTrouble}
+        onKeep={keepOrder}
+        onUndo={() => moveTo(choice.moves.slice(0, -1))}
+        onPutBack={() => moveTo([])}
+        onUsual={() => void usualOrder()}
+      />
+    ),
+  }
+
   // The bills ticked, in the order they print.
   const sheets: Sheet[] = []
   if (has('summary'))
     sheets.push({
       key: 'summary',
       title: wholeBillTitle(a),
-      body: <FinalBillBody a={a} issued={issued} />,
+      body: <FinalBillBody a={a} issued={issued} lines={lines} order={order} />,
     })
   if (has('services')) {
-    const chosen = kinds.filter((k) => choice.kinds.indexOf(k.key) !== -1)
+    const chosen = kindsShown.filter((k) => choice.kinds.indexOf(k.key) !== -1)
     if (choice.apart)
       for (const kind of chosen)
         sheets.push({
@@ -144,7 +222,7 @@ export function IpdBillsPrint() {
         >
           {kinds.length > 0 && (
             <div className="bill-picks">
-              {kinds.map((k) => (
+              {kindsShown.map((k) => (
                 <label key={k.key}>
                   <input type="checkbox" checked={choice.kinds.indexOf(k.key) !== -1} onChange={(e) => choose(tickOne(choice, 'services', k.key, e.target.checked, pharmacy, kinds))} />
                   <span>
@@ -337,14 +415,76 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
+/** Moving the final bill's lines on screen: what a move does, whether a step is on its way, and the note above the lines. */
+type LineOrder = { move: (line: string, way: LineMove['way']) => void; busy: boolean; bar: ReactNode }
+
+/**
+ * Above the final bill's lines on screen, never on paper: how the lines are ordered, and once one has been moved, to
+ * keep the order for every bill (someone who can change Setup), undo the last move or put them all back.
+ */
+function LineOrderBar({
+  moved,
+  kept,
+  canKeep,
+  busy,
+  trouble,
+  onKeep,
+  onUndo,
+  onPutBack,
+  onUsual,
+}: {
+  moved: boolean
+  kept: boolean
+  canKeep: boolean
+  busy: boolean
+  trouble: string
+  onKeep: () => void
+  onUndo: () => void
+  onPutBack: () => void
+  onUsual: () => void
+}) {
+  return (
+    <div className="bill-order no-print" role="group" aria-label="Order of the lines">
+      {moved ? (
+        <>
+          <span>
+            <strong>Lines moved for this print{canKeep ? '.' : ' only.'}</strong>
+            {!canKeep && <span className="muted"> Someone who can change Setup can keep the order for every bill.</span>}
+          </span>
+          {canKeep && (
+            <button type="button" className="btn primary small-btn" disabled={busy} onClick={onKeep}>
+              {busy ? 'Keeping…' : 'Keep this order for every bill'}
+            </button>
+          )}
+          <button type="button" className="link" disabled={busy} onClick={onUndo}>
+            Undo
+          </button>
+          <button type="button" className="link" disabled={busy} onClick={onPutBack}>
+            Put them back
+          </button>
+        </>
+      ) : (
+        <>
+          <span className="muted">{kept ? 'The lines are in the order kept for every bill. Move a line with ↑ ↓ beside it.' : 'Move a line with ↑ ↓ beside it.'}</span>
+          {kept && canKeep && (
+            <button type="button" className="link" disabled={busy} onClick={onUsual}>
+              Use the usual order
+            </button>
+          )}
+        </>
+      )}
+      {trouble && <span className="form-error">{trouble}</span>}
+    </div>
+  )
+}
+
 /**
  * The final bill on one page, as the hospital's own final bill (its sheet "Inpatient final bill"): who and when in two
  * columns, one line for each charge with its rate and days (or how many) where every line of it was the same, the
  * pharmacy bills one total, then the bill's money and the two signatures, authorised and billing. The break-up of
- * services and each pharmacy bill are given apart.
+ * services and each pharmacy bill are given apart. On screen each line has arrows to move it (`order`).
  */
-function FinalBillBody({ a, issued }: { a: Admission; issued: string }) {
-  const lines = summaryLines(a.charges ?? [])
+function FinalBillBody({ a, issued, lines, order }: { a: Admission; issued: string; lines: SummaryLine[]; order?: LineOrder }) {
   const days = stayDays(a.admitted_at, a.discharged_at)
   const sex = a.patient.gender ? a.patient.gender.charAt(0).toUpperCase() : ''
   const address = [a.patient.address, a.patient.city].filter(Boolean).join(', ')
@@ -389,6 +529,7 @@ function FinalBillBody({ a, issued }: { a: Admission; issued: string }) {
           </dl>
         )}
       </div>
+      {order && lines.length > 1 && order.bar}
       <table className="final-lines">
         <thead>
           <tr>
@@ -397,6 +538,11 @@ function FinalBillBody({ a, issued }: { a: Admission; issued: string }) {
             <th className="num">Rate</th>
             <th className="num">Days / qty</th>
             <th className="num">Amount</th>
+            {order && lines.length > 1 && (
+              <th className="line-move no-print">
+                <span className="sr-only">Move</span>
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
@@ -407,6 +553,30 @@ function FinalBillBody({ a, issued }: { a: Admission; issued: string }) {
               <td className="num">{line.rate === null ? '' : rupees(line.rate)}</td>
               <td className="num">{line.quantity === null ? '' : line.quantity}</td>
               <td className="num">{rupees(line.amount)}</td>
+              {order && lines.length > 1 && (
+                <td className="line-move no-print">
+                  <button
+                    type="button"
+                    className="btn ghost small-btn"
+                    disabled={order.busy || i === 0}
+                    onClick={() => order.move(line.key, 'up')}
+                    aria-label={`Move ${line.label} up`}
+                    title="Move up"
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost small-btn"
+                    disabled={order.busy || i === lines.length - 1}
+                    onClick={() => order.move(line.key, 'down')}
+                    aria-label={`Move ${line.label} down`}
+                    title="Move down"
+                  >
+                    ↓
+                  </button>
+                </td>
+              )}
             </tr>
           ))}
           {lines.length === 0 && (

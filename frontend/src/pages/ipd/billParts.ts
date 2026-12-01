@@ -165,11 +165,14 @@ function firstsFirst<T extends { key: string }>(list: T[]): T[] {
 
 /** One line of the final bill: a charge of the stay and what it came to, with its rate and how many when every line of it had the same. */
 export type SummaryLine = {
+  /** What names the line in the order kept for every bill (IpdBillOrder on the server): the charge's words, or its kind. */
   key: string
   label: string
   rate: number | null
   quantity: number | null
   amount: number
+  /** The kinds of its charges on the break-up of services (none for the pharmacy bills, which are not on it). */
+  kinds: string[]
 }
 
 /** The line the lab's bills come to on the final bill, by the hospital's own word for it; a charge typed with that name joins it. */
@@ -201,9 +204,10 @@ export function summaryLines(charges: AdmissionCharge[]): SummaryLine[] {
   groups.forEach((group, key) => {
     const amount = sum(group.lines)
     if (key === 'pharmacy') {
-      lines.push({ key, label: group.label, rate: null, quantity: null, amount })
+      lines.push({ key, label: group.label, rate: null, quantity: null, amount, kinds: [] })
       return
     }
+    const kinds = group.lines.map((line) => kindOf(line).key).filter((kind, i, all) => all.indexOf(kind) === i)
     // A rate and a count are shown only when they make the amount: every line at the same rate, none with a discount.
     const rate = group.lines[0].unit_price
     const quantity = round2(group.lines.reduce((total, line) => total + line.quantity, 0))
@@ -214,9 +218,65 @@ export function summaryLines(charges: AdmissionCharge[]): SummaryLine[] {
       rate: plain ? rate : null,
       quantity: plain ? quantity : null,
       amount,
+      kinds,
     })
   })
   return firstsFirst(lines)
+}
+
+/**
+ * The order of the final bill's lines (the owner, 2026-12-01: "there should be an option to change the order of
+ * services we are giving in the bill"). Staff move a line up or down on the print page with the arrows beside it; the
+ * moves stay in the page's address, for that print. Someone who can change Setup keeps the order for every bill: the
+ * server makes the same moves in the order kept so far (IpdBillOrder), and every final bill then comes in it, with the
+ * kinds on the break-up of services in the same order. Printing itself still saves nothing.
+ */
+export type LineMove = { line: string; way: 'up' | 'down' }
+
+/**
+ * The lines in an order: those it names first, in its order, the rest after them as they came (a line it does not
+ * name yet: a service the order was kept without). Names of lines not on this bill are passed over.
+ */
+export function orderLines<T extends { key: string }>(lines: T[], order: string[]): T[] {
+  const rank = (line: T) => {
+    const at = order.indexOf(line.key)
+    return at === -1 ? order.length : at
+  }
+  return lines
+    .map((line, at) => ({ line, at }))
+    .sort((x, y) => rank(x.line) - rank(y.line) || x.at - y.at)
+    .map(({ line }) => line)
+}
+
+/** The lines' names after the moves made on the page: each move changes a line round with the one above or below it. */
+export function movedLines(keys: string[], moves: LineMove[]): string[] {
+  const order = keys.slice()
+  for (const move of moves) {
+    const at = order.indexOf(move.line)
+    const to = move.way === 'up' ? at - 1 : at + 1
+    if (at === -1 || to < 0 || to >= order.length) continue
+    order[at] = order[to]
+    order[to] = move.line
+  }
+  return order
+}
+
+export const sameOrder = (x: string[], y: string[]) => x.length === y.length && x.every((key, i) => key === y[i])
+
+/**
+ * The kinds on the break-up of services in the order of the final bill's lines: each where its first line is. Other
+ * charges stay last, the place for what has no kind of its own.
+ */
+export function kindsInOrder(kinds: ServiceKind[], lines: SummaryLine[]): ServiceKind[] {
+  const rank = (kind: ServiceKind) => {
+    if (kind.key === OTHER_KIND.key) return lines.length + 1
+    const at = lines.findIndex((line) => line.kinds.indexOf(kind.key) !== -1)
+    return at === -1 ? lines.length : at
+  }
+  return kinds
+    .map((kind, at) => ({ kind, at }))
+    .sort((x, y) => rank(x.kind) - rank(y.kind) || x.at - y.at)
+    .map(({ kind }) => kind)
 }
 
 /**
@@ -244,7 +304,8 @@ export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n ===
 
 /**
  * What is ticked to print: the parts, the pharmacy bills and the kinds chosen, whether each kind has a page of its own,
- * and the day printed as Issued when it is not today (YYYY-MM-DD, as asked: see issuedOn).
+ * the day printed as Issued when it is not today (YYYY-MM-DD, as asked: see issuedOn), and the final bill's lines
+ * moved for this print, in the order moved.
  */
 export type BillChoice = {
   parts: BillPart[]
@@ -252,6 +313,7 @@ export type BillChoice = {
   kinds: string[]
   apart: boolean
   issued: string | null
+  moves: LineMove[]
 }
 
 /** A day written as YYYY-MM-DD that is a real day of the calendar (read as UTC, so the hospital's own time zone cannot shift it). */
@@ -278,7 +340,8 @@ export function issuedOn(asked: string | null, admittedAt: string, todayIs: stri
  * The choice kept in the page's address, so a reload or a second print keeps it: `show` names the parts (the final bill
  * on one page alone when nothing is said: the owner's "single page summary"), `sale` and `kind` each pharmacy bill and
  * kind when only some are ticked (none said: all of them), `apart` a page for each kind, `issued` the day printed as
- * Issued when it is not today. A part with nothing to print is left out.
+ * Issued when it is not today, `move` each move of a final bill's line ("up:" or "down:" and the line's name). A part
+ * with nothing to print is left out.
  */
 export function readChoice(params: URLSearchParams, pharmacy: PharmacyBill[], kinds: ServiceKind[]): BillChoice {
   const said = params.get('show')
@@ -302,6 +365,11 @@ export function readChoice(params: URLSearchParams, pharmacy: PharmacyBill[], ki
     kinds: parts.indexOf('services') === -1 ? [] : pickedKinds.length > 0 ? keys.filter((key) => pickedKinds.indexOf(key) !== -1) : keys,
     apart: params.get('apart') === '1',
     issued: /^\d{4}-\d{2}-\d{2}$/.test(params.get('issued') ?? '') ? params.get('issued') : null,
+    moves: params
+      .getAll('move')
+      .map((said) => /^(up|down):([\s\S]+)$/.exec(said))
+      .filter((found): found is RegExpExecArray => found !== null)
+      .map((found) => ({ line: found[2], way: found[1] as LineMove['way'] })),
   }
 }
 
@@ -313,6 +381,7 @@ export function choiceParams(choice: BillChoice, pharmacy: PharmacyBill[], kinds
   if (choice.parts.indexOf('services') !== -1 && choice.kinds.length < kinds.length) for (const key of choice.kinds) params.append('kind', key)
   if (choice.apart) params.set('apart', '1')
   if (choice.issued) params.set('issued', choice.issued)
+  for (const move of choice.moves) params.append('move', `${move.way}:${move.line}`)
   return params
 }
 

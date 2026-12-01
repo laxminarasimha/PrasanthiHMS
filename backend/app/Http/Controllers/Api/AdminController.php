@@ -12,6 +12,7 @@ use App\Models\Payment;
 use App\Models\ReferralDoctor;
 use App\Models\Setting;
 use App\Support\ConsentWording;
+use App\Support\IpdBillOrder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -186,6 +187,8 @@ class AdminController extends Controller
         'print_gstin' => true,
         // Letters put before the patient ID of each new patient, e.g. PH2026110042. Empty for none.
         'patient_prefix' => '',
+        // The order of the lines on the inpatient final bill, kept from its print page (IpdBillOrder). Empty: the usual order.
+        'ipd_bill_order' => [],
     ];
 
     public function billingPreferences(): JsonResponse
@@ -224,6 +227,31 @@ class AdminController extends Controller
         Setting::updateOrCreate(['key' => 'billing'], ['value' => array_merge(Setting::group('billing', self::BILLING_DEFAULTS), $data)]);
 
         return response()->json(Setting::group('billing', self::BILLING_DEFAULTS));
+    }
+
+    /**
+     * Keeps the order a bill's lines were put in on its print page, for every inpatient final bill: the bill's lines as
+     * they stood, and each move of a line up or down made since.
+     */
+    public function keepIpdBillOrder(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'lines' => ['required', 'array', 'max:'.IpdBillOrder::MOST],
+            'lines.*' => ['required', 'string', 'max:300', 'distinct'],
+            'moves' => ['required', 'array', 'max:1000'],
+            'moves.*.line' => ['required', 'string', 'max:300'],
+            'moves.*.way' => ['required', Rule::in(['up', 'down'])],
+        ]);
+
+        return response()->json([IpdBillOrder::KEY => IpdBillOrder::keep($data['lines'], $data['moves'])]);
+    }
+
+    /** Every inpatient final bill back to the usual order: bed charges first, the rest as they came on the bill. */
+    public function forgetIpdBillOrder(): JsonResponse
+    {
+        IpdBillOrder::forget();
+
+        return response()->json([IpdBillOrder::KEY => []]);
     }
 
     // ---- Wording of the admission desk's papers ----

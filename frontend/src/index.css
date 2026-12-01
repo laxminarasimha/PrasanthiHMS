@@ -986,6 +986,18 @@ tr.added-line td { background: var(--ok-soft); }
   .bills-print .final-sign span { min-width: 0; flex: 1; }
 }
 @media print { .bills-print .final-bill { zoom: var(--fit, 1); } }
+/* Moving the final bill's lines, on screen only (never printed): the arrows at the end of each line, and above the lines
+   how they are ordered and, once one is moved, keeping the order for every bill. Said for the screen alone, as a display
+   here would outweigh .no-print on paper. On a phone the arrows stand one above the other, so the words keep their room. */
+@media screen {
+  .bills-print .bill-order { display: flex; flex-wrap: wrap; align-items: center; margin: 0 0 6px; font-size: 0.88rem; }
+  .bills-print .bill-order > * { margin: 4px 14px 2px 0; }
+  .bills-print .final-lines .line-move { width: 1%; white-space: nowrap; text-align: right; padding: 2px 0 2px 6px; }
+  .bills-print .final-lines .line-move .small-btn { min-height: 28px; padding: 0 9px; margin-left: 4px; }
+}
+@media screen and (max-width: 700px) {
+  .bills-print .final-lines .line-move .small-btn { display: block; min-height: 32px; margin: 3px 0; padding: 0 9px; }
+}
 /* Bed history on an IPD case, and the plain-language rules under a setup switch. */
 .bed-history li { align-items: flex-start; gap: 12px; }
 .plain-rules { margin: 8px 0 0; padding-left: 18px; }
