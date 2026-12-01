@@ -110,6 +110,33 @@ test.describe('the inpatient final bill', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
   })
 
+  test('lines in the order kept for every bill, and moved for this print, print as they show, on one page, without the arrows', async ({ page }) => {
+    // The order kept names three lines; the pharmacy is moved up one for this print.
+    const kept = { ...stay(10, 14, 0), bill_order: ['name:nursing charges', 'bed', 'name:doctor visiting charges'] }
+    await openStay(page, kept, false, '?move=up%3Apharmacy')
+    const final = page.locator('section.final-bill')
+    expect(await final.locator('tbody tr td:nth-child(2)').allTextContents()).toEqual([
+      'Nursing charges',
+      'Bed charges',
+      'Doctor visiting charges',
+      'Service charges',
+      'Surgeon fee',
+      'Assistant surgeon fee',
+      'Anaesthetist fee',
+      'Pharmacy charges',
+      'OT charges (disposables, gases, miscellaneous)',
+      'Investigations',
+    ])
+    await expect(final.locator('.bill-order')).toContainText('Lines moved for this print')
+    await expect(final.locator('td.line-move').first()).toBeVisible()
+    // On paper: the same lines, no arrows and no note about them, on one page.
+    await page.emulateMedia({ media: 'print' })
+    await expect(final.locator('.bill-order')).toBeHidden()
+    await expect(final.locator('td.line-move').first()).toBeHidden()
+    await expect(final.locator('th.line-move')).toBeHidden()
+    expect(await pages(page, false)).toBe(1)
+  })
+
   test('the final bill is its own first page; the bills given apart follow on pages of their own', async ({ page }) => {
     await openStay(page, stay(10, 3, 0), false, '?show=summary,services,pharmacy')
     const sheets = await page.locator('section[data-sheet]').count()

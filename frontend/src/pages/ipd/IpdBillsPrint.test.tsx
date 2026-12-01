@@ -3,7 +3,25 @@ import { useEffect, type ReactElement } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Admission, AdmissionCharge } from '../../types'
-import { BED_KIND, choiceParams, fitScale, issuedOn, kindOf, OTHER_KIND, pharmacyBills, readChoice, serviceKinds, stayDays, summaryLines, tickOne, tickPart, type PharmacyBillFacts } from './billParts'
+import {
+  BED_KIND,
+  choiceParams,
+  fitScale,
+  issuedOn,
+  kindOf,
+  kindsInOrder,
+  movedLines,
+  orderLines,
+  OTHER_KIND,
+  pharmacyBills,
+  readChoice,
+  serviceKinds,
+  stayDays,
+  summaryLines,
+  tickOne,
+  tickPart,
+  type PharmacyBillFacts,
+} from './billParts'
 import { IpdBillsPrint } from './IpdBillsPrint'
 import { IpdPrint } from './IpdPrint'
 
@@ -13,12 +31,22 @@ const get = vi.fn((url: string, config?: { params?: Record<string, unknown> }) =
   const key = config?.params?.pharmacy_bills ? `${url}?pharmacy_bills=1` : url
   return key in answers ? Promise.resolve({ data: answers[key] }) : Promise.reject(Object.assign(new Error(`No answer for ${key}`), { response: { status: 404 } }))
 })
-const post = vi.fn((url: string) => Promise.resolve({ data: url }))
+/** What the server answers a change, by address; anything else is answered with its address. Every change goes through `post`. */
+let replies: Record<string, unknown> = {}
+const post = vi.fn((url: string, _body?: unknown) => Promise.resolve({ data: url in replies ? replies[url] : url }))
 vi.mock('../../api', () => ({
-  api: { get: (url: string, config?: { params?: Record<string, unknown> }) => get(url, config), post: (url: string) => post(url), put: (url: string) => post(url), delete: (url: string) => post(url) },
+  api: {
+    get: (url: string, config?: { params?: Record<string, unknown> }) => get(url, config),
+    post: (url: string, body?: unknown) => post(url, body),
+    put: (url: string, body?: unknown) => post(url, body),
+    delete: (url: string) => post(url),
+  },
   shownOnScreen: { shownOnScreen: true },
   fieldErrors: () => ({}),
 }))
+/** Who is printing: billing staff who cannot change Setup, unless a test says otherwise. */
+let signedIn = { id: 4, name: 'Sample Biller', role: 'frontdesk', can_manage_setup: false }
+vi.mock('../../auth', () => ({ useAuth: () => ({ user: signedIn }) }))
 
 // ---- A made-up stay: three days, bed, services, lab, consultants, two pharmacy bills and a return ----
 
@@ -261,6 +289,36 @@ describe('the parts of an inpatient bill', () => {
     expect(summaryLines(typed).filter((l) => /investigations/i.test(l.label)).map((l) => [l.label, l.amount])).toEqual([['Investigations', 900]])
   })
 
+  it('puts the final bill’s lines in the order kept for every bill, lines it does not name after them, and the break-up’s kinds the same way', () => {
+    const usual = summaryLines(charges())
+    expect(usual.map((l) => l.key)).toEqual([
+      'bed',
+      'name:doctor visit',
+      'pharmacy',
+      'name:nursing charges',
+      'name:surgeon charges',
+      'name:ot charges',
+      'name:investigations',
+      'kind:consultant visit',
+      'name:ambulance',
+    ])
+    // Each line knows the kinds of its charges on the break-up: a bed charge typed by hand is a bed charge.
+    expect(usual.map((l) => l.kinds)).toEqual([['bed'], ['doctor'], [], ['nursing'], ['surgery'], ['surgery'], ['lab'], ['consultant visit'], ['other']])
+
+    // The order kept names an X-ray this stay did not have, and not the ambulance: that comes last, as it came.
+    const kept = ['name:nursing charges', 'bed', 'name:doctor visit', 'name:x-ray', 'kind:consultant visit', 'name:surgeon charges', 'name:ot charges', 'name:investigations', 'pharmacy']
+    const lines = orderLines(usual, kept)
+    expect(lines.map((l) => l.label)).toEqual(['Nursing charges', 'Bed charges', 'Doctor visit', 'Consultant visit', 'Surgeon charges', 'OT charges', 'Investigations', 'Pharmacy charges', 'Ambulance'])
+    expect(orderLines(usual, [])).toEqual(usual)
+    // The break-up's kinds where their first line is; Other charges last all the same.
+    expect(kindsInOrder(serviceKinds(charges()), lines).map((k) => k.label)).toEqual(['Nursing', 'Bed charges', 'Doctor', 'Consultant visit', 'Surgery', 'Lab', 'Other charges'])
+
+    // A move changes a line round with the one above or below it; a move past either end, or of a line not there, does nothing.
+    const up = (line: string) => ({ line, way: 'up' as const })
+    expect(movedLines(['a', 'b', 'c'], [up('c'), up('c'), up('c'), up('x'), { line: 'a', way: 'down' }])).toEqual(['c', 'b', 'a'])
+    expect(movedLines(['a', 'b'], [])).toEqual(['a', 'b'])
+  })
+
   it('draws the final bill smaller on paper only when it would not fit on its one page, with a little to spare', () => {
     expect(fitScale(800, 1000)).toBe(1)
     expect(fitScale(970, 1000)).toBe(1)
@@ -275,10 +333,17 @@ describe('the parts of an inpatient bill', () => {
     const pharmacy = pharmacyBills(charges(), facts())
     const kinds = serviceKinds(charges())
     const read = (query: string) => readChoice(new URLSearchParams(query), pharmacy, kinds)
-    expect(read('')).toEqual({ parts: ['summary'], sales: [], kinds: [], apart: false, issued: null })
-    expect(read('show=pharmacy,summary&sale=45&sale=99')).toEqual({ parts: ['summary', 'pharmacy'], sales: [45], kinds: [], apart: false, issued: null })
+    expect(read('')).toEqual({ parts: ['summary'], sales: [], kinds: [], apart: false, issued: null, moves: [] })
+    expect(read('show=pharmacy,summary&sale=45&sale=99')).toEqual({ parts: ['summary', 'pharmacy'], sales: [45], kinds: [], apart: false, issued: null, moves: [] })
     expect(read('show=services&apart=1').kinds).toEqual(kinds.map((k) => k.key))
-    expect(read('show=')).toEqual({ parts: [], sales: [], kinds: [], apart: false, issued: null })
+    expect(read('show=')).toEqual({ parts: [], sales: [], kinds: [], apart: false, issued: null, moves: [] })
+    // The final bill's lines moved for this print, in the order moved; anything else said as a move is left out.
+    const moves = read('move=up:name:nursing charges&move=down:bed&move=sideways:bed&move=up:').moves
+    expect(moves).toEqual([
+      { line: 'name:nursing charges', way: 'up' },
+      { line: 'bed', way: 'down' },
+    ])
+    expect(choiceParams({ ...read(''), moves }, pharmacy, kinds).toString()).toBe('show=summary&move=up%3Aname%3Anursing+charges&move=down%3Abed')
     // The day printed as Issued, when it is not today: kept as asked, a day in any other form left out.
     expect(read('issued=2026-11-25').issued).toBe('2026-11-25')
     expect(read('issued=25-11-2026').issued).toBeNull()
@@ -358,7 +423,8 @@ async function open(path: string, route = '/ipd/:id/print', element: ReactElemen
 }
 const sheets = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('section[data-sheet]')]
 const titles = (root: HTMLElement) => sheets(root).map((s) => s.querySelector('h2')?.textContent)
-const rows = (table: Element | null) => [...(table?.querySelectorAll('tbody tr') ?? [])].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent?.trim() ?? ''))
+/** A table's rows as printed: the cells shown on screen only (the arrows that move a line) are not on paper. */
+const rows = (table: Element | null) => [...(table?.querySelectorAll('tbody tr') ?? [])].map((tr) => [...tr.querySelectorAll('td:not(.no-print)')].map((td) => td.textContent?.trim() ?? ''))
 const tick = (root: HTMLElement, label: string) => {
   const found = [...root.querySelectorAll<HTMLLabelElement>('.bill-tick, .bill-picks label')].find((l) => l.querySelector('strong, span')?.textContent?.trim().indexOf(label) === 0)
   if (!found) throw new Error(`No tick "${label}"`)
@@ -366,6 +432,17 @@ const tick = (root: HTMLElement, label: string) => {
 }
 const click = async (input: HTMLInputElement) => {
   fireEvent.click(input)
+  await settle()
+}
+/** The arrow that moves a line of the final bill up or down. */
+const arrow = (root: HTMLElement, label: string, way: 'up' | 'down') => {
+  const found = root.querySelector<HTMLButtonElement>(`button[aria-label="Move ${label} ${way}"]`)
+  if (!found) throw new Error(`No arrow for "${label}"`)
+  return found
+}
+const button = (root: HTMLElement, words: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === words)
+const press = async (b: HTMLButtonElement) => {
+  fireEvent.click(b)
   await settle()
 }
 /** What the summary's money says, line by line. */
@@ -377,7 +454,10 @@ describe('the inpatient bills print', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-11-26T12:00:00'))
     vi.spyOn(window, 'print').mockImplementation(() => undefined)
-    answers = { ...shared, '/ipd/admissions/5?pharmacy_bills=1': { ...admission(), pharmacy_bills: facts() }, '/ipd/admissions/5': admission() }
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    answers = { ...shared, '/ipd/admissions/5?pharmacy_bills=1': { ...admission(), pharmacy_bills: facts(), bill_order: [] }, '/ipd/admissions/5': admission() }
+    replies = {}
+    signedIn = { id: 4, name: 'Sample Biller', role: 'frontdesk', can_manage_setup: false }
   })
   afterEach(() => {
     cleanup()
@@ -389,7 +469,7 @@ describe('the inpatient bills print', () => {
 
   it('opens with the final bill on one page alone, asks for the bills given apart, and neither prints nor saves anything by itself', async () => {
     const root = await open('/ipd/5/print')
-    expect(get.mock.calls.filter(([url]) => url === '/ipd/admissions/5').map(([, config]) => config)).toEqual([{ params: { pharmacy_bills: 1 }, shownOnScreen: true }])
+    expect(get.mock.calls.filter(([url]) => url === '/ipd/admissions/5').map(([, config]) => config)).toEqual([{ params: { pharmacy_bills: 1, bill_order: 1 }, shownOnScreen: true }])
     expect(titles(root)).toEqual(['Inpatient interim bill'])
     expect(sheets(root)[0].className).toBe('final-bill')
     expect(tick(root, 'Interim bill on one page').checked).toBe(true)
@@ -597,6 +677,104 @@ describe('the inpatient bills print', () => {
       'Medicines returned (pharmacy bill P00041)',
     ])
     expect(sheet.querySelector('dl.totals')?.textContent).toBe('On the IPD bill₹1,120')
+  })
+
+  it('moves the final bill’s lines for this print with the arrows beside them, keeps the moves in the address, and the break-up follows', async () => {
+    const root = await open('/ipd/5/print?show=summary,services')
+    const labels = () => rows(sheets(root)[0].querySelector('table')).map((r) => `${r[0]} ${r[1]}`)
+    const usual = ['1 Bed charges', '2 Doctor visit', '3 Pharmacy charges', '4 Nursing charges', '5 Surgeon charges', '6 OT charges', '7 Investigations', '8 Consultant visit', '9 Ambulance']
+    const bands = () => [...sheets(root)[1].querySelectorAll('tr.bill-group')].map((tr) => tr.textContent)
+    const picks = () => [...root.querySelectorAll('.bill-picks label')].map((l) => l.querySelector('span')?.firstChild?.textContent?.trim()).slice(0, 7)
+    const bar = () => sheets(root)[0].querySelector('.bill-order')
+    expect(labels()).toEqual(usual)
+    expect(bar()?.textContent).toBe('Move a line with ↑ ↓ beside it.')
+    // The arrows are on screen only: the first line cannot go up, nor the last down.
+    expect(arrow(root, 'Bed charges', 'up').disabled).toBe(true)
+    expect(arrow(root, 'Ambulance', 'down').disabled).toBe(true)
+    expect(arrow(root, 'Bed charges', 'up').closest('td')?.className).toBe('line-move no-print')
+    expect(bar()?.className).toBe('bill-order no-print')
+
+    // The consultant's visits up past the investigations, and the pharmacy down to the end.
+    await press(arrow(root, 'Consultant visit', 'up'))
+    for (let i = 0; i < 6; i++) await press(arrow(root, 'Pharmacy charges', 'down'))
+    expect(labels()).toEqual(['1 Bed charges', '2 Doctor visit', '3 Nursing charges', '4 Surgeon charges', '5 OT charges', '6 Consultant visit', '7 Investigations', '8 Ambulance', '9 Pharmacy charges'])
+    expect(address).toContain('&move=up%3Akind%3Aconsultant+visit&move=down%3Apharmacy&move=down%3Apharmacy')
+    // The break-up's kinds, and their ticks, in the same order.
+    expect(bands()).toEqual(['Bed charges', 'Doctor', 'Nursing', 'Surgery', 'Consultant visit', 'Lab', 'Other charges'])
+    expect(picks()).toEqual(['Bed charges', 'Doctor', 'Nursing', 'Surgery', 'Consultant visit', 'Lab', 'Other charges'])
+    // Staff who cannot change Setup move the lines for this print only.
+    expect(bar()?.textContent).toContain('Lines moved for this print only. Someone who can change Setup can keep the order for every bill.')
+    expect(button(root, 'Keep this order for every bill')).toBeUndefined()
+
+    // A reload keeps the moves; ticking another bill keeps them; Undo takes back the last.
+    cleanup()
+    const again = await open(address)
+    expect(rows(sheets(again)[0].querySelector('table')).map((r) => r[1]).slice(5)).toEqual(['Consultant visit', 'Investigations', 'Ambulance', 'Pharmacy charges'])
+    await click(tick(again, 'Every charge'))
+    expect(address).toContain('show=summary%2Cservices%2Cwhole&move=up')
+    await press(button(again, 'Undo') as HTMLButtonElement)
+    expect(rows(sheets(again)[0].querySelector('table')).map((r) => r[1]).slice(5)).toEqual(['Consultant visit', 'Investigations', 'Pharmacy charges', 'Ambulance'])
+    // Put them back: the usual order, nothing moved in the address.
+    await press(button(again, 'Put them back') as HTMLButtonElement)
+    expect(rows(sheets(again)[0].querySelector('table')).map((r) => `${r[0]} ${r[1]}`)).toEqual(usual)
+    expect(address).toBe('/ipd/5/print?show=summary%2Cservices%2Cwhole')
+    // A line moved down and up again is where it started: nothing is said in the address.
+    await press(arrow(again, 'Doctor visit', 'down'))
+    await press(arrow(again, 'Doctor visit', 'up'))
+    expect(address).toBe('/ipd/5/print?show=summary%2Cservices%2Cwhole')
+    // The long list stays by date, and nothing was saved.
+    expect(rows(sheets(again)[2].querySelector('table'))[0][1]).toContain('Bed charge, day 1')
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('keeps the order for every bill when someone who can change Setup asks, and every bill comes in it from then on', async () => {
+    signedIn = { id: 1, name: 'Dr Sample Owner', role: 'admin', can_manage_setup: true }
+    const root = await open('/ipd/5/print?show=summary,pharmacy')
+    const names = () => rows(sheets(root)[0].querySelector('table')).map((r) => r[1])
+    await press(arrow(root, 'Nursing charges', 'up'))
+    await press(arrow(root, 'Ambulance', 'up'))
+    const moved = ['Bed charges', 'Doctor visit', 'Nursing charges', 'Pharmacy charges', 'Surgeon charges', 'OT charges', 'Investigations', 'Ambulance', 'Consultant visit']
+    expect(names()).toEqual(moved)
+    expect(sheets(root)[0].querySelector('.bill-order')?.textContent).toContain('Lines moved for this print.')
+    expect(window.confirm).not.toHaveBeenCalled()
+
+    // Kept: the server is sent the lines as they stood and the moves; what it keeps comes back.
+    const keptOrder = ['bed', 'name:doctor visit', 'name:nursing charges', 'pharmacy', 'name:surgeon charges', 'name:ot charges', 'name:investigations', 'name:ambulance', 'kind:consultant visit']
+    replies['/billing-preferences/ipd-bill-order'] = { ipd_bill_order: keptOrder }
+    await click(tick(root, 'P00045'))
+    await press(button(root, 'Keep this order for every bill') as HTMLButtonElement)
+    expect(post.mock.calls).toEqual([
+      [
+        '/billing-preferences/ipd-bill-order',
+        {
+          lines: ['bed', 'name:doctor visit', 'pharmacy', 'name:nursing charges', 'name:surgeon charges', 'name:ot charges', 'name:investigations', 'kind:consultant visit', 'name:ambulance'],
+          moves: [
+            { line: 'name:nursing charges', way: 'up' },
+            { line: 'name:ambulance', way: 'up' },
+          ],
+        },
+      ],
+    ])
+    // The lines stay where they were put, now as the order kept; the address keeps its other ticks and no moves.
+    expect(names()).toEqual(moved)
+    expect(address).toBe('/ipd/5/print?show=summary%2Cpharmacy&sale=41')
+    expect(sheets(root)[0].querySelector('.bill-order')?.textContent).toBe('The lines are in the order kept for every bill. Move a line with ↑ ↓ beside it.Use the usual order')
+
+    // Another case opened afterwards comes with the kept order and prints in it.
+    cleanup()
+    answers['/ipd/admissions/5?pharmacy_bills=1'] = { ...admission(), pharmacy_bills: facts(), bill_order: keptOrder }
+    const next = await open('/ipd/5/print')
+    expect(rows(sheets(next)[0].querySelector('table')).map((r) => r[1])).toEqual(moved)
+
+    // Back to the usual order for every bill, after a yes.
+    vi.mocked(window.confirm).mockReturnValueOnce(false)
+    await press(button(next, 'Use the usual order') as HTMLButtonElement)
+    expect(post).toHaveBeenCalledTimes(1)
+    await press(button(next, 'Use the usual order') as HTMLButtonElement)
+    expect(post).toHaveBeenLastCalledWith('/billing-preferences/ipd-bill-order')
+    expect(rows(sheets(next)[0].querySelector('table')).map((r) => r[1])).toEqual(['Bed charges', 'Doctor visit', 'Pharmacy charges', 'Nursing charges', 'Surgeon charges', 'OT charges', 'Investigations', 'Consultant visit', 'Ambulance'])
+    expect(sheets(next)[0].querySelector('.bill-order')?.textContent).toBe('Move a line with ↑ ↓ beside it.')
+    expect(window.print).not.toHaveBeenCalled()
   })
 
   it('says so when the case cannot be read', async () => {

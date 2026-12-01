@@ -28,6 +28,7 @@ use App\Support\BillOnIpd;
 use App\Support\ConsentWording;
 use App\Support\DoseSlots;
 use App\Support\EarlierDay;
+use App\Support\IpdBillOrder;
 use App\Support\PatientParticulars;
 use App\Support\PharmacyOnIpd;
 use App\Support\PhoneNotice;
@@ -362,6 +363,10 @@ class IpdController extends Controller
         // The print of the bills asks for each pharmacy bill on the case in full, to print it as a bill of its own.
         if ($request->boolean('pharmacy_bills')) {
             $case->setAttribute('pharmacy_bills', PharmacyOnIpd::bills($case->charges));
+        }
+        // ... and the order the final bill's lines are kept in for every bill, so it comes with the case in one call.
+        if ($request->boolean('bill_order')) {
+            $case->setAttribute('bill_order', IpdBillOrder::kept());
         }
 
         return response()->json($case);

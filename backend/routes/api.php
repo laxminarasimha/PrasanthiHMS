@@ -639,6 +639,9 @@ Route::middleware(['auth:sanctum', 'actor:staff', 'limits', 'activity', 'money']
         Route::middleware('ability:canManageSetup')->group(function () {
             Route::put('/clinic', 'saveClinic');
             Route::put('/billing-preferences', 'saveBillingPreferences');
+            // The order of the lines on the inpatient final bill, kept for every bill from its print page.
+            Route::put('/billing-preferences/ipd-bill-order', 'keepIpdBillOrder');
+            Route::delete('/billing-preferences/ipd-bill-order', 'forgetIpdBillOrder');
             Route::put('/consent-wording/{kind}', 'saveConsentWording');
             Route::post('/admin-lists/{kind}', 'storeEntry');
             Route::put('/admin-lists/{kind}/{entry}', 'updateEntry');
