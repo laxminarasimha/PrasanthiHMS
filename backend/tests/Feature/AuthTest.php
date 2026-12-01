@@ -112,4 +112,18 @@ class AuthTest extends TestCase
     {
         $this->getJson('/api/patients')->assertUnauthorized();
     }
+
+    /**
+     * A signed-out call that does not say it wants JSON (a script, a link opened in a browser) is told to sign in, as
+     * the apps are. It used to fail as a server error, "Route [login] not defined": there is no sign-in page for the
+     * server to send it to.
+     */
+    public function test_a_signed_out_call_without_the_json_header_is_told_to_sign_in(): void
+    {
+        $this->get('/api/patients')->assertUnauthorized()->assertExactJson(['message' => 'Unauthenticated.']);
+        $this->post('/api/patients', ['first_name' => 'Test'])->assertUnauthorized()->assertExactJson(['message' => 'Unauthenticated.']);
+        $this->get('/api/ipd/admissions/1')->assertUnauthorized();
+        // The patients' own app, behind its own sign-in.
+        $this->get('/api/app/me')->assertUnauthorized();
+    }
 }

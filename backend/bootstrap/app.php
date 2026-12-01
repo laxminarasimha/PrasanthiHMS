@@ -21,6 +21,11 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->alias(['ability' => RequireAbility::class, 'actor' => OnlyActor::class, 'activity' => RecordActivity::class, 'money' => MoneyInOneStep::class, 'limits' => LoginLimits::class]);
+        // Where a signed-out caller is sent. Laravel's own choice is a page named "login", which this server does not
+        // have (the sign-in page is the web app's), so a signed-out call that did not ask for JSON failed as a server
+        // error. An API call is answered 401 instead, always as JSON (shouldRenderJsonWhen below); anything else is
+        // sent to the web app's sign-in page.
+        $middleware->redirectGuestsTo(fn (Request $request) => $request->is('api/*') ? null : '/login');
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
