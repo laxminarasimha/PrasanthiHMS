@@ -838,6 +838,22 @@ test.describe('the doctor’s visit pad', () => {
       if (width < 700) await page.locator('#pad-vitals').scrollIntoViewIfNeeded()
       else await page.evaluate(() => window.scrollTo(0, 0))
       await expect(page).toHaveScreenshot(`visit-pad-${width}.png`)
+      if (width >= 1280) {
+        // The pad's bar is one row across the whole screen, and the pad under it has the whole width: no panel beside it.
+        const bar = page.locator('.pad-top')
+        expect((await bar.boundingBox())!.height).toBeLessThan(56)
+        expect((await page.locator('.pad-head').boundingBox())!.width).toBeGreaterThan(width - 20)
+        expect((await page.locator('#pad-complaints').boundingBox())!.width).toBeGreaterThan(1100)
+      }
+      await expect(page.locator('aside.panel')).toHaveCount(0)
+      // The health summary, lab results and past visits are a window opened from the bar.
+      await page.getByRole('button', { name: 'Health summary' }).click()
+      const summary = page.getByRole('dialog')
+      await expect(summary.getByRole('heading', { name: 'Past visits' })).toBeVisible()
+      await expect(summary.getByRole('heading', { name: 'Lab results' })).toBeVisible()
+      await page.evaluate(() => window.scrollTo(0, 0))
+      await expect(page).toHaveScreenshot(`visit-pad-summary-${width}.png`)
+      await summary.getByRole('button', { name: 'Close' }).click()
       // The rest in one press: only the empty parts are filled, the medicines too.
       await page.getByRole('button', { name: /Fill the empty parts from the last visit/ }).click()
       await expect(page.getByLabel('History')).toHaveValue('Hypertension for six years')
