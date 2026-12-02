@@ -2192,6 +2192,14 @@ td strong { font-weight: 650; }
 /* A jump lands a part just under the pad's header, whose height the pad measures (--pad-head-h). */
 .pad-section { scroll-margin-top: calc(var(--bar-h) + var(--pad-head-h, 150px) + 8px); }
 .pad-section:empty { display: none; }
+/* "From last visit" for a part stands with the part's name, not as a line of its own under every box: under the name
+   down the left on a computer, at the right of the part's heading on a phone. */
+.pad-section { position: relative; }
+.pad-section > .pad-body > .from-last.side { position: absolute; top: 0; right: 0; margin: 0; padding: 2px 0 2px 8px; font-size: 0.8rem; background: var(--surface); white-space: nowrap; }
+@media screen and (min-width: 901px) {
+  .pad-section.labelled { min-height: 66px; }
+  .pad-section.labelled > .pad-body > .from-last.side { top: 34px; left: 0; right: auto; width: 148px; padding: 2px 0; text-align: left; font-weight: 500; }
+}
 @media screen and (max-width: 700px) {
   :root { --bar-h: 52px; }
   /* On a phone the header would take half the screen, so it scrolls away and only the jump bar stays. */

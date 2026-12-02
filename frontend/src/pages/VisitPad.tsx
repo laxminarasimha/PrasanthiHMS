@@ -62,7 +62,7 @@ const PAD_LABELS: Record<string, string> = {
 /** Each part's name in full, down the left of the pad on a computer. */
 const PAD_NAMES: Record<string, string> = {
   quick_notes: 'Quick notes', vitals: 'Vitals', complaints: 'Complaints', history: 'History', past_medication: 'Past medication', general_exam: 'General examination',
-  systemic_exam: 'Systemic examination', diagnosis: 'Diagnosis', assessment_plan: 'Assessment / plan', tests: 'Tests', results: 'Test results', prescription: 'Prescription', advice: 'Advice', follow_up: 'Next visit',
+  systemic_exam: 'Systemic examination', diagnosis: 'Diagnosis', assessment_plan: 'Assessment / plan', tests: 'Tests', results: 'Test results', prescription: 'Prescription', advice: 'Advice', follow_up: 'Refer · next visit',
 }
 
 /** The usual gaps before the next visit, in days. */
@@ -598,11 +598,11 @@ export function VisitPad() {
     const was = fromLast(key)
     if (was) setForm((f) => ({ ...f, [key]: f[key].trim() ? `${f[key].trimEnd()}\n${was}` : was }))
   }
-  /** The small button under a box that brings that part over from the last visit. */
+  /** The small button beside a part's name that brings that part over from the last visit. */
   const lastButton = (key: (typeof CARRIED)[number]['key']) =>
     writing && fromLast(key) ? (
-      <button type="button" className="link from-last" onClick={() => carry(key)} title={`Last visit, ${lastDay}: ${fromLast(key)}`}>
-        ↺ From last visit · {lastDay}
+      <button type="button" className="link from-last side" onClick={() => carry(key)} title={`Last visit, ${lastDay}: ${fromLast(key)}`} aria-label={`From last visit · ${lastDay}`}>
+        ↺ Last visit · {lastDay}
       </button>
     ) : null
   const lastMedicines = (lastVisit?.medicines ?? []).filter((m) => !medicines.some((mine) => mine.medicine.trim().toLowerCase() === m.medicine.trim().toLowerCase()))
@@ -805,14 +805,15 @@ export function VisitPad() {
           {writing && (lastSigns || fromLast('general_exam_notes')) && (
             <button
               type="button"
-              className="link from-last"
+              className="link from-last side"
+              aria-label={`From last visit · ${lastDay}`}
               onClick={() => {
                 // Only the signs not marked today are taken; one already marked stays as the doctor marked it.
                 if (lastSigns) setExam((current) => ({ ...current, ...Object.fromEntries(SIGNS.filter((sign) => !current[sign.key] && lastSigns[sign.key]).map((sign) => [sign.key, lastSigns[sign.key]])) }))
                 carry('general_exam_notes')
               }}
             >
-              ↺ From last visit · {lastDay}
+              ↺ Last visit · {lastDay}
             </button>
           )}
           </>
@@ -840,14 +841,15 @@ export function VisitPad() {
           {writing && (fromLast('diagnosis') || lastCodes.length > 0) && (
             <button
               type="button"
-              className="link from-last"
+              className="link from-last side"
+              aria-label={`From last visit · ${lastDay}`}
               title={`Last visit, ${lastDay}: ${[lastVisit?.diagnosis, ...lastCodes.map((d) => `${d.code} ${d.name}`)].filter(Boolean).join('; ')}`}
               onClick={() => {
                 carry('diagnosis')
                 if (lastCodes.length) setCodes([...codes, ...lastCodes])
               }}
             >
-              ↺ From last visit · {lastDay}
+              ↺ Last visit · {lastDay}
             </button>
           )}
           </>
@@ -918,7 +920,10 @@ export function VisitPad() {
           {!(library?.pad_hidden_sections.includes('results') && investigations.every((row) => !row.name.trim())) && (
           <>
           <h3>{labOrders.some((o) => o.items.some((item) => item.reported_at)) ? 'Results from outside' : 'Test results'}</h3>
-          <p className="muted small">Type in results from reports the patient has brought. Results from our own lab are in the table above as soon as the lab reports them, and under Health summary.</p>
+          <p className="muted small">
+            Type in results from reports the patient has brought.{' '}
+            {labOrders.some((o) => o.items.some((item) => item.reported_at)) ? 'Our own lab’s results are in the table above.' : 'Our own lab’s results come here by themselves once the lab reports them.'}
+          </p>
           {/* Always one empty row at the foot, so the next result is typed without pressing anything. */}
           {(investigations.length === 0 || investigations[investigations.length - 1].name.trim() ? [...investigations, { name: '', result: '', date: '' }] : investigations).map((row, i) => (
             <div className="inv-row" key={i}>
