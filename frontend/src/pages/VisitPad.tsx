@@ -14,11 +14,13 @@ import { PhraseChips } from '../components/PhraseChips'
 import { ReferralList } from '../components/ReferralList'
 import { clock, longDate, rupees, stampDate, stampDay, stampTime, today } from '../format'
 import type { Consultation, DiagnosisSet, DoctorLibrary, PadLists, LabCatalogueTest, LabOrder, PhraseKind, PrescribedMedicine as Medicine, PrescriptionTemplate, RxGroup, Visit } from '../types'
+import { readDayRecords, type DayRecords } from '../dayRecords'
 import { testLabel } from '../labName'
 import { LabOrderLink } from '../components/RecordLinks'
 import { ask } from '../questions'
 import { ComplaintRows } from '../components/pad/ComplaintRows'
 import { LineRows } from '../components/LineRows'
+import { EarlierDays, LabOfDay, PharmacyOfDay } from '../components/pad/DayRecords'
 import { DiagnosisRows } from '../components/pad/DiagnosisRows'
 import { HistoryParts } from '../components/pad/HistoryParts'
 import { SystemicExam } from '../components/pad/SystemicExam'
@@ -143,6 +145,10 @@ export function VisitPad() {
   const [savedAt, setSavedAt] = useState(0)
   const [labOrders, setLabOrders] = useState<LabOrder[]>([])
   const [labTests, setLabTests] = useState<LabCatalogueTest[]>([])
+  // What the lab and the pharmacy did for the patient on the day of this visit and on the days before it.
+  const [dayGot, setDayGot] = useState<{ id: string | undefined; records: DayRecords | null } | null>(null)
+  const [dayAsked, setDayAsked] = useState(0)
+  const dayRecords = dayGot && dayGot.id === id ? dayGot.records : null
   const [picking, setPicking] = useState(false)
   const [chosenTests, setChosenTests] = useState<number[]>([])
   const [testFilter, setTestFilter] = useState('')
@@ -166,6 +172,17 @@ export function VisitPad() {
     setBaseline((n) => n + 1)
   }
 
+  // Read again after tests are ordered from the pad. Not knowing is "nothing", never a broken pad.
+  useEffect(() => {
+    let live = true
+    api
+      .get(`/appointments/${id}/day-records`)
+      .then((res) => live && setDayGot({ id, records: readDayRecords(res.data) }))
+      .catch(() => live && setDayGot({ id, records: null }))
+    return () => {
+      live = false
+    }
+  }, [id, dayAsked])
   useEffect(() => {
     api.get<Visit>(`/appointments/${id}/consultation`).then((res) => {
       apply(res.data)
@@ -465,6 +482,7 @@ export function VisitPad() {
       setPicking(false)
       setChosenTests([])
       api.get<LabOrder[]>('/lab/orders', { params: { patient_id: visit.patient.id } }).then((l) => setLabOrders(l.data))
+      setDayAsked((n) => n + 1)
     } catch (err) {
       setErrors(fieldErrors(err))
     }
@@ -479,7 +497,9 @@ export function VisitPad() {
     advice: has(form.advice), follow_up: has(form.follow_up_on) || has(form.refer_to) || has(form.advise_admission),
   }
   const padOrder = library?.pad_section_order ?? PAD_ORDER
-  const jump = padOrder.filter((key) => PAD_LABELS[key] && (!library?.pad_hidden_sections.includes(key) || written[key]))
+  // A part the doctor has hidden still shows when the lab or the pharmacy has something of the day for it.
+  const fromCounters: Record<string, boolean> = { tests: (dayRecords?.lab.length ?? 0) > 0, prescription: (dayRecords?.pharmacy.length ?? 0) > 0 }
+  const jump = padOrder.filter((key) => PAD_LABELS[key] && (!library?.pad_hidden_sections.includes(key) || written[key] || fromCounters[key]))
   const jumpTo = (key: string) => document.getElementById(`pad-${key}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 
   /**
@@ -608,6 +628,13 @@ export function VisitPad() {
     if (stopped(m.medicine)) setForm((f) => ({ ...f, advice: f.advice.split('\n').filter((line) => !sameName(line, stopLine(m.medicine))).join('\n') }))
     if (!onToday(m.medicine)) addMedicines([m as Medicine])
   }
+  /** Medicines known only by name (from a pharmacy bill): on to the prescription, the dose left for the doctor. */
+  const addByName = (names: string[]) => {
+    const more = names.filter((name) => !onToday(name))
+    if (more.length) addMedicines(more.map((name) => ({ ...emptyMedicine(), medicine: name })))
+  }
+  const visitDay = visit ? visit.appointment.scheduled_at.slice(0, 10) : ''
+  const dayWord = visitDay === today() ? 'today' : visitDay ? `on ${longDate(visitDay)}` : ''
   /** Given again, with the cursor in its dose: what is usually changed. */
   const changeMedicine = (m: Medicine) => {
     const row = onToday(m.medicine) ? medicines.findIndex((mine) => sameName(mine.medicine, m.medicine)) : filled().length
@@ -620,6 +647,10 @@ export function VisitPad() {
     setForm((f) => ({ ...f, advice: was ? f.advice.split('\n').filter((line) => !sameName(line, stopLine(name))).join('\n') : f.advice.trim() ? `${f.advice.trimEnd()}\n${stopLine(name)}` : stopLine(name) }))
     if (!was && onToday(name)) setMedicines(keepOne(medicines.filter((mine) => !sameName(mine.medicine, name))))
   }
+  // The days the lab or the pharmacy served the patient before this visit. Where the newest of them is after the last
+  // visit written on the pad (that day's prescription was on paper), it is read first.
+  const earlierDays = dayRecords && !completed && <EarlierDays days={dayRecords.earlier} visitDay={visitDay} has={onToday} onContinue={writing ? addByName : undefined} />
+  const earlierFirst = Boolean(dayRecords?.earlier.length) && (!lastVisit?.completed_at || dayRecords!.earlier[0].day > stampDay(lastVisit.completed_at))
   const lastHasSomething = Boolean(lastVisit) && (CARRIED.some(({ key }) => (lastVisit?.[key] ?? '').trim()) || (lastVisit?.medicines.length ?? 0) > 0)
   // The last visit's vitals in one line, to read today's against.
   const lastVitals = lastVisit
@@ -872,6 +903,7 @@ export function VisitPad() {
 
           </>
           )}
+          {dayRecords && <LabOfDay orders={dayRecords.lab} dayWord={dayWord} />}
           </>
     ),
     results: (
@@ -952,6 +984,7 @@ export function VisitPad() {
               )}
             </div>
           )}
+          {dayRecords && <PharmacyOfDay sales={dayRecords.pharmacy} dayWord={dayWord} has={onToday} onAdd={writing ? addByName : undefined} />}
           <MedicineRows quantities rows={medicines} onChange={setMedicines} names={suggestions} defaults={library?.medicine_defaults} frequencies={library?.rx_settings.frequencies} timings={library?.rx_settings.timings} invalid={(i) => Boolean(errors[`medicines.${i}.medicine`])} />
           {warnings.length > 0 && (
             <div className="rx-warnings" role="alert">
@@ -1115,6 +1148,7 @@ export function VisitPad() {
           <div className={`allergy ${form.allergies.trim() ? 'has' : ''}`}>
             <TextField label="Allergies (kept on the patient's record)" placeholder="None known" value={form.allergies} onChange={set('allergies')} error={errors.allergies} />
           </div>
+          {earlierFirst && earlierDays}
           {/* A patient seen before: the last visit beside today's (the owner's plan, stage 3). What was found and
               given then, and for each medicine whether it goes on, is changed or is stopped. */}
           {writing && !completed && lastVisit && lastHasSomething && (
@@ -1190,6 +1224,7 @@ export function VisitPad() {
               </div>
             </details>
           )}
+          {!earlierFirst && earlierDays}
           {library && (
             <div className="pad-tools">
               <select

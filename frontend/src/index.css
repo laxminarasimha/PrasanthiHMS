@@ -2059,6 +2059,30 @@ td strong { font-weight: 650; }
 .last-med-acts button.off { background: var(--danger); border-color: var(--danger); color: #fff; }
 .last-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .last-acts .btn { white-space: normal; text-align: left; }
+/* What the lab and the pharmacy did on the day of a visit, joined to it by the day (the owner, 2026-12-02). */
+.pad-day { margin: 10px 0; padding: 8px 12px; border: 1px dashed var(--brand-line); border-radius: 10px; background: var(--surface-2); }
+.pad-day .field-label small { font-weight: 400; color: var(--muted); }
+.pad-day-tests { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.pad-day-tests li { padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); font-size: 0.9rem; }
+.pad-day-tests li small { color: var(--muted); }
+.pad-day-tests li.done { border-color: var(--ok); }
+.pad-day-tests li.flagged { border-color: var(--danger); }
+.pad-day-tests li.flagged small { color: var(--danger); }
+.pad-day-bill { margin-top: 6px; }
+.pad-day-meds { list-style: none; margin: 4px 0 6px; padding: 0; display: grid; grid-gap: 4px; }
+.pad-day-meds li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 4px 8px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); font-size: 0.92rem; min-width: 0; }
+.pad-day-meds li.on { border-color: var(--ok); }
+.pad-earlier-day { display: block; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+.pad-earlier-day h4 { margin: 0 0 4px; font-size: 0.95rem; }
+.pad-earlier-day h4 small { font-weight: 400; }
+.pad-earlier-part { display: grid; grid-template-columns: 96px minmax(0, 1fr); grid-gap: 4px 10px; margin-top: 6px; }
+.pad-earlier-part > .btn { grid-column: 2; justify-self: start; }
+.pad-earlier-name { color: var(--muted); font-weight: 600; font-size: 0.92rem; padding-top: 4px; }
+.pad-earlier-part .pad-day-tests { margin-top: 0; }
+@media screen and (max-width: 640px) {
+  .pad-earlier-part { grid-template-columns: minmax(0, 1fr); }
+  .pad-earlier-part > .btn { grid-column: 1; }
+}
 .vital-moves { margin: 6px 0 0; }
 .vital-moves span { display: inline-block; margin-right: 10px; padding: 1px 8px; border-radius: 999px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .vital-moves .up { background: var(--accent-soft); color: var(--warn); }

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
-import { lastVisit, openWithFakeServer, padLibrary, padVisit, user } from './fakeServer'
+import { TODAY, lastVisit, openWithFakeServer, padLibrary, padVisit, user } from './fakeServer'
 
 /**
  * The screens as the hospital's staff see them, at the widths of the live tests (2026-11-30): 660px (a narrow laptop
@@ -935,6 +935,54 @@ test.describe('the doctor’s visit pad', () => {
       expect(await page.evaluate(() => [...document.querySelectorAll('.last-visit *')].filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1).length)).toBe(0)
       await page.evaluate(() => window.scrollTo(0, 0))
       await expect(page).toHaveScreenshot(`visit-pad-review-${width}.png`)
+    })
+  }
+
+  for (const width of [1280, 380]) {
+    test(`joins the day’s lab tests and pharmacy bills to the visit, and shows those of the earlier days at a review, at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      // The prescription of the 23rd was written on paper: the pad of that day is empty, the lab and the pharmacy are not.
+      await page.route('**/api/appointments/12/day-records', (route) =>
+        route.fulfill({
+          json: {
+            day: TODAY,
+            lab: [{ id: 5, order_no: 'L00005', at: `${TODAY} 09:40`, from_pad: false, tests: [{ name: 'CBP', stage: 'reported', outside: false, abnormal: 1 }, { name: 'Fasting Blood Sugar', stage: 'collected', outside: false, abnormal: 0 }] }],
+            pharmacy: [{ id: 9, bill_no: 'P00009', at: `${TODAY} 10:40`, from_prescription: false, medicines: [{ name: 'Sample Telmisartan 40mg Tablet', quantity: 30 }, { name: 'Sample Vitamin D3 60K Capsule', quantity: 4 }] }],
+            earlier: [
+              {
+                day: '2026-11-23', doctors: ['Dr. Sample Lakshmi'], written: false,
+                lab: [{ id: 4, order_no: 'L00004', at: '2026-11-23 09:10', from_pad: false, tests: [{ name: 'Serum Creatinine', stage: 'reported', outside: false, abnormal: 0 }] }],
+                pharmacy: [{ id: 8, bill_no: 'P00008', at: '2026-11-23 11:00', from_prescription: false, medicines: [{ name: 'Sample Amlodipine 5mg Tablet', quantity: 14 }, { name: 'Sample Atorvastatin 10mg Tablet', quantity: 14 }] }],
+              },
+            ],
+          },
+        }),
+      )
+      await open(page, '/visits/12', 'Sample Venkata Ramana Murthy')
+      // The earlier day, though nothing was written on the pad then; a medicine bought then goes on today's list by name.
+      const earlier = page.locator('.pad-earlier')
+      await expect(earlier.getByText('nothing written on the pad')).toBeVisible()
+      await expect(earlier.getByText('7 days before')).toBeVisible()
+      await expect(earlier.getByText('Serum Creatinine')).toBeVisible()
+      await earlier.getByRole('button', { name: 'Continue Sample Amlodipine 5mg Tablet' }).click()
+      await expect(page.getByLabel('Medicine 1', { exact: true })).toHaveValue('Sample Amlodipine 5mg Tablet')
+      await expect(earlier.getByRole('button', { name: 'Continue Sample Amlodipine 5mg Tablet' })).toBeDisabled()
+      // Today's tests are there by themselves; today's pharmacy medicines only when the doctor adds them.
+      const lab = page.getByLabel('Tests at our lab today')
+      await expect(lab.getByText('1 outside the normal range')).toBeVisible()
+      await expect(lab.getByText('result awaited')).toBeVisible()
+      const bought = page.getByLabel('Bought at our pharmacy today')
+      await expect(page.getByLabel('Medicine 2', { exact: true })).toHaveValue('')
+      await bought.getByRole('button', { name: 'Add Sample Telmisartan 40mg Tablet to the prescription' }).click()
+      await expect(page.getByLabel('Medicine 2', { exact: true })).toHaveValue('Sample Telmisartan 40mg Tablet')
+      await expect(bought.getByText('On the prescription')).toHaveCount(1)
+      expect(await page.evaluate(() => [...document.querySelectorAll('.pad-earlier *, .pad-day *')].filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1).length)).toBe(0)
+      await page.evaluate(() => window.scrollTo(0, 0))
+      await expect(page).toHaveScreenshot(`visit-pad-day-records-top-${width}.png`)
+      await expect(earlier).toHaveScreenshot(`visit-pad-day-earlier-${width}.png`)
+      await bought.scrollIntoViewIfNeeded()
+      await expect(bought).toHaveScreenshot(`visit-pad-day-pharmacy-${width}.png`)
+      await expect(lab).toHaveScreenshot(`visit-pad-day-lab-${width}.png`)
     })
   }
 
