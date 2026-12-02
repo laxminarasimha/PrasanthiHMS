@@ -735,6 +735,10 @@ export function VisitPad() {
                   {visit.patient.age_label} / {visit.patient.gender.charAt(0).toUpperCase()}
                 </small>
               </h1>
+              {/* The whole patient page (bills, visits, reports, admissions) is one press from any visit. */}
+              <Link className="btn ghost small-btn pad-card" to={`/patients/${visit.patient.id}`} title="Everything about this patient: visits, bills, lab reports and admissions">
+                Patient card →
+              </Link>
               {visit.patient.allergies && <span className="pill off">Allergic to {visit.patient.allergies}</span>}
               {completed && <span className="pill ok">Completed</span>}
               {!completed && visit.appointment.status === 'ongoing' && visit.appointment.awaiting_reports && <span className="pill status-arrived">Waiting for lab reports</span>}

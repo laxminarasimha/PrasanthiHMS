@@ -58,6 +58,14 @@ class CaseHistoryTest extends TestCase
         $this->postJson('/api/doctor/visits', ['patient_id' => $patient->id])->assertStatus(422)->assertJsonValidationErrors('doctor_id');
         $id = $this->postJson('/api/doctor/visits', ['patient_id' => $patient->id, 'doctor_id' => $doctor->id])->assertCreated()->json('id');
         $this->assertSame($doctor->id, Appointment::find($id)->doctor_id);
+
+        // The patient is here for one doctor today: that visit opens without the doctor being named.
+        $this->postJson('/api/doctor/visits', ['patient_id' => $patient->id])->assertOk()->assertJsonPath('id', $id);
+        // Here for two doctors: which one has to be said.
+        $second = User::factory()->create(['role' => 'doctor']);
+        Appointment::create(['patient_id' => $patient->id, 'doctor_id' => $second->id, 'scheduled_at' => now()->format('Y-m-d H:i'), 'status' => 'booked', 'token_no' => 1]);
+        $this->postJson('/api/doctor/visits', ['patient_id' => $patient->id])->assertStatus(422)->assertJsonValidationErrors('doctor_id');
+        $this->assertSame(2, Appointment::count());
     }
 
     public function test_case_history_and_trends_bring_visits_and_lab_results_together(): void

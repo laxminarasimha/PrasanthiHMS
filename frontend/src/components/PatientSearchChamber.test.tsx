@@ -52,7 +52,60 @@ describe('the top bar’s search on the doctor’s screens', () => {
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/visits/32'))
   })
 
+  it('opens the pad for a doctor on the patients’ pages too', async () => {
+    post.mockResolvedValue({ data: { id: 33 } })
+    fireEvent.change(show('/patients/3'), { target: { value: 'Sample' } })
+    fireEvent.click(await screen.findByText('Sample Mother'))
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/visits/33'))
+  })
+
+  it('opens the pad for the owner signed in as admin, when the patient is here for one doctor', async () => {
+    user = { id: 1, role: 'admin', can_consult: true }
+    post.mockResolvedValue({ data: { id: 34 } })
+    fireEvent.change(show('/doctor'), { target: { value: 'Sample' } })
+    fireEvent.click(await screen.findByText('Sample Mother'))
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/doctor/visits', { patient_id: 7 }))
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/visits/34'))
+  })
+
+  it('uses the doctor whose queue is open', async () => {
+    user = { id: 1, role: 'admin', can_consult: true }
+    post.mockResolvedValue({ data: { id: 35 } })
+    get.mockImplementation((url: string) => Promise.resolve({ data: url === '/patients' ? { data: [patient] } : [] }))
+    render(
+      <MemoryRouter initialEntries={['/doctor?doctor=5']}>
+        <PatientSearch />
+      </MemoryRouter>,
+    )
+    const box = screen.getByRole('searchbox')
+    fireEvent.focus(box)
+    fireEvent.change(box, { target: { value: 'Sample' } })
+    fireEvent.click(await screen.findByText('Sample Mother'))
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/doctor/visits', { patient_id: 7, doctor_id: 5 }))
+  })
+
+  it('asks an admin which doctor when the server cannot tell, then opens that doctor’s pad', async () => {
+    user = { id: 1, role: 'admin', can_consult: true }
+    post.mockImplementation((_url: string, body: { doctor_id?: number }) =>
+      body.doctor_id ? Promise.resolve({ data: { id: 36 } }) : Promise.reject({ response: { status: 422, data: { message: 'Choose the doctor for this visit.', errors: { doctor_id: ['Choose the doctor for this visit.'] } } } }),
+    )
+    const box = show('/visits/12')
+    get.mockImplementation((url: string) => Promise.resolve({ data: url === '/patients' ? { data: [patient] } : url === '/doctors' ? [{ id: 5, name: 'Dr Sample One' }, { id: 6, name: 'Dr Sample Two' }] : [] }))
+    fireEvent.change(box, { target: { value: 'Sample' } })
+    fireEvent.click(await screen.findByText('Sample Mother'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Dr Sample Two' }))
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/doctor/visits', { patient_id: 7, doctor_id: 6 }))
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/visits/36'))
+    expect(screen.queryByText('Which doctor is seeing them?')).toBeNull()
+  })
+
   it('stays as it was elsewhere, and for someone who is not a doctor', async () => {
+    user = { id: 8, role: 'frontdesk', can_consult: false }
+    fireEvent.change(show('/doctor'), { target: { value: 'Sample' } })
+    fireEvent.click(await screen.findByText('Sample Mother'))
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/patients/7'))
+    cleanup()
+    user = { id: 4, role: 'doctor', can_consult: true }
     fireEvent.change(show('/reports'), { target: { value: 'Sample' } })
     fireEvent.click(await screen.findByText('Sample Mother'))
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/patients/7'))
