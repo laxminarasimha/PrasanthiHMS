@@ -21,7 +21,7 @@ import { keepPrintPrefsFresh } from '../printPaper'
 import { homeFor, ownRecordOnly } from '../access'
 import { allowedTabs, menuTabs, onTab } from '../nav'
 import { NAV_ICONS } from '../navIcons'
-import { AttendanceCard } from '../workforce/AttendanceCard'
+import { AttendanceChip } from '../workforce/AttendanceChip'
 import { CheckInPrompt } from '../workforce/CheckInPrompt'
 import { checkInDue, useCheckInPutAway, useMyToday } from '../workforce/myToday'
 import { leaveThen } from '../unsaved'
@@ -212,6 +212,8 @@ export function Layout() {
             <Icon name="newPatient" size={18} />
           </button>
         )}
+        {/* A person's own attendance, on every screen: a small clock that says whether they are in and opens the button. */}
+        {user.abilities?.['wf:self:view'] && <AttendanceChip />}
         <div className="whoami">
           <NavLink className="avatar" to="/account" title={`${user.name} · ${user.role_label}: my account`} aria-label="My account">
             {initials(user.name)}
@@ -249,8 +251,6 @@ export function Layout() {
         {/* Each person the hospital can notify is offered it on this device, on their first screen: one ask at a time,
             so not while the call-out is asking them to check in. */}
         {pathname === homeFor(user) && getsNotices(user) && !checkInAsks && <PushHint />}
-        {/* A person's first screen opens with their own attendance and the button to check in or out. */}
-        {pathname === homeFor(user) && user.abilities?.['wf:self:view'] && <AttendanceCard />}
         {/* One broken screen shows a message in place; the menu stays, and going elsewhere starts afresh. */}
         <ErrorBoundary key={pathname}>
           <Suspense fallback={<ScreenComing />}>

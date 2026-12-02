@@ -6,7 +6,7 @@ import type { Page } from '@playwright/test'
  */
 export const TODAY = '2026-11-30'
 
-const user = {
+export const user = {
   id: 1, name: 'Sample Admin', email: 'admin@example.test', role: 'admin', role_label: 'Admin', can_manage_staff: true, can_consult: true,
   can_view_clinical: true, can_run_lab: true, can_approve_lab: true, can_run_pharmacy: true, can_view_pharmacy: true, can_manage_setup: true,
   can_set_prices: true, can_export: true, abilities: { canEnterEarlierDays: true }, can_front_desk: true, can_file_past_records: true, can_ipd: true,
