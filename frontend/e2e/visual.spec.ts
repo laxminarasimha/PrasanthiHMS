@@ -841,11 +841,20 @@ test.describe('the doctor’s visit pad', () => {
       // No chips of suggestions under the complaints: what was written before is offered while typing.
       await expect(page.locator('#pad-complaints .phrase-chips')).toHaveCount(0)
       // Each complaint has its own line of history, with what to ask and the usual answers to press.
+      // No date column: the duration says since when.
+      await expect(page.getByLabel('Since of complaint 1')).toHaveCount(0)
+      // The complaint is in the hospital's list, so its own questions are offered.
       await page.getByLabel('About Headache').focus()
-      await expect(page.getByText(/^Ask: Where\? What kind\?/)).toBeVisible()
+      await expect(page.getByText(/^Ask: Where\? What kind\? How long does it last\?/)).toBeVisible()
       await page.getByRole('button', { name: 'throbbing', exact: true }).click()
-      await page.getByRole('button', { name: 'relieved by rest', exact: true }).click()
-      await expect(page.getByLabel('About Headache')).toHaveValue('throbbing, relieved by rest')
+      await page.getByRole('button', { name: 'relieved by sleep', exact: true }).click()
+      await expect(page.getByLabel('About Headache')).toHaveValue('throbbing, relieved by sleep')
+      // The diagnosis and its ICD-10 code are one box: typing searches the list, and choosing writes both.
+      await page.getByLabel('Diagnosis 1', { exact: true }).fill('migr')
+      await page.getByRole('option', { name: /G43\.9/ }).click()
+      await expect(page.getByLabel('Diagnosis 1', { exact: true })).toHaveValue('Migraine, unspecified')
+      await expect(page.locator('#pad-diagnosis .dx-code')).toHaveText(/G43\.9/)
+      await expect(page.getByLabel('Add an ICD-10 diagnosis code')).toHaveCount(0)
       // The past history is small boxes, and the systemic examination a system a row, all normal in one press.
       await page.getByLabel('Personal history').fill('Non-smoker')
       await page.getByRole('button', { name: '✓ No abnormality in any' }).click()
@@ -884,11 +893,11 @@ test.describe('the doctor’s visit pad', () => {
       await summary.getByRole('button', { name: 'Close' }).click()
       // The rest in one press: only the empty parts are filled, the medicines too.
       await page.getByRole('button', { name: /Fill the empty parts from the last visit/ }).click()
-      await expect(page.getByLabel('Diagnosis 1', { exact: true })).toHaveValue('Essential hypertension')
+      await expect(page.getByLabel('Diagnosis 1', { exact: true })).toHaveValue('Migraine, unspecified')
       await expect(page.getByLabel('Complaint 1', { exact: true })).toHaveValue('Giddiness on getting up, for one week')
       await expect(page.getByLabel('Duration of complaint 2')).toHaveValue('3 days')
       // Bringing the last visit over fills only what is empty: the history and findings written here stay as they are.
-      await expect(page.getByLabel('About Headache')).toHaveValue('throbbing, relieved by rest')
+      await expect(page.getByLabel('About Headache')).toHaveValue('throbbing, relieved by sleep')
       await expect(page.getByLabel('Respiratory examination')).toHaveValue('Bilateral wheeze')
     })
   }

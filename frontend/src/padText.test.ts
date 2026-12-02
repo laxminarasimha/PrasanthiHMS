@@ -35,7 +35,13 @@ describe('the pad’s tables kept as text', () => {
   it('offers what to ask about a complaint, and adds an answer once', () => {
     expect(promptFor('Cough with phlegm').ask).toMatch(/Dry or productive/)
     expect(promptFor('Pain abdomen').say).toContain('relieved by food')
-    expect(promptFor('Tiredness').ask).toMatch(/How did it start/)
+    // A particular pain has its own questions; a pain not in the list has the questions of any pain.
+    expect(promptFor('Chest pain').ask).toMatch(/arm, jaw or back/)
+    expect(promptFor('Headache').say).toContain('with dislike of light')
+    expect(promptFor('Pain in the heel').ask).toMatch(/^Where\? What kind\?/)
+    expect(promptFor('Palpitations').ask).toMatch(/Regular or irregular/)
+    expect(promptFor('Vertigo').say).toContain('spinning')
+    expect(promptFor('Hiccups').ask).toMatch(/How did it start/)
     expect(addSaying('', 'dry')).toBe('dry')
     expect(addSaying('dry', 'worse at night')).toBe('dry, worse at night')
     expect(addSaying('dry, worse at night', 'Dry')).toBe('dry, worse at night')

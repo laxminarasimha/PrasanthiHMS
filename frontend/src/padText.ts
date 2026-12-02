@@ -108,23 +108,7 @@ export const SYSTEM_NAMES: Record<string, string> = { General: 'General', CVS: '
 /** "No abnormality detected", as it is written. */
 export const NAD = 'NAD'
 
-type Prompt = { when: RegExp; ask: string; say: string[] }
-/**
- * What to ask about a complaint, and the usual answers to press: the history of the present illness. Matched on the
- * complaint's own words; the last one is for any complaint.
- */
-export const PROMPTS: Prompt[] = [
-  { when: /cough/i, ask: 'Dry or productive? Colour of the sputum? Worse when? Relieved by?', say: ['dry', 'productive', 'sputum white', 'sputum yellow', 'sputum green', 'blood in sputum', 'worse at night', 'worse on lying down', 'worse with cold or dust', 'with wheeze', 'relieved by steam', 'nothing relieves it'] },
-  { when: /pain|ache|colic/i, ask: 'Where? What kind? Does it go anywhere? What brings it on? What relieves it?', say: ['dull', 'sharp', 'burning', 'colicky', 'throbbing', 'radiates', 'does not radiate', 'worse on movement', 'worse after food', 'worse on exertion', 'relieved by rest', 'relieved by medicine', 'relieved by food'] },
-  { when: /fever|temperature|pyrexia/i, ask: 'High or low grade? Continuous or on and off? Chills? Any time of day?', say: ['low grade', 'high grade', 'continuous', 'on and off', 'with chills and rigors', 'evening rise', 'with sweating', 'relieved by paracetamol', 'with rash', 'with body pains'] },
-  { when: /vomit|nausea/i, ask: 'How many times? What comes up? Related to food? Blood or bile?', say: ['after food', 'not related to food', 'contains food', 'bilious', 'blood-stained', 'projectile', 'with abdominal pain', 'relieved after vomiting'] },
-  { when: /loose|diarrh|motion|stool/i, ask: 'How many times a day? Watery? Blood or mucus? Pain or fever with it?', say: ['watery', 'with mucus', 'with blood', 'large volume', 'small volume', 'with abdominal cramps', 'with fever', 'after outside food', 'passing less urine'] },
-  { when: /breath|dyspn|sob\b|wheez/i, ask: 'On exertion or at rest? On lying down? Wakes at night? What relieves it?', say: ['on exertion', 'at rest', 'on lying down', 'wakes from sleep', 'with wheeze', 'with chest pain', 'with swelling of feet', 'relieved by rest', 'relieved by inhaler'] },
-  { when: /giddi|dizz|vertigo/i, ask: 'Spinning or light-headed? On getting up? With vomiting, hearing loss or ringing?', say: ['spinning', 'light-headed', 'on getting up', 'on turning the head', 'with vomiting', 'with ringing in the ear', 'with hearing loss', 'with a fall', 'no loss of consciousness'] },
-  { when: /urin|mictur|dysuria/i, ask: 'Burning? How often? Colour? Fever or loin pain with it?', say: ['burning', 'frequent', 'urgency', 'at night', 'dark coloured', 'blood in urine', 'poor stream', 'with fever', 'with loin pain'] },
-  { when: /./, ask: 'How did it start? Getting better or worse? What brings it on? What relieves it?', say: ['sudden onset', 'gradual onset', 'getting worse', 'improving', 'comes and goes', 'first time', 'has had it before', 'no aggravating factor', 'no relieving factor'] },
-]
-export const promptFor = (complaint: string) => PROMPTS.find((p) => p.when.test(complaint)) ?? PROMPTS[PROMPTS.length - 1]
+export { promptFor } from './complaintList'
 
 /** A usual answer added to what is written: after a comma, and not twice. */
 export const addSaying = (text: string, saying: string) => (text.toLowerCase().includes(saying.toLowerCase()) ? text : text.trim() ? `${text.trim().replace(/[,;]$/, '')}, ${saying}` : saying)
