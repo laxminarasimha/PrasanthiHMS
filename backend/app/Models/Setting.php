@@ -35,6 +35,7 @@ class Setting extends Model
         'print_method' => true, // the method under each parameter, where one is set
         'print_end_mark' => true, // "End of report" after the last result
         'abnormal_in_red' => true, // a result outside its range is bold and red; off: bold black, for a black-only printer
+        'print_critical_informed' => true, // "Critical value informed to …" under a test that had one
         'print_interpretation' => true, // a test's note on how to read its result, small under the results, where the test has one
         'print_template_version' => true, // which version of its template each test was reported on
         'print_outside_lab' => true, // "Processed at …" under a test that was done at an outside lab

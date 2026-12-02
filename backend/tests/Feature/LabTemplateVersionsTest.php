@@ -46,6 +46,46 @@ class LabTemplateVersionsTest extends TestCase
         $this->getJson('/api/lab/settings')->assertJsonPath('print_interpretation', true);
     }
 
+    public function test_a_critical_value_is_not_reported_until_the_lab_says_whom_it_told_and_the_doctor_is_notified(): void
+    {
+        $test = $this->postJson('/api/lab/tests', ['name' => 'Serum Electrolytes', 'price' => 400, 'parameters' => [['name' => 'Serum Potassium (K+)', 'unit' => 'mmol/L', 'reference_range' => '3.5 - 5.1'], ['name' => 'Spot Urine Potassium', 'unit' => 'mmol/L', 'reference_range' => null]]])->assertCreated()->json();
+        $order = $this->order($test['id']);
+        $item = $order['items'][0];
+        [$k, $urine] = [$item['results'][0]['id'], $item['results'][1]['id']];
+        $send = fn (string $value, array $more = []) => $this->putJson("/api/lab/orders/{$order['id']}/items/{$item['id']}", ['complete' => true, 'results' => [['id' => $k, 'value' => $value, 'flag' => 'high'], ['id' => $urine, 'value' => '90', 'flag' => null]]] + $more);
+
+        // The lab's list starts from the usual limits, and is its own to change.
+        $this->getJson('/api/lab/settings')->assertOk()->assertJsonPath('critical_values.4.name', 'Potassium')->assertJsonPath('critical_values.4.high', 6.5);
+
+        // 6.9 is above 6.5: refused until the lab says whom it told. A urine potassium of 90 is not a blood potassium.
+        $send('6.9')->assertStatus(422)->assertJsonPath('errors.informed.0', 'Critical value: Serum Potassium (K+) 6.9 mmol/L, above 6.5. Tell the doctor now, and say whom you told.');
+        $saved = $send('6.9', ['informed' => ' Dr Sample Rao, by phone '])->assertOk()->json('items.0');
+        $this->assertSame(['Serum Potassium (K+) 6.9 mmol/L, above 6.5', 'Dr Sample Rao, by phone'], [$saved['critical_note'], $saved['critical_informed']]);
+        $this->assertNotNull($saved['critical_informed_at']);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'lab.critical']);
+
+        // Corrected to a value that is not critical: the record goes with it. A draft (not reported) asks nothing.
+        $this->putJson("/api/lab/orders/{$order['id']}/items/{$item['id']}", ['complete' => false, 'results' => [['id' => $k, 'value' => '6.9', 'flag' => 'high']]])->assertOk();
+        $cleared = $send('4.4')->assertOk()->json('items.0');
+        $this->assertNull($cleared['critical_note']);
+        $this->assertNull($cleared['critical_informed']);
+
+        // The hospital changes a limit: 6.9 is no longer critical once the limit is 7.
+        $list = $this->getJson('/api/lab/settings')->json('critical_values');
+        $list[4]['high'] = 7;
+        $this->putJson('/api/lab/settings', ['print_sample_date' => true, 'print_approved_date' => true, 'approval_required' => false, 'allow_print_without_payment' => true, 'each_test_on_new_page' => false, 'letterhead_top_mm' => 40, 'letterhead_bottom_mm' => 20, 'critical_values' => $list])->assertOk()->assertJsonPath('critical_values.4.high', 7);
+        $send('6.9')->assertOk();
+    }
+
+    public function test_counts_typed_either_way_are_read_in_the_unit_of_their_limit(): void
+    {
+        $check = fn (string $name, string $value) => \App\Support\CriticalValues::check($name, $value, \App\Support\CriticalValues::DEFAULTS);
+        $this->assertSame([null, null, 'below 0.2', 'below 0.2'], [$check('Platelet Count', '2.4'), $check('Platelets', '240,000'), $check('Platelets Count', '0.15'), $check('Platelets', '15000')]);
+        $this->assertSame([null, null, 'above 50000', 'below 2000'], [$check('Total WBC Count', '7,330'), $check('WBCs', '7.3'), $check('Total WBC Count', '62000'), $check('WBCs', '1.2')]);
+        $this->assertSame(['below 5', null, null, null], [$check('Haemoglobin (Hb)', '4.6'), $check('Glycosylated Haemoglobin - HbA1c', '4.6'), $check('Mean Corpuscular Haemoglobin (MCH)', '4'), $check('Haemoglobin (Hb)', 'Nil')]);
+        $this->assertSame(['above 450', 'below 50', null, 'above 100', 'above 200'], [$check('Random Blood Sugar - RBS', '512'), $check('Fasting Blood Sugar (FBS)', '42'), $check('Fasting Urine Sugar', '900'), $check('Blood Urea Nitrogen (BUN)', '120'), $check('Blood Urea', '240')]);
+    }
+
     /** The blood count as it was: 13 fields under two headings. */
     private function older(): array
     {
@@ -96,7 +136,7 @@ class LabTemplateVersionsTest extends TestCase
     {
         $item = $order['items'][0];
         $values = collect($item['results'])->where('is_heading', false)->values()->map(fn ($r, $i) => ['id' => $r['id'], 'value' => (string) (10 + $i)])->all();
-        $this->putJson("/api/lab/orders/{$order['id']}/items/{$item['id']}", ['results' => $values, 'complete' => true])->assertOk();
+        $this->putJson("/api/lab/orders/{$order['id']}/items/{$item['id']}", ['results' => $values, 'complete' => true, 'informed' => 'Sample doctor'])->assertOk(); // made-up values may be critical ones
 
         return $this->putJson("/api/lab/orders/{$order['id']}/items/{$item['id']}/approve", ['approved' => true])->assertOk()->json();
     }

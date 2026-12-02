@@ -1306,6 +1306,81 @@ test.describe('the lab report on its A4 sheet', () => {
   })
 })
 
+test.describe('a short report on its A4 sheet', () => {
+  test('has its signatures at the foot of the page in print, not under the last result', async ({ page }) => {
+    await page.setViewportSize({ width: 794, height: 1123 })
+    await page.addInitScript(() => (window.print = () => undefined))
+    await page.route('**/api/lab/orders/44', (route) => route.fulfill({ json: { ...sugarOrder, items: [sugarOrder.items[2]] } }))
+    await page.route('**/api/lab/settings', (route) => route.fulfill({ json: labSettings }))
+    await page.route('**/api/users/*/s*', (route) => route.fulfill({ status: 404, json: {} }))
+    await open(page, '/lab/orders/44/print?view=1', 'Sample Venkata Ramana Murthy')
+    const gap = () => page.evaluate(() => { const sign = document.querySelector('.lab-signatures')!.getBoundingClientRect(); const last = document.querySelector('.lab-end')!.getBoundingClientRect(); return Math.round(sign.top - last.bottom) })
+    // On the screen the signatures follow the report.
+    expect(await gap()).toBeLessThan(80)
+    await page.emulateMedia({ media: 'print' })
+    // On paper the report is as tall as the A4 page inside its margins (297 − 10 − 10 − 3 mm), and the signatures are at its foot.
+    const sheet = await page.locator('.lab-report').evaluate((el) => el.getBoundingClientRect().height)
+    expect(Math.abs(sheet - (274 * 96) / 25.4)).toBeLessThan(4)
+    expect(await gap()).toBeGreaterThan(400)
+    const foot = await page.evaluate(() => Math.round(document.querySelector('.lab-report')!.getBoundingClientRect().bottom - document.querySelector('.lab-signatures')!.getBoundingClientRect().bottom))
+    expect(foot).toBeLessThan(60)
+  })
+
+  test('a short prescription has the next visit and the signature at the foot of the page in print', async ({ page }) => {
+    await page.setViewportSize({ width: 794, height: 1123 })
+    await page.route('**/api/appointments/12/consultation', (route) => route.fulfill({ json: { ...writtenVisit, consultation: { ...writtenVisit.consultation, history: null, findings: null, general_exam: {}, general_exam_notes: null, investigations: [], past_medication: null, medicines: writtenVisit.consultation.medicines.slice(0, 2) } } }))
+    await page.route('**/api/users/*/s*', (route) => route.fulfill({ status: 404, json: {} }))
+    await open(page, '/visits/12/print?view=1', 'Sample Venkata Ramana Murthy')
+    await page.emulateMedia({ media: 'print' })
+    const [sheet, foot] = await page.evaluate(() => { const s = document.querySelector('.rxp-sheet')!.getBoundingClientRect(); const f = document.querySelector('.rxp-foot')!.getBoundingClientRect(); return [s.height, Math.round(s.bottom - f.bottom)] })
+    expect(Math.abs(sheet - (270 * 96) / 25.4)).toBeLessThan(4)
+    expect(foot).toBeLessThan(60)
+  })
+})
+
+test.describe('a critical lab value', () => {
+  test('is marked while it is typed, and is saved only once the technician says whom they informed', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    const entering = { ...reportedOrder, id: 42, order_no: 'L000042', items: [{ ...reportedOrder.items[0], stage: 'collected', reported_at: null, reporter: null, results: (reportedOrder.items[0].results as Record<string, unknown>[]).map((r) => ({ ...r, value: null, flag: null })) }] }
+    await page.route('**/api/lab/orders/42', (route) => route.fulfill({ json: entering }))
+    await page.route('**/api/lab/settings', (route) => route.fulfill({ json: labSettings }))
+    const sent: Record<string, unknown>[] = []
+    await page.route('**/api/lab/orders/42/items/61', (route) => {
+      const body = route.request().postDataJSON()
+      sent.push(body)
+      if (!body.informed) return route.fulfill({ status: 422, json: { message: 'x', errors: { informed: ['Critical value: Haemoglobin 4.6 g/dL, below 5. Tell the doctor now, and say whom you told.'] } } })
+      return route.fulfill({ json: { ...entering, items: [{ ...reportedOrder.items[0], critical_note: 'Haemoglobin 4.6 g/dL, below 5', critical_informed: body.informed, critical_informed_at: `${TODAY} 11:05` }] } })
+    })
+    await page.goto('/lab?open=42')
+    const results = page.getByRole('dialog')
+    await results.getByLabel('Result for Haemoglobin').fill('4.6')
+    await expect(results.getByText('Critical · below 5')).toBeVisible()
+    await expect(results.getByRole('row', { name: /^Haemoglobin/ })).toHaveScreenshot('lab-critical-row-1280.png')
+    await results.getByRole('button', { name: 'Mark reported' }).click()
+    // The server refuses it; the window asks whom the lab informed, and sends it again with the answer.
+    const asked = page.getByRole('dialog').filter({ hasText: 'Critical value: tell the doctor now' })
+    await expect(asked.getByText('Haemoglobin 4.6 g/dL, below 5.')).toBeVisible()
+    await asked.getByLabel('Whom did you inform, and how?').fill('Dr Sample Rao, by phone')
+    await asked.getByRole('button', { name: 'Record and save the result' }).click()
+    await expect.poll(() => sent.length).toBe(2)
+    expect(sent[1].informed).toBe('Dr Sample Rao, by phone')
+    await expect(results.getByRole('note')).toContainText('Informed: Dr Sample Rao, by phone')
+  })
+
+  test('the limits are the lab’s own list under Preferences', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.route('**/api/lab/settings', (route) => route.fulfill({ json: labSettings }))
+    await open(page, '/lab/settings', 'Critical values')
+    const list = page.locator('table.critical-list')
+    await expect(list.getByLabel('Potassium: critical above')).toHaveValue('6.5')
+    await list.getByLabel('Potassium: critical above').fill('6')
+    await expect(list.getByLabel('Potassium: critical above')).toHaveValue('6')
+    await page.getByRole('button', { name: '+ Add a reading' }).click()
+    await expect(list.getByRole('row')).toHaveCount(4)
+    await expect(list).toHaveScreenshot('lab-critical-list-1280.png')
+  })
+})
+
 test.describe('a patient’s lab results by date', () => {
   for (const width of [900, 380]) {
     test(`sets repeated tests side by side, a column a day, newest first, at ${width}px`, async ({ page }) => {

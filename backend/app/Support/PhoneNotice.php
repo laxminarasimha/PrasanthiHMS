@@ -10,6 +10,7 @@ use App\Models\Bed;
 use App\Models\DischargeSummary;
 use App\Models\Expense;
 use App\Models\LabOrder;
+use App\Models\LabOrderItem;
 use App\Models\LabResult;
 use App\Models\PushSubscription;
 use App\Models\RepVisit;
@@ -180,6 +181,23 @@ final class PhoneNotice
                 'body' => implode(' · ', $words),
                 'url' => '/doctor/results',
                 'tag' => 'lab-'.$order->id,
+                'kind' => self::LAB,
+            ]);
+        });
+    }
+
+    /**
+     * A doctor is told at once when a test they asked for has a critical value: the patient and the test. The value
+     * itself does not travel in the notice; it is read in the results.
+     */
+    public static function criticalValue(LabOrder $order, LabOrderItem $item, int $doctorId): void
+    {
+        self::safely(function () use ($order, $item, $doctorId) {
+            self::later($doctorId, [
+                'title' => 'Critical lab value',
+                'body' => ($order->patient?->name ?? 'A patient').' · '.$item->test_name.' · open the results now',
+                'url' => '/doctor/results',
+                'tag' => 'lab-critical-'.$item->id,
                 'kind' => self::LAB,
             ]);
         });

@@ -9,6 +9,8 @@ import { PatientLink } from './PatientLink'
 import { testLabel } from '../labName'
 import { ask } from '../questions'
 import { saved } from '../layers'
+import { criticalFor } from '../criticalValues'
+import { askText } from '../questions'
 import { Popup } from './Popup'
 
 type Props = {
@@ -105,7 +107,16 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
       apply((await api.put<LabOrder>(`/lab/orders/${order.id}/items/${url}`, body)).data, reset)
       onChange()
     } catch (err) {
-      setError(Object.values(fieldErrors(err))[0])
+      const why = fieldErrors(err)
+      // A critical value: the server will not report it until the lab says whom it told. Asked here, then sent again.
+      if (why.informed && !('informed' in body)) {
+        setSaving(false)
+        const told = await askText({ title: 'Critical value: tell the doctor now', body: why.informed.replace(/^Critical value: /, '').replace(/ Tell the doctor now.*$/, ''), label: 'Whom did you inform, and how?', placeholder: 'For example: Dr Sample Rao, by phone', min: 2, yes: 'Record and save the result' })
+        if (told) return send(url, { ...body, informed: told }, reset)
+        setError('Not saved: a critical value is reported only after the doctor is told.')
+        return
+      }
+      setError(Object.values(why)[0])
     } finally {
       setSaving(false)
     }
@@ -341,6 +352,12 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
                 {item.approved_at && <> · Approved {stamp(item.approved_at)}{item.approver ? ` by ${item.approver.name}` : ''}</>}
               </p>
             )}
+            {item.critical_note && (
+              <p className="lab-critical-note" role="note">
+                <strong>Critical value:</strong> {item.critical_note}.{' '}
+                {item.critical_informed ? `Informed: ${item.critical_informed}${item.critical_informed_at ? `, ${stamp(item.critical_informed_at)}` : ''}.` : 'Nobody is recorded as informed yet.'}
+              </p>
+            )}
 
             {item.kind === 'text' ? (
               <textarea
@@ -372,6 +389,7 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
                       )
                     }
                     const flag = flagFor(draft.values[r.id] ?? '', r.reference_range, order.patient.gender)
+                    const critical = criticalFor(r.parameter, draft.values[r.id], settings?.critical_values)
                     return (
                       <tr key={r.id} className="static">
                         <td>{r.parameter}</td>
@@ -387,7 +405,7 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
                               aria-label={`Result for ${r.parameter}`}
                             />
                             {r.unit && <small className="muted unit-inline">{r.unit}</small>}
-                            {flag && <span className={`pill ${flag === 'high' ? 'off' : 'status-ongoing'}`}>{flag === 'high' ? 'High' : 'Low'}</span>}
+                            {critical ? <span className="pill lab-critical" title={`Critical: ${critical}. Tell the doctor now.`}>Critical · {critical}</span> : flag && <span className={`pill ${flag === 'high' ? 'off' : 'status-ongoing'}`}>{flag === 'high' ? 'High' : 'Low'}</span>}
                           </div>
                         </td>
                         <td className="col-unit">{r.unit ?? ''}</td>

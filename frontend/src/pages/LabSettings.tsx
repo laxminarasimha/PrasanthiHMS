@@ -22,6 +22,7 @@ const LAYOUT: Toggle[] = [
   ['print_sample_date', 'Print the sample collection date', ''],
   ['print_approved_date', 'Print the approval date', ''],
   ['print_end_mark', 'Print "End of report" after the last result', ''],
+  ['print_critical_informed', 'Print whom a critical value was informed to', 'A line under the test: “Critical value informed to Dr … on …”, from what the technician recorded when saving it.'],
   ['print_interpretation', 'Print the interpretation under a test that has one', 'A small note on how to read the result (the cut-offs of a fasting sugar, an HbA1c, a TSH), written on the test’s template under Report templates. It can be left out of one print from the results window.'],
   ['abnormal_in_red', 'Print abnormal results in red', 'A result outside its reference interval is always bold, with ▲ H or ▼ L beside it. On: it is red as well. Off: bold black, for a black-and-white printer.'],
   ['print_outside_lab', 'Print where a test was done, when it was an outside lab', 'A small “Processed at …” with the outside lab’s name after the test name.'],
@@ -57,6 +58,9 @@ export function LabSettings() {
   // The lab's departments, in the order they are printed.
   const departments = form.departments ?? []
   const setDepartments = (next: string[]) => setForm({ ...form, departments: next })
+  // The lab's critical limits, a line a reading.
+  const critical = form.critical_values ?? []
+  const setCritical = (index: number, change: Partial<(typeof critical)[number]>) => setForm({ ...form, critical_values: critical.map((row, i) => (i === index ? { ...row, ...change } : row)) })
   const moveDepartment = (index: number, to: number) => {
     if (to < 0 || to >= departments.length) return
     const next = [...departments]
@@ -213,6 +217,55 @@ export function LabSettings() {
           </div>
           <p className="muted small">Removing a department here does not change the tests filed under it; they print after the listed ones until they are moved.</p>
           {errors['departments.0'] && <p className="form-error">{errors['departments.0']}</p>}
+
+          <h3>Critical values</h3>
+          <p className="muted small">
+            A result beyond one of these limits is critical: the technician is warned while typing, the result is saved only after they record whom they informed, and the doctor who asked for the test gets a notification on their phone. The list starts from limits commonly used for adults; check each against how your lab reports (the units especially) and change it. A reading is matched by the words in its name; urine tests and ratios are never matched.
+          </p>
+          <div className="table-wrap">
+            <table className="compact critical-list">
+              <thead>
+                <tr>
+                  <th>Reading</th>
+                  <th>Words in its name</th>
+                  <th className="num">Critical below</th>
+                  <th className="num">Critical above</th>
+                  <th>Unit</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {critical.map((row, i) => (
+                  <tr key={i} className="static">
+                    <td>
+                      <input value={row.name} maxLength={80} onChange={(e) => setCritical(i, { name: e.target.value })} aria-label={`Reading ${i + 1}`} />
+                    </td>
+                    <td>
+                      <input value={row.match} maxLength={255} placeholder="potassium" onChange={(e) => setCritical(i, { match: e.target.value })} aria-label={`Words in the name of ${row.name || `reading ${i + 1}`}`} title="Words separated by commas; any one of them in a reading's name" />
+                    </td>
+                    <td className="num">
+                      <input className="narrow" inputMode="decimal" value={row.low ?? ''} onChange={(e) => setCritical(i, { low: e.target.value === '' ? null : Number(e.target.value) })} aria-label={`${row.name}: critical below`} />
+                    </td>
+                    <td className="num">
+                      <input className="narrow" inputMode="decimal" value={row.high ?? ''} onChange={(e) => setCritical(i, { high: e.target.value === '' ? null : Number(e.target.value) })} aria-label={`${row.name}: critical above`} />
+                    </td>
+                    <td>
+                      <input className="narrow" value={row.unit} maxLength={30} onChange={(e) => setCritical(i, { unit: e.target.value })} aria-label={`Unit of ${row.name}`} />
+                    </td>
+                    <td>
+                      <button type="button" className="link danger" onClick={() => setForm({ ...form, critical_values: critical.filter((_, at) => at !== i) })} aria-label={`Remove ${row.name}`}>
+                        ✕
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <button type="button" className="btn ghost small-btn" onClick={() => setForm({ ...form, critical_values: [...critical, { name: '', match: '', low: null, high: null, unit: '' }] })}>
+            + Add a reading
+          </button>
+          {Object.keys(errors).some((key) => key.startsWith('critical_values')) && <p className="form-error">Each line needs the reading’s name, the words to find it by, and numbers for its limits.</p>}
 
           <h3>Layout of the printed report</h3>
           {toggles(LAYOUT)}

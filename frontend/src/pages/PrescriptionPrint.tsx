@@ -198,7 +198,8 @@ export function PrescriptionPrint() {
           <span className="muted small">For a PDF, choose “Save as PDF” as the printer in the window that opens. The file is named after the patient and the day.</span>
         </div>
       )}
-      <div className="rxp-sheet" ref={sheet}>
+      {/* A short prescription has the next visit and the signature at the foot of its A4 page, not in the middle of it. */}
+      <div className="rxp-sheet" ref={sheet} style={{ ['--sheet-h' as string]: `calc(297mm - ${set?.margin_top_mm ?? A4.margin}mm - ${set?.margin_bottom_mm ?? A4.margin}mm - 3mm)` }}>
       {layout?.letterhead ? (
         <div className="letterhead-gap no-print" style={{ height: `${layout.margin_top_mm}mm` }}>
           Space left for the letterhead ({layout.margin_top_mm} mm)

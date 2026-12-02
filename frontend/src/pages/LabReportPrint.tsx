@@ -134,7 +134,13 @@ export function LabReportPrint() {
   }
 
   return (
-    <div className="receipt prescription lab-report" ref={sheet}>
+    // A report shorter than its sheet has its signatures at the foot of the A4 page, not under the last result in the
+    // middle of it (the owner, 2026-12-03): on paper the report is as tall as the page inside its margins.
+    <div
+      className={`receipt prescription lab-report${pageBreaks ? '' : ' to-foot'}`}
+      ref={sheet}
+      style={{ ['--sheet-h' as string]: `calc(297mm - ${letterhead ? settings.letterhead_top_mm : A4.top}mm - ${letterhead ? settings.letterhead_bottom_mm : A4.bottom}mm - 3mm)` }}
+    >
       {/* A4 always: the hospital's paper and its letterheads. On a letterhead the top and the foot of every page are left clear. */}
       {letterhead ? (
         <style>{`@media print { @page { size: A4; margin: ${settings.letterhead_top_mm}mm 12mm ${settings.letterhead_bottom_mm}mm; } }`}</style>
@@ -271,6 +277,14 @@ export function LabReportBody({ plan, settings, tabular, notes = settings.print_
         <tr>
           <td colSpan={4} className="lab-comment">
             <strong>Comment:</strong> {item.remarks}
+          </td>
+        </tr>
+      )}
+      {settings.print_critical_informed !== false && item.critical_note && item.critical_informed && (
+        <tr>
+          <td colSpan={4} className="lab-comment lab-critical-line">
+            <strong>Critical value</strong> informed to {item.critical_informed}
+            {item.critical_informed_at ? ` on ${stamp(item.critical_informed_at)}` : ''}.
           </td>
         </tr>
       )}
