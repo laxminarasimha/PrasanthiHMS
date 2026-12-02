@@ -46,7 +46,10 @@ type Props = {
 }
 
 /** The medicine grid used on the visit pad and in Rx groups. */
-export function MedicineRows({ rows, onChange, names = [], defaults = [], invalid, frequencies = FREQUENCIES, timings = TIMINGS }: Props) {
+export function MedicineRows({ rows: given, onChange, names = [], defaults = [], invalid, frequencies = FREQUENCIES, timings = TIMINGS }: Props) {
+  // There is always one empty row at the foot, so the next medicine is typed without pressing anything (the owner,
+  // 2026-12-02, as in HealthPlix). It is only shown: it joins the list when something is typed in it.
+  const rows = given.length === 0 || given[given.length - 1].medicine.trim() ? [...given, emptyMedicine()] : given
   const set = (index: number, key: keyof Medicine, value: string) =>
     onChange(
       rows.map((row, i) => {
@@ -82,10 +85,6 @@ export function MedicineRows({ rows, onChange, names = [], defaults = [], invali
     const next = [...rows]
     ;[next[index], next[to]] = [next[to], next[index]]
     onChange(next)
-  }
-  const addRow = () => {
-    onChange([...rows, emptyMedicine()])
-    goTo(rows.length, 'medicine')
   }
 
   // While a medicine is being typed, the pharmacy's list is searched by brand and by the drug inside,
@@ -196,10 +195,10 @@ export function MedicineRows({ rows, onChange, names = [], defaults = [], invali
               onChange={(e) => set(i, field, e.target.value)}
               onFocus={() => setFocus(field === 'instructions' ? null : { row: i, field })}
               onKeyDown={(e) => {
-                // Enter on the last box of the last line starts the next medicine.
-                if (e.key === 'Enter' && field === 'instructions' && i === rows.length - 1 && m.medicine.trim()) {
+                // Enter on the last box of a line goes to the next medicine: the empty row is already there.
+                if (e.key === 'Enter' && field === 'instructions' && m.medicine.trim()) {
                   e.preventDefault()
-                  addRow()
+                  goTo(i + 1, 'medicine')
                 }
               }}
               aria-label={`${label} of medicine ${i + 1}`}
@@ -299,9 +298,6 @@ export function MedicineRows({ rows, onChange, names = [], defaults = [], invali
           ))}
         </ul>
       )}
-      <button type="button" className="link add-medicine" onClick={addRow}>
-        + Add medicine
-      </button>
     </>
   )
 }
