@@ -120,6 +120,31 @@ const onDay = (id: number, day: string, hb: string, hbFlag: 'low' | null, sugar:
   ],
 })
 export const ordersByDate = [onDay(47, TODAY, '11.8', 'low', '104', 'high'), onDay(46, '2026-11-20', '10.9', 'low', '142', 'high'), onDay(45, '2026-11-05', '9.6', 'low', '96', null)]
+/** An admin's To do: a few tasks of their own and waiting work from several parts of the hospital. Made-up. */
+const waitingRows = (n: number, text: (i: number) => string, detail: string, to: string) => Array.from({ length: n }, (_, i) => ({ text: text(i + 1), detail, to }))
+export const todoScreen = {
+  today: TODAY, can_give: true,
+  tasks: [
+    { id: 1, title: 'Ring the oxygen supplier', notes: 'Two cylinders short last week', assigned_to: 1, created_by: 1, due_on: '2026-11-28', important: true, repeats: 'none', done_at: null, done_note: null },
+    { id: 2, title: 'Check the crash cart', notes: null, assigned_to: 1, created_by: 1, due_on: TODAY, important: false, repeats: 'weekly', done_at: null, done_note: null },
+    { id: 3, title: 'Renew the fire licence', notes: null, assigned_to: 1, created_by: 1, due_on: null, important: false, repeats: 'none', done_at: null, done_note: null },
+  ],
+  done: [],
+  waiting: [
+    { key: 'desk', label: 'Front desk', items: [
+      { key: 'unbilled', label: 'Visits not billed', help: 'Seen today with no bill.', to: '/front-desk', urgent: false, count: 3, rows: waitingRows(3, (i) => `Sample Patient ${i}`, 'Dr Sample Rao · 10:15 AM', '/front-desk?q=2026110001') },
+      { key: 'dues', label: 'Bills with money due', help: '', to: '/front-desk/bills', urgent: false, count: 2, rows: waitingRows(2, (i) => `B00002${i} · Sample Walk In`, '₹300 due', '/front-desk/bills?open=22') },
+    ] },
+    { key: 'lab', label: 'Lab', items: [
+      { key: 'collect', label: 'Samples not collected', help: '', to: '/lab', urgent: true, count: 2, rows: waitingRows(2, (i) => `L00004${i} · Sample Lakshmi Devi`, 'Waiting 40 min', '/lab?open=41') },
+      { key: 'enter', label: 'Results to enter', help: '', to: '/lab', urgent: false, count: 12, rows: waitingRows(12, (i) => `L0000${50 + i} · Sample Patient ${i}`, 'Lipid Profile', '/lab?open=42'), more: 3 },
+    ] },
+    { key: 'pharmacy', label: 'Pharmacy', items: [
+      { key: 'expiring', label: 'Medicines expiring soon', help: 'Within 60 days.', to: '/pharmacy/inventory', urgent: false, count: 14, rows: [] },
+      { key: 'invoices', label: 'Stockist bills to pay', help: '', to: '/pharmacy/purchases', urgent: false, count: 2, rows: waitingRows(2, (i) => `Sample Stockist ${i}`, '₹12,400 due', '/pharmacy/purchases?invoice=5') },
+    ] },
+  ],
+}
 export const labSettings = {
   lab_name: '', lab_address: '', technician_1: 'Sample Technician', technician_2: '', letterhead_top_mm: 40, letterhead_bottom_mm: 20, each_test_on_new_page: false, allow_print_without_payment: true,
   print_sample_date: true, print_approved_date: true, approval_required: false, tabular_print: false, departments: ['Haematology', 'Biochemistry', 'Clinical Pathology', 'Serology'], group_by_department: true,
@@ -274,6 +299,7 @@ const answers: Record<string, unknown> = {
   // The day as the calendar reads it: the hospital's hours and slots, nobody away, the same visits.
   '/api/appointments/calendar': { settings: { slot_minutes: 15, slot_limit: 0, morning_start: '09:00', morning_end: '13:00', evening_start: '17:00', evening_end: '20:00' }, blocks: [], data: appointments },
   '/api/doctor/queue': queue,
+  '/api/todo': todoScreen,
   '/api/lab/orders': labOrders,
   '/api/pharmacy/inventory': { counts: { zero: 3 } },
   '/api/pharmacy/stock': stock,
