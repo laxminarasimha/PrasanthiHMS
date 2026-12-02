@@ -841,6 +841,33 @@ test.describe('the doctor’s visit pad', () => {
   })
 
   for (const width of [1280, 380]) {
+    test(`shows the last visit of a patient seen before, and each medicine goes on, is changed or is stopped, at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await open(page, '/visits/12', 'Sample Venkata Ramana Murthy')
+      const last = page.locator('.last-visit')
+      await expect(last.locator('summary strong')).toHaveText('Last visit · 02 Nov')
+      await expect(last.getByText('28 days ago')).toBeVisible()
+      await expect(last.getByText('Essential hypertension')).toBeVisible()
+      // Continue puts the medicine on today's list as it was given.
+      await last.getByRole('group', { name: 'Amlodipine 5mg Tablet today' }).getByRole('button', { name: 'Continue' }).click()
+      await expect(page.getByLabel('Medicine 1', { exact: true })).toHaveValue('Amlodipine 5mg Tablet')
+      await expect(page.getByLabel('Duration of medicine 1')).toHaveValue('30 days')
+      // Stop keeps it off the list and says so in the advice, for the patient to read.
+      await last.getByRole('group', { name: 'Pantoprazole 40mg Tablet today' }).getByRole('button', { name: 'Stop' }).click()
+      await expect(page.getByLabel('Advice 1', { exact: true })).toHaveValue('Stop Pantoprazole 40mg Tablet')
+      await expect(page.getByLabel('Medicine 2', { exact: true })).toHaveValue('')
+      // Today's vitals are read against the last visit's.
+      await page.getByLabel('Weight (kg)').fill('70')
+      await page.getByLabel('BP systolic').fill('126')
+      await expect(page.getByLabel('Change since the last visit')).toContainText('Weight ↑ 2 kg')
+      await expect(page.getByLabel('Change since the last visit')).toContainText('BP sys ↓ 12')
+      expect(await page.evaluate(() => [...document.querySelectorAll('.last-visit *')].filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1).length)).toBe(0)
+      await page.evaluate(() => window.scrollTo(0, 0))
+      await expect(page).toHaveScreenshot(`visit-pad-review-${width}.png`)
+    })
+  }
+
+  for (const width of [1280, 380]) {
     test(`has its vitals, complaints, history and examination as small tables, and brings parts of the last visit over, at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
       await open(page, '/visits/12', 'Sample Venkata Ramana Murthy')
