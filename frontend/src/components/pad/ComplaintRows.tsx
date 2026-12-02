@@ -1,31 +1,31 @@
 import { useRef, type KeyboardEvent } from 'react'
+import { COMPLAINTS } from '../../complaintList'
 import { formatComplaints, noComplaint, parseComplaints, type Complaint } from '../../padText'
 
 type Props = {
   /** The complaints as text, one a line. */
   value: string
   onChange: (value: string) => void
-  /** Complaints this doctor has written before, offered while one is typed. */
-  known?: string[]
   invalid?: boolean
 }
 
 const FREQUENCIES = ['Constant', 'Intermittent', 'Occasional', 'Daily', 'At night', 'After food', 'On exertion']
 const SEVERITIES = ['Mild', 'Moderate', 'Severe']
-const COLUMNS: { key: keyof Complaint; label: string; placeholder: string; list?: string; type?: string }[] = [
+const COLUMNS: { key: keyof Complaint; label: string; placeholder: string; list?: string }[] = [
   { key: 'name', label: 'Complaint', placeholder: 'What the patient reports', list: 'pad-complaints-known' },
-  { key: 'frequency', label: 'Frequency', placeholder: 'How often', list: 'pad-complaint-frequency' },
-  { key: 'severity', label: 'Severity', placeholder: 'How bad', list: 'pad-complaint-severity' },
-  { key: 'duration', label: 'Duration', placeholder: 'e.g. 5 days' },
-  { key: 'since', label: 'Since', placeholder: '', type: 'date' },
+  { key: 'frequency', label: 'Frequency', placeholder: 'Freq.', list: 'pad-complaint-frequency' },
+  { key: 'severity', label: 'Severity', placeholder: 'Severity', list: 'pad-complaint-severity' },
+  { key: 'duration', label: 'Duration', placeholder: '5 days' },
 ]
 
 /**
- * The complaints as a table, as HealthPlix has it (the owner, 2026-12-02): the complaint, how often, how bad, for how
- * long and since which day. There is always one empty row at the foot. Each row is one line of the complaints' text
- * ("Cough × 5 days · Frequency: At night · Severity: Moderate · Since: 27 Nov 2026"), so the prescription reads well.
+ * The complaints as a table, as HealthPlix has it (the owner, 2026-12-02): the complaint, how often, how bad and for
+ * how long. While a complaint is typed the hospital's list of complaints is offered, by system, not what was written
+ * before. There is always one empty row at the foot. Each row is one line of the complaints' text
+ * ("Cough × 5 days · Frequency: At night · Severity: Moderate"), so the prescription reads well. A day written with a
+ * complaint before the "Since" column was taken away stays in its line.
  */
-export function ComplaintRows({ value, onChange, known = [], invalid }: Props) {
+export function ComplaintRows({ value, onChange, invalid }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const written = parseComplaints(value)
   const rows = written.length === 0 || written[written.length - 1].name.trim() ? [...written, noComplaint()] : written
@@ -64,10 +64,7 @@ export function ComplaintRows({ value, onChange, known = [], invalid }: Props) {
             <input
               key={col.key}
               data-cell={`${i}-${n}`}
-              type={col.type ?? 'text'}
               list={col.list}
-              // A day written some other way than a date (older notes) is shown as it was written.
-              {...(col.type === 'date' && c.since && !/^\d{4}-\d{2}-\d{2}$/.test(c.since) ? { type: 'text' } : {})}
               value={c[col.key]}
               placeholder={col.placeholder}
               onChange={(e) => set(i, col.key, e.target.value)}
@@ -83,8 +80,8 @@ export function ComplaintRows({ value, onChange, known = [], invalid }: Props) {
         </div>
       ))}
       <datalist id="pad-complaints-known">
-        {known.map((text) => (
-          <option key={text} value={text} />
+        {COMPLAINTS.map((c) => (
+          <option key={c.name} value={c.name} label={c.system} />
         ))}
       </datalist>
       <datalist id="pad-complaint-frequency">

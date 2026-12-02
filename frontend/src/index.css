@@ -2042,12 +2042,24 @@ td strong { font-weight: 650; }
 @media screen and (max-width: 520px) { .pad-lines.two .pad-line { grid-template-columns: 22px minmax(0, 1fr); } .pad-lines.two .pad-line-more { grid-column: 2; } }
 /* A table in the pad (the complaints): headings over small boxes, one empty row at the foot. */
 .pad-table { display: grid; grid-gap: 5px; }
-.pad-table-head, .pad-table-row { display: grid; grid-template-columns: 26px minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1fr) 150px 22px; grid-gap: 6px; align-items: center; }
+.pad-table-head, .pad-table-row { display: grid; grid-template-columns: 26px minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1fr) 22px; grid-gap: 6px; align-items: center; }
 .pad-table-head { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .pad-table-row input { width: 100%; min-width: 0; }
 .pad-table-row:last-child .pad-line-no { opacity: 0.45; }
 .pad-table-row .link:disabled, .inv-row .link:disabled { visibility: hidden; }
 .pad-read .pad-table-row:last-child:not(:nth-child(2)) { display: none; }
+/* A diagnosis a row, its ICD-10 code beside it once one is chosen from the list offered while it is typed. */
+.dx-rows { display: grid; grid-gap: 6px; }
+.dx-row { position: relative; display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; grid-gap: 6px; align-items: center; }
+.dx-row input { width: 100%; min-width: 0; }
+.dx-row:last-of-type .pad-line-no { opacity: 0.45; }
+.dx-code { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 9px; border-radius: 999px; background: var(--brand-soft); color: var(--brand-dark); font-family: ui-monospace, monospace; font-size: 0.84rem; font-weight: 700; white-space: nowrap; }
+.dx-code button { text-decoration: none; font-size: 1rem; line-height: 1; padding: 0 4px; }
+.dx-row .picker { position: absolute; left: 32px; right: 0; top: 100%; z-index: 30; max-height: 300px; overflow-y: auto; margin: 2px 0 0; padding: 4px; list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 10px 30px var(--shadow); }
+.dx-row .picker button { display: flex; gap: 10px; align-items: baseline; width: 100%; text-align: left; background: none; border: 0; padding: 7px 8px; border-radius: 6px; cursor: pointer; font: inherit; color: var(--text); }
+.dx-row .picker button.on, .dx-row .picker button:hover { background: var(--hover); }
+.dx-row .picker strong { font-family: ui-monospace, monospace; min-width: 52px; color: var(--brand-dark); }
+.pad-read .dx-row:last-of-type:not(:first-of-type) { display: none; }
 /* The history: a line for each complaint with what to ask, then the past history as small boxes. */
 .history-parts h4, .systemic h4 { margin: 10px 0 6px; font-size: 0.74rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .history-parts h4:first-child { margin-top: 0; }
@@ -2067,10 +2079,11 @@ td strong { font-weight: 650; }
 .pad-read .system-add, .pad-read .pad-sayings { display: none; }
 @media screen and (max-width: 700px) {
   .pad-table-head { display: none; }
-  .pad-table-row { grid-template-columns: 22px repeat(2, minmax(0, 1fr)) 22px; padding-bottom: 6px; border-bottom: 1px dashed var(--border); }
-  .pad-table-row > input:first-of-type { grid-column: 2 / span 2; }
-  .pad-table-row > input:nth-of-type(2), .pad-table-row > input:nth-of-type(4) { grid-column: 2; }
-  .pad-table-row > .link { grid-row: 1; grid-column: 4; }
+  .pad-table-row { grid-template-columns: 22px repeat(3, minmax(0, 1fr)) 22px; padding-bottom: 6px; border-bottom: 1px dashed var(--border); }
+  .pad-table-row > input:first-of-type { grid-column: 2 / span 3; }
+  .pad-table-row > input:nth-of-type(2) { grid-column: 2; }
+  .pad-table-row > input:not(:first-of-type) { padding-left: 8px; padding-right: 6px; }
+  .pad-table-row > .link { grid-row: 1; grid-column: 5; }
   .past-boxes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hpi-row label { grid-template-columns: minmax(0, 1fr); grid-gap: 3px; }
 }

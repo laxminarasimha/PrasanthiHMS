@@ -216,6 +216,8 @@ export async function openWithFakeServer(page: Page) {
         ],
       })
     }
+    // The ICD-10 list, searched while a diagnosis is typed.
+    if (path === '/api/icd-codes') return route.fulfill({ json: [{ code: 'G43.9', name: 'Migraine, unspecified' }, { code: 'G43.0', name: 'Migraine without aura' }, { code: 'G44.2', name: 'Tension-type headache' }] })
     const brief = path.match(/^\/api\/patients\/(\d+)\/brief$/)
     if (brief) return route.fulfill({ json: briefOf(Number(brief[1])) })
     return route.fulfill({ json: path in answers ? answers[path] : [] })

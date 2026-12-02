@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { setUnsaved } from '../unsaved'
 import { PatientDocuments } from '../components/PatientDocuments'
-import { IcdPicker, type IcdCode } from '../components/IcdPicker'
+import { type IcdCode } from '../components/IcdPicker'
 import { HealthSummary } from '../components/HealthSummary'
 import { LabResultsTable } from '../components/LabResultsTable'
 import { Link, useParams } from 'react-router-dom'
@@ -17,8 +17,8 @@ import type { Consultation, DoctorLibrary, LabCatalogueTest, LabOrder, PhraseKin
 import { testLabel } from '../labName'
 import { LabOrderLink } from '../components/RecordLinks'
 import { ask } from '../questions'
-import { LineRows } from '../components/LineRows'
 import { ComplaintRows } from '../components/pad/ComplaintRows'
+import { DiagnosisRows } from '../components/pad/DiagnosisRows'
 import { HistoryParts } from '../components/pad/HistoryParts'
 import { SystemicExam } from '../components/pad/SystemicExam'
 import { complaintNames } from '../padText'
@@ -589,8 +589,8 @@ export function VisitPad() {
     complaints: (
           <>
           <h3>Complaints</h3>
-          {/* A table, as in HealthPlix; complaints written before are offered while one is typed, not as chips under it. */}
-          <ComplaintRows value={form.complaints} onChange={set('complaints')} known={phrases('complaint').map((p) => p.text)} invalid={Boolean(errors.complaints)} />
+          {/* A table, as in HealthPlix; the hospital's list of complaints is offered while one is typed. */}
+          <ComplaintRows value={form.complaints} onChange={set('complaints')} invalid={Boolean(errors.complaints)} />
           {errors.complaints && <span className="field-error block">{errors.complaints}</span>}
           {lastButton('complaints')}
           </>
@@ -675,10 +675,9 @@ export function VisitPad() {
     diagnosis: (
           <>
           <h3>Diagnosis</h3>
-          <LineRows label="Diagnosis" placeholder="Diagnosis" value={form.diagnosis} onChange={set('diagnosis')} invalid={Boolean(errors.diagnosis)} />
+          {/* The diagnosis and its ICD-10 code are one box: the list is searched as the diagnosis is typed. */}
+          <DiagnosisRows value={form.diagnosis} onChange={set('diagnosis')} codes={codes} onCodes={setCodes} disabled={!writing} invalid={Boolean(errors.diagnosis)} />
           {errors.diagnosis && <span className="field-error block">{errors.diagnosis}</span>}
-          <PhraseChips phrases={phrases('diagnosis')} text={form.diagnosis} onPick={set('diagnosis')} />
-          <IcdPicker value={codes} onChange={setCodes} disabled={!writing} />
           {writing && (fromLast('diagnosis') || lastCodes.length > 0) && (
             <button
               type="button"
