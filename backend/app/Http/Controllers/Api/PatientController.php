@@ -125,10 +125,14 @@ class PatientController extends Controller
      */
     public function storeTemporary(Request $request): JsonResponse
     {
+        // A doctor may see someone who walked into the chamber before the desk has their number (the owner, 2026-12-02):
+        // a name is enough then, and the front desk fills in the rest when it bills them. Anyone else gives the mobile.
+        $needsMobile = ! $request->user()->allows('canConsult');
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'mobile' => ['required', 'string', 'regex:/^[0-9]{10}$/'],
+            'mobile' => [$needsMobile ? 'required' : 'nullable', 'string', 'regex:/^[0-9]{10}$/'],
         ], ['mobile.regex' => 'Enter a 10-digit mobile number.']);
+        $data['mobile'] = $data['mobile'] ?? '';
 
         $patient = Patient::create($data + [
             'gender' => 'other', 'is_temporary' => true, 'dob_estimated' => false,
