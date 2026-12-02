@@ -150,7 +150,34 @@ const briefOf = (patientId: number) =>
         visits: 6, stay: null, outstanding: 900, deposit_balance: 200,
       }
 
+// A visit open in the doctor's pad: nothing written yet today, and one earlier visit to bring things over from.
+const lastVisit = {
+  id: 71, weight_kg: 68, height_cm: 162, bp_systolic: 138, bp_diastolic: 86, pulse: 78, temperature_f: 98.4, spo2: 98, resp_rate: 16,
+  quick_notes: null, complaints: 'Giddiness on getting up, for one week', history: 'Hypertension for six years', past_medication: 'Amlodipine 5 mg once a day',
+  general_exam: { pallor: 'absent', edema: 'absent' }, general_exam_notes: null, findings: 'CVS: S1 S2 heard. RS: clear.', diagnosis: 'Essential hypertension',
+  diagnosis_codes: [{ code: 'I10', name: 'Essential (primary) hypertension' }], assessment_plan: 'Continue the same medicine; home BP chart', refer_to: null, tests_advised: null,
+  advice: 'Less salt. Walk for thirty minutes a day.', follow_up_on: null, completed_at: '2026-11-02T05:40:00.000000Z', doctor: doctors[0], amendments: [], investigations: [],
+  medicines: [
+    { id: 81, medicine: 'Amlodipine 5mg Tablet', dose: '1 tablet', frequency: '1-0-0', timing: 'After food', duration: '30 days', quantity: 30, instructions: null },
+    { id: 82, medicine: 'Pantoprazole 40mg Tablet', dose: '1 tablet', frequency: '1-0-0', timing: 'Before food', duration: '10 days', quantity: 10, instructions: null },
+  ],
+}
+const padVisit = {
+  appointment: { id: 12, scheduled_at: `${TODAY} 10:15`, status: 'arrived', notes: null, booked_via: null },
+  patient: { ...people[1], allergies: null, blood_group: null }, doctor: { ...doctors[0], department: 'General Medicine', signature_text: null },
+  service: { id: 1, name: 'Consultation' }, consultation: null, locked: false,
+}
+const padLibrary = {
+  doctor_id: doctors[0].id, phrases: [], rx_groups: [], templates: [], medicine_defaults: [], has_seal: false, pad_hidden_sections: [], pad_sections: [],
+  pad_section_order: ['quick_notes', 'vitals', 'complaints', 'history', 'past_medication', 'general_exam', 'systemic_exam', 'diagnosis', 'assessment_plan', 'tests', 'results', 'prescription', 'advice', 'follow_up'],
+  rx_settings: { frequencies: ['1-0-1', '1-0-0', '0-0-1'], timings: ['After food', 'Before food'], print_language: 'en', translations: [], capitalize_name: false },
+}
+
 const answers: Record<string, unknown> = {
+  '/api/appointments/12/consultation': padVisit,
+  [`/api/patients/${people[1].id}/consultations`]: [lastVisit],
+  '/api/doctor/library': padLibrary,
+  [`/api/patients/${people[1].id}/health`]: { sections: [], can_edit: false },
   '/api/front-desk/day-bills': dayBills,
   '/api/services': priceList,
   '/api/lab/tests': labTests,

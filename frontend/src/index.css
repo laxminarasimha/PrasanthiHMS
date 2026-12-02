@@ -779,6 +779,22 @@ textarea:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3p
 fieldset .field { margin-top: 12px; }
 fieldset .grid .field, fieldset .vitals .field { margin-top: 0; }
 .vitals { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; }
+/* The visit pad's vitals: all in one row on a computer, each a small box under its short name. */
+.vitals.one-row { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 2.1fr) repeat(4, minmax(0, 1fr)) minmax(0, 0.9fr); gap: 8px; align-items: end; }
+.vitals.one-row .vital { min-width: 0; }
+.vitals.one-row .field-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vitals.one-row .field-label small { font-weight: 400; color: var(--muted); }
+.vitals.one-row input { width: 100%; min-width: 0; padding-left: 8px; padding-right: 6px; -moz-appearance: textfield; appearance: textfield; }
+.vitals.one-row input::-webkit-outer-spin-button, .vitals.one-row input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.vitals.one-row .bmi { display: block; text-align: center; }
+.bp-pair { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 4px; color: var(--muted); }
+.last-vitals { margin: 6px 0 0; }
+.field-error.block { display: block; }
+.pad-tools .btn { white-space: normal; text-align: left; }
+/* Brings a part of the last visit into this one: a quiet link under the box it fills. */
+.from-last { display: inline-block; margin: 4px 0 0; padding: 4px 0; font-size: 0.86rem; }
+/* Narrower than a laptop, and on a phone: two rows of four, the BP pair taking two places. */
+@media (max-width: 1100px) { .vitals.one-row { grid-template-columns: repeat(4, minmax(0, 1fr)); } .vitals.one-row .bp { grid-column: span 2; } }
 .rx { display: flex; flex-direction: column; gap: 6px; overflow-x: auto; }
 .rx-row { display: grid; grid-template-columns: 24px minmax(180px, 2.2fr) 0.9fr 0.9fr 1fr 0.9fr 1.2fr auto; gap: 6px; align-items: start; min-width: 740px; }
 .rx-head { font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }

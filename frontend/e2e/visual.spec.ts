@@ -818,3 +818,31 @@ test.describe('the top search on the doctor’s screens', () => {
     })
   }
 })
+
+test.describe('the doctor’s visit pad', () => {
+  for (const width of [1280, 380]) {
+    test(`has the vitals in one row on a computer, and brings parts of the last visit over, at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await open(page, '/visits/12', 'Sample Venkata Ramana Murthy')
+      await expect(page.getByText(/^Last visit, 02 Nov: 68 kg · BP 138\/86/)).toBeVisible()
+      const tops = await page.locator('.vitals.one-row input').evaluateAll((boxes) => boxes.map((box) => Math.round(box.getBoundingClientRect().top)))
+      expect(tops).toHaveLength(8)
+      if (width >= 1280) expect(new Set(tops).size).toBe(1)
+      expect(await page.evaluate(() => [...document.querySelectorAll('.content *')].filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1 && !el.closest('.table-wrap, .rx-table, table, .pad-jump')).map((el) => `${el.tagName}.${el.className}`).slice(0, 5))).toEqual([])
+      // One part is brought over by the link under its box; nothing else is touched.
+      await page.locator('#pad-complaints').getByRole('button', { name: /From last visit/ }).click()
+      await expect(page.getByLabel('Complaints')).toHaveValue('Giddiness on getting up, for one week')
+      await expect(page.locator('#pad-complaints').getByRole('button', { name: /From last visit/ })).toHaveCount(0)
+      await expect(page.getByLabel('History')).toHaveValue('')
+      // On a phone the picture is of the vitals; on a computer, of the top of the pad.
+      if (width < 700) await page.locator('#pad-vitals').scrollIntoViewIfNeeded()
+      else await page.evaluate(() => window.scrollTo(0, 0))
+      await expect(page).toHaveScreenshot(`visit-pad-${width}.png`)
+      // The rest in one press: only the empty parts are filled, the medicines too.
+      await page.getByRole('button', { name: /Fill the empty parts from the last visit/ }).click()
+      await expect(page.getByLabel('History')).toHaveValue('Hypertension for six years')
+      await expect(page.locator('#pad-diagnosis textarea')).toHaveValue('Essential hypertension')
+      await expect(page.getByLabel('Complaints')).toHaveValue('Giddiness on getting up, for one week')
+    })
+  }
+})
