@@ -414,7 +414,7 @@ class ConsultationController extends Controller
 
         return [
             // attributesToArray applies the model's date formats; only() would hand back raw UTC timestamps.
-            'appointment' => array_intersect_key($appointment->attributesToArray(), array_flip(['id', 'scheduled_at', 'status', 'awaiting_reports', 'notes'])),
+            'appointment' => array_intersect_key($appointment->attributesToArray(), array_flip(['id', 'scheduled_at', 'status', 'awaiting_reports', 'is_follow_up', 'notes'])),
             'patient' => $appointment->patient,
             'doctor' => $appointment->doctor,
             'service' => $appointment->service,

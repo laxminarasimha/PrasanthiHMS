@@ -167,6 +167,34 @@ export const padVisit = {
   patient: { ...people[1], allergies: null, blood_group: null }, doctor: { ...doctors[0], department: 'General Medicine', signature_text: null },
   service: { id: 1, name: 'Consultation' }, consultation: null, locked: false,
 }
+/** A finished visit with every part written, as the printed prescription shows it. Made-up. */
+export const writtenVisit = {
+  ...padVisit,
+  appointment: { ...padVisit.appointment, status: 'reviewed', is_follow_up: false },
+  rx_print: { print_language: 'en', translations: [], capitalize_name: false, print: { letterhead: false, margin_top_mm: 12, margin_bottom_mm: 12, margin_side_mm: 12, font_size_pt: 11, show_mobile: true, show_patient_id: true, sections: {}, columns: {} } },
+  patient: { ...padVisit.patient, allergies: 'Sulfa drugs' },
+  consultation: {
+    ...lastVisit, id: 91, completed_at: `${TODAY}T05:10:00.000000Z`,
+    complaints: 'Cough × 5 days · Frequency: At night · Severity: Moderate\nFever × 3 days · Frequency: On and off\nGiddiness on getting up',
+    history: 'Cough: productive, sputum yellow, worse at night\nFever: low grade, evening rise, relieved by paracetamol\nPast illnesses: Hypertension for six years\nPersonal history: Non-smoker',
+    past_medication: 'Amlodipine 5 mg once a day',
+    general_exam: { pallor: 'absent', icterus: 'absent', edema: 'absent' }, general_exam_notes: 'Febrile to touch',
+    findings: 'CVS: S1 S2 heard, no murmur\nRS: Scattered crepitations at the right base\nP/A: NAD',
+    investigations: [{ name: 'Haemoglobin', result: '12.4 g/dL', date: TODAY }, { name: 'Chest X-ray', result: 'Right lower zone haziness', date: TODAY }],
+    diagnosis: 'Acute bronchitis\nEssential hypertension', diagnosis_codes: [{ code: 'J20.9', name: 'Acute bronchitis' }, { code: 'I10', name: 'Essential hypertension' }],
+    assessment_plan: 'Antibiotic for five days; continue the BP medicine; review with the reports',
+    tests_advised: 'Sputum for AFB — by Friday\nHbA1c',
+    advice: 'Drink plenty of warm fluids\nSteam inhalation twice a day\nCome at once if breathless or the fever goes above 102 °F',
+    refer_to: null, follow_up_on: '2026-12-10', admit_advised_at: null, admit_reason: null,
+    medicines: [
+      { id: 91, medicine: 'Sample Azithromycin 500mg Tablet', dose: '1 tablet', frequency: '1-0-0', timing: 'After food', duration: '5 days', quantity: 5, instructions: null },
+      { id: 92, medicine: 'Sample Cough Syrup', dose: '10 ml', frequency: '1-1-1', timing: 'After food', duration: '5 days', quantity: 1, instructions: 'Shake well before use' },
+      { id: 93, medicine: 'Sample Paracetamol 650mg Tablet', dose: '1 tablet', frequency: 'SOS', timing: 'After food', duration: '3 days', quantity: 6, instructions: 'Only when the fever is above 100 °F' },
+      { id: 94, medicine: 'Amlodipine 5mg Tablet', dose: '1 tablet', frequency: '1-0-0', timing: 'After food', duration: 'To continue', quantity: 30, instructions: null },
+      { id: 95, medicine: 'Sample Pantoprazole 40mg Tablet', dose: '1 tablet', frequency: '1-0-0', timing: 'Before food', duration: '5 days', quantity: 5, instructions: null },
+    ],
+  },
+}
 export const padLibrary = {
   doctor_id: doctors[0].id, phrases: [], rx_groups: [], templates: [], medicine_defaults: [], has_seal: false, pad_hidden_sections: [], pad_sections: [],
   pad_section_order: ['quick_notes', 'vitals', 'complaints', 'history', 'past_medication', 'general_exam', 'systemic_exam', 'diagnosis', 'assessment_plan', 'tests', 'results', 'prescription', 'advice', 'follow_up'],
