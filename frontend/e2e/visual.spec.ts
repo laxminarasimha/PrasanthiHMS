@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
-import { lastVisit, openWithFakeServer, padVisit, user } from './fakeServer'
+import { lastVisit, openWithFakeServer, padLibrary, padVisit, user } from './fakeServer'
 
 /**
  * The screens as the hospital's staff see them, at the widths of the live tests (2026-11-30): 660px (a narrow laptop
@@ -838,6 +838,52 @@ test.describe('the doctor’s visit pad', () => {
     // Nothing on the screen moved: the space typed last is still there to go on from, and no message came.
     await expect(page.getByLabel('Complaint 1', { exact: true })).toHaveValue('Fever ')
     await expect(page.getByText('Draft saved.')).toHaveCount(0)
+  })
+
+  test('offers the doctor’s usual for a diagnosis, keeps today’s as the usual, and makes a complaint’s questions the doctor’s own', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    const lists = { complaints: [] as unknown[], diagnosis_sets: [{ diagnosis: 'Migraine, unspecified', tests_advised: null, advice: 'Do not miss meals\nSleep on time', medicines: [{ medicine: 'Sample Tablet 500mg', dose: '1 tablet', frequency: 'SOS', timing: 'After food', duration: '5 days', instructions: null }] }] as unknown[] }
+    await page.route('**/api/doctor/library*', (route) => route.fulfill({ json: { ...padLibrary, pad_lists: lists } }))
+    const kept: { complaints: { name: string; say: string[] }[]; diagnosis_sets: { diagnosis: string; medicines: unknown[] }[] }[] = []
+    await page.route('**/api/doctor/pad-lists', (route) => {
+      kept.push(route.request().postDataJSON())
+      return route.fulfill({ json: { complaints: kept[kept.length - 1].complaints, diagnosis_sets: kept[kept.length - 1].diagnosis_sets } })
+    })
+    await open(page, '/visits/12', 'Sample Venkata Ramana Murthy')
+
+    // A diagnosis with a usual: one press adds its medicines and advice.
+    await page.getByLabel('Diagnosis 1', { exact: true }).fill('migr')
+    await page.getByRole('option', { name: /G43\.9/ }).click()
+    await expect(page.getByText('Your usual for Migraine, unspecified: 1 medicine · advice')).toBeVisible()
+    await page.locator('.dx-set').getByRole('button', { name: 'Apply' }).click()
+    await expect(page.getByLabel('Medicine 1', { exact: true })).toHaveValue('Sample Tablet 500mg')
+    await expect(page.getByLabel('Advice 2', { exact: true })).toHaveValue('Sleep on time')
+
+    // A diagnosis with none yet: today's can be kept as its usual.
+    await page.getByLabel('Diagnosis 2', { exact: true }).fill('Tension headache')
+    await page.getByRole('button', { name: 'Keep today’s tests, medicines and advice as my usual for “Tension headache”' }).click()
+    await expect(page.getByText('Your usual for Tension headache: 1 medicine · advice')).toBeVisible()
+    expect(kept[0].diagnosis_sets.map((one) => one.diagnosis)).toEqual(['Migraine, unspecified', 'Tension headache'])
+    await page.getByLabel('Advice 1', { exact: true }).focus()
+    await expect(page.locator('#pad-diagnosis')).toHaveScreenshot('visit-pad-diagnosis-usual-1280.png')
+    await page.setViewportSize({ width: 380, height: 900 })
+    expect(await page.evaluate(() => [...document.querySelectorAll('#pad-diagnosis *')].filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1).length)).toBe(0)
+    await page.setViewportSize({ width: 1280, height: 900 })
+
+    // A complaint's questions made the doctor's own: kept, and shown from then on.
+    await page.getByLabel('Complaint 1', { exact: true }).fill('Headache')
+    await page.getByLabel('About Headache').focus()
+    await page.getByRole('button', { name: 'Make these my own' }).click()
+    const mine = page.getByRole('dialog')
+    await mine.getByLabel('The usual answers, one a line').fill('after screen time\nwith neck pain')
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await expect(page).toHaveScreenshot('visit-pad-own-questions-1280.png')
+    await mine.getByRole('button', { name: 'Save my questions' }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    expect(kept[1].complaints).toMatchObject([{ name: 'Headache', system: 'Nervous system', say: ['after screen time', 'with neck pain'] }])
+    await page.getByLabel('About Headache').focus()
+    await expect(page.getByRole('button', { name: 'after screen time', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Edit my questions' })).toBeVisible()
   })
 
   for (const width of [1280, 380]) {

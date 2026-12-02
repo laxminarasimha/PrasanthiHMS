@@ -2094,6 +2094,10 @@ td strong { font-weight: 650; }
 .dx-row .picker button.on, .dx-row .picker button:hover { background: var(--hover); }
 .dx-row .picker strong { font-family: ui-monospace, monospace; min-width: 52px; color: var(--brand-dark); }
 .pad-read .dx-row:last-of-type:not(:first-of-type) { display: none; }
+/* What the doctor usually gives for a diagnosis written here: offered in one press, or kept from today's. */
+.dx-set { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 0 32px; padding: 6px 10px; border-radius: 8px; background: var(--ok-soft); font-size: 0.9rem; }
+.dx-set.none { padding: 0; background: none; }
+.hpi-edit { margin-left: 10px; font-size: inherit; }
 /* The history: a line for each complaint with what to ask, then the past history as small boxes. */
 .history-parts h4, .systemic h4 { margin: 10px 0 6px; font-size: 0.74rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .history-parts h4:first-child { margin-top: 0; }

@@ -355,6 +355,7 @@ Route::middleware(['auth:sanctum', 'actor:staff', 'limits', 'activity', 'money']
         Route::put('/rx-settings', 'saveRxSettings');
         Route::post('/seal', 'saveSeal');
         Route::put('/pad-sections', 'savePadSections');
+        Route::put('/pad-lists', 'savePadLists');
     });
     Route::get('/appointments/{appointment}/consultation', [ConsultationController::class, 'show']);
     Route::put('/appointments/{appointment}/consultation', [ConsultationController::class, 'save']);

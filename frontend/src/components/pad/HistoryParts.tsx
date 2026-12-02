@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, fieldErrors } from '../../api'
 import { ask } from '../../questions'
+import { systemOf } from '../../complaintList'
+import type { OwnComplaint } from '../../types'
+import { Popup } from '../Popup'
 import { PAST, addSaying, formatHeaded, parseHeaded, promptFor } from '../../padText'
 
 type Props = {
@@ -20,6 +23,9 @@ type Props = {
   refresh?: number
   /** Told the past history as the patient's record has it, a heading each, for the visit's text to carry when it is saved. */
   onPast?: (past: Record<string, string> | null) => void
+  /** The doctor's own ways of taking a history, and the way to keep one: given, each complaint's questions can be made the doctor's own. */
+  own?: OwnComplaint[]
+  onOwn?: (next: OwnComplaint[]) => Promise<unknown>
 }
 
 type Item = { id: number; kind: string; title: string; detail: string | null; since: string | null; is_active: boolean }
@@ -43,7 +49,21 @@ const USUAL: Record<string, string[]> = {
  * a heading a line, so it prints and is brought over from an earlier visit as before; anything written before these
  * boxes is kept under "Other history".
  */
-export function HistoryParts({ value, onChange, complaints, patientId, canEdit = false, refresh = 0, onPast }: Props) {
+export function HistoryParts({ value, onChange, complaints, patientId, canEdit = false, refresh = 0, onPast, own = [], onOwn }: Props) {
+  // The complaint whose questions are being made the doctor's own, with what is typed so far.
+  const [editing, setEditing] = useState<{ name: string; ask: string; say: string } | null>(null)
+  const [keeping, setKeeping] = useState(false)
+  const isOwn = (name: string) => own.some((c) => c.name.trim().toLowerCase() === name.trim().toLowerCase())
+  const keepOwn = async (next: OwnComplaint[]) => {
+    if (!onOwn) return
+    setKeeping(true)
+    try {
+      await onOwn(next)
+      setEditing(null)
+    } finally {
+      setKeeping(false)
+    }
+  }
   // A complaint named twice has one line; one named as a past heading would be taken for it, so it is left out.
   const mine = complaints.filter((name, i) => complaints.findIndex((other) => other.toLowerCase() === name.toLowerCase()) === i && !PAST.some((p) => p.toLowerCase() === name.toLowerCase()))
   const headings = [...mine, ...PAST]
@@ -119,14 +139,24 @@ export function HistoryParts({ value, onChange, complaints, patientId, canEdit =
       <h4>Of the present illness</h4>
       {mine.length === 0 && <p className="muted small">Write a complaint above: a line to describe each one comes here, with what to ask about it.</p>}
       {mine.map((name) => {
-        const prompt = promptFor(name)
+        const prompt = promptFor(name, own)
         return (
           <div className="hpi-row" key={name}>
             <label>
               <span className="hpi-name">{name}</span>
               <input value={known[name] ?? ''} placeholder={prompt.ask} onFocus={() => setAt(name)} onChange={(e) => write(name, e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} aria-label={`About ${name}`} autoComplete="off" />
             </label>
-            {at === name && <small className="muted hpi-ask">Ask: {prompt.ask}</small>}
+            {at === name && (
+              <small className="muted hpi-ask">
+                Ask: {prompt.ask}
+                {onOwn && (
+                  // Pressed on mouse-down, so the box keeps the cursor until the window opens.
+                  <button type="button" className="link hpi-edit" onMouseDown={(e) => (e.preventDefault(), setEditing({ name, ask: prompt.ask, say: prompt.say.join('\n') }))}>
+                    {isOwn(name) ? 'Edit my questions' : 'Make these my own'}
+                  </button>
+                )}
+              </small>
+            )}
             {sayings(name, prompt.say)}
           </div>
         )
@@ -207,6 +237,42 @@ export function HistoryParts({ value, onChange, complaints, patientId, canEdit =
         ))}
       </div>
       {!record && PAST.map((heading) => <div key={heading}>{sayings(heading, USUAL[heading])}</div>)}
+      {editing && (
+        <Popup
+          size="slim"
+          kind="own-questions"
+          title={`My questions for ${editing.name}`}
+          sub="Kept for you, for every patient with this complaint"
+          onClose={() => setEditing(null)}
+          busy={keeping}
+          onSubmit={(e) => {
+            e.preventDefault()
+            const say = editing.say.split('\n').map((line) => line.trim()).filter(Boolean)
+            void keepOwn([...own.filter((c) => c.name.trim().toLowerCase() !== editing.name.trim().toLowerCase()), { name: editing.name.trim(), system: systemOf(editing.name, own), ask: editing.ask.trim() || null, say }])
+          }}
+          foot={
+            <>
+              {isOwn(editing.name) && (
+                <button type="button" className="btn ghost" disabled={keeping} onClick={() => void keepOwn(own.filter((c) => c.name.trim().toLowerCase() !== editing.name.trim().toLowerCase()))} title="Your own questions for this complaint are dropped; the hospital's are shown again">
+                  Back to the hospital’s
+                </button>
+              )}
+              <button className="btn primary" disabled={keeping}>
+                {keeping ? 'Saving…' : 'Save my questions'}
+              </button>
+            </>
+          }
+        >
+          <label className="field">
+            <span className="field-label">What to ask</span>
+            <input value={editing.ask} maxLength={300} onChange={(e) => setEditing({ ...editing, ask: e.target.value })} />
+          </label>
+          <label className="field">
+            <span className="field-label">The usual answers, one a line</span>
+            <textarea rows={10} value={editing.say} onChange={(e) => setEditing({ ...editing, say: e.target.value })} />
+          </label>
+        </Popup>
+      )}
       {rest.trim() !== '' && (
         <label className="field">
           <span className="field-label">Other history</span>
