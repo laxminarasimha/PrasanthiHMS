@@ -536,6 +536,8 @@ html.window-open { overflow: hidden; padding-right: var(--scroll-bar, 0px); }
 /* With the search and the statuses in it, the bar holds the tools' names only on a wide screen; narrower, their signs
    (each still says its name in its tip), so the bar stays one row. */
 @media screen and (max-width: 1500px) { .page-bar .page-tools .tool-word { display: none; } .page-bar .page-tools .btn > .icon { margin-right: 0; } .page-bar .page-tools .btn { padding: 6px 9px; } }
+.page-bar .queue-tally { margin-left: auto; text-align: right; font-size: 0.9rem; }
+.page-bar select.narrow { min-height: 34px; padding: 4px 8px; width: auto; }
 .page-bar .bar-search { flex: 0 1 240px; min-width: 150px; min-height: 34px; padding: 5px 10px; }
 .page-bar .status-icons { margin: 0; padding: 3px; gap: 2px; }
 .page-bar .status-icons button { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 3px 9px; }

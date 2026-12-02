@@ -313,6 +313,28 @@ test.describe('the front desk calendar with more doctors than fit the screen', (
   }
 })
 
+test.describe('the doctor’s queue on a computer', () => {
+  test('has its day, search, statuses and counts in the page’s bar, and no second patient search', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await open(page, '/doctor', 'Sample Lakshmi Devi')
+    const bar = page.locator('.page-bar')
+    await expect(bar.getByLabel('Day', { exact: true })).toHaveValue('2026-11-30')
+    await expect(bar.getByRole('searchbox', { name: /^Find in the queue/ })).toBeVisible()
+    await expect(bar.getByText(/Pending:/)).toBeVisible()
+    for (const name of [/^All: /, /^Booked: /, /^Arrived: /, /^Ongoing: /, /^Reviewed: /]) await expect(bar.getByRole('button', { name })).toBeVisible()
+    expect((await bar.boundingBox())!.height).toBeLessThan(64)
+    // The top bar's search finds or adds a patient: the page has no box of its own for that.
+    await expect(page.getByPlaceholder('+ New visit: find a patient')).toHaveCount(0)
+    // A status chosen narrows the list to it.
+    await bar.getByRole('button', { name: /^Reviewed: / }).click()
+    await expect(bar.getByRole('button', { name: /^Reviewed: / })).toHaveAttribute('aria-pressed', 'true')
+    await bar.getByRole('button', { name: /^All: / }).click()
+    expect(await cutOff(page)).toEqual([])
+    await page.mouse.move(0, 0)
+    await expect(page).toHaveScreenshot('doctor-queue-1280.png')
+  })
+})
+
 test.describe('consultations billed with no visit', () => {
   for (const width of [1280, 660]) {
     test(`are listed on All bills, each to be made a visit to its doctor, at ${width}px`, async ({ page }) => {
