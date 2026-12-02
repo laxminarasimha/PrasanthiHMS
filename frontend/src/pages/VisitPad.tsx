@@ -18,6 +18,7 @@ import { testLabel } from '../labName'
 import { LabOrderLink } from '../components/RecordLinks'
 import { ask } from '../questions'
 import { ComplaintRows } from '../components/pad/ComplaintRows'
+import { LineRows } from '../components/LineRows'
 import { DiagnosisRows } from '../components/pad/DiagnosisRows'
 import { HistoryParts } from '../components/pad/HistoryParts'
 import { SystemicExam } from '../components/pad/SystemicExam'
@@ -60,6 +61,15 @@ const PAD_LABELS: Record<string, string> = {
 const PAD_NAMES: Record<string, string> = {
   quick_notes: 'Quick notes', vitals: 'Vitals', complaints: 'Complaints', history: 'History', past_medication: 'Past medication', general_exam: 'General examination',
   systemic_exam: 'Systemic examination', diagnosis: 'Diagnosis', assessment_plan: 'Assessment / plan', tests: 'Tests', results: 'Test results', prescription: 'Prescription', advice: 'Advice', follow_up: 'Next visit',
+}
+
+/** The usual gaps before the next visit, in days. */
+const NEXT_VISITS: [string, number][] = [['3 days', 3], ['5 days', 5], ['1 week', 7], ['10 days', 10], ['2 weeks', 14], ['1 month', 30], ['3 months', 90]]
+/** The day so many days after a day, both as YYYY-MM-DD. */
+const dayAfter = (day: string, days: number) => {
+  const at = new Date(`${day}T00:00:00`)
+  at.setDate(at.getDate() + days)
+  return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`
 }
 
 const PAD_ORDER = ['quick_notes', 'vitals', 'complaints', 'history', 'past_medication', 'general_exam', 'systemic_exam', 'diagnosis', 'assessment_plan', 'tests', 'results', 'prescription', 'advice', 'follow_up']
@@ -121,7 +131,10 @@ export function VisitPad() {
   const [notice, setNotice] = useState('')
   // Which part of the pad is on screen, for the jump bar.
   const [here, setHere] = useState('')
-  const saveNow = useRef<() => void>(() => {})
+  // Saves the draft: at the doctor's word (Ctrl+S), or quietly, by itself.
+  const saveNow = useRef<(quiet?: boolean) => void>(() => {})
+  // When the pad was last saved, by the doctor or by itself: said beside the saving state.
+  const [savedAt, setSavedAt] = useState(0)
   const [labOrders, setLabOrders] = useState<LabOrder[]>([])
   const [labTests, setLabTests] = useState<LabCatalogueTest[]>([])
   const [picking, setPicking] = useState(false)
@@ -244,6 +257,20 @@ export function VisitPad() {
     if (chip && bar) bar.scrollTo({ left: chip.offsetLeft - bar.clientWidth / 2 + chip.clientWidth / 2, behavior: 'smooth' })
   }, [here])
 
+  // The pad saves itself (the owner, 2026-12-02: a consultation's notes must never be lost): a few seconds after the
+  // doctor stops typing, and at once when the pad is left for another window or the phone's screen goes off. Only a
+  // visit still open is saved so; a finished one being corrected is saved when the doctor says.
+  useEffect(() => {
+    if (!unsaved) return
+    const timer = window.setTimeout(() => saveNow.current(true), 4000)
+    return () => window.clearTimeout(timer)
+  }, [pad, unsaved])
+  useEffect(() => {
+    const hidden = () => document.visibilityState === 'hidden' && saveNow.current(true)
+    document.addEventListener('visibilitychange', hidden)
+    return () => document.removeEventListener('visibilitychange', hidden)
+  }, [])
+
   // Ctrl+S (or ⌘S) saves the draft, as doctors' hands expect from any editor.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -308,11 +335,14 @@ export function VisitPad() {
    * 'draft' keeps the visit open as it is; 'waiting' saves it and marks the patient as gone for lab reports; 'end'
    * finishes the consultation, whether or not anything has been written.
    */
-  const save = async (how: 'draft' | 'waiting' | 'end') => {
+  const save = async (how: 'draft' | 'waiting' | 'end', quiet = false) => {
     const complete = how === 'end'
     setSaving(true)
-    setErrors({})
-    setNotice('')
+    // Saved by itself, the pad says nothing and changes nothing on the screen: only what is kept changes.
+    if (!quiet) {
+      setErrors({})
+      setNotice('')
+    }
     const payload: Record<string, unknown> = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, v === '' ? null : v]))
     payload.advise_admission = form.advise_admission === '1'
     if (!payload.advise_admission) payload.admit_reason = null
@@ -332,7 +362,7 @@ export function VisitPad() {
     const sent = latestPad.current
     try {
       const res = await api.put<Visit>(`/appointments/${id}/consultation`, payload)
-      if (latestPad.current === sent) {
+      if (!quiet && latestPad.current === sent) {
         apply(res.data)
       } else {
         // Something was typed while the save was on its way. What is on the screen stays; only what was sent counts as saved.
@@ -341,9 +371,12 @@ export function VisitPad() {
         loadedVitals.current = now
         setVisit(res.data)
         setForm((f) => ({ ...f, ...Object.fromEntries(VITALS.filter((v) => String(f[v.key] ?? '') === String(before[v.key] ?? '')).map((v) => [v.key, now[v.key]])) }))
-        setSavedPad(sent)
+        // Saved by itself with nothing typed meanwhile: the pad as it now stands, the desk's vitals in it, is what is saved.
+        if (latestPad.current === sent) setBaseline((n) => n + 1)
+        else setSavedPad(sent)
       }
-      setNotice(
+      setSavedAt(Date.now())
+      if (!quiet) setNotice(
         complete
           ? 'Consultation ended. You can print the prescription now.'
           : how === 'waiting'
@@ -353,21 +386,22 @@ export function VisitPad() {
               : 'Draft saved.',
       )
       // A correction saved: the finished visit goes back to being read.
-      if (completed && !complete) setCorrecting(false)
+      if (!quiet && completed && !complete) setCorrecting(false)
       if (complete) {
         api.get<Consultation[]>(`/patients/${res.data.patient.id}/consultations`).then((h) => setHistory(h.data))
         reloadLibrary()
       }
     } catch (err) {
-      setErrors(fieldErrors(err))
+      // A save by itself that did not go is tried again at the next change; the pad still says "Not saved yet".
+      if (!quiet) setErrors(fieldErrors(err))
     } finally {
       setSaving(false)
     }
   }
 
 
-  saveNow.current = () => {
-    if (writing && !saving) void save('draft')
+  saveNow.current = (quiet = false) => {
+    if (quiet ? writing && !completed && !saving && unsaved : writing && !saving) void save('draft', quiet)
   }
 
   const orderTests = async () => {
@@ -736,9 +770,11 @@ export function VisitPad() {
               + Order lab tests
             </button>
           )}
-          <Field label="Other tests advised (done outside)" error={errors.tests_advised}>
-            <textarea rows={2} placeholder="One test per line" value={form.tests_advised} onChange={(e) => set('tests_advised')(e.target.value)} />
-          </Field>
+          <div className="field">
+            <span className="field-label">Other tests advised (done outside)</span>
+            <LineRows label="Other test" placeholder="A test done outside" value={form.tests_advised} onChange={set('tests_advised')} invalid={Boolean(errors.tests_advised)} />
+            {errors.tests_advised && <span className="field-error">{errors.tests_advised}</span>}
+          </div>
 
           </>
           )}
@@ -837,9 +873,9 @@ export function VisitPad() {
     ),
     advice: (
           <>
-          <Field label="Advice" error={errors.advice}>
-            <textarea rows={2} placeholder="Diet, rest, warning signs" value={form.advice} onChange={(e) => set('advice')(e.target.value)} />
-          </Field>
+          <h3>Advice</h3>
+          <LineRows label="Advice" placeholder="Diet, rest, warning signs" value={form.advice} onChange={set('advice')} invalid={Boolean(errors.advice)} />
+          {errors.advice && <span className="field-error block">{errors.advice}</span>}
           <PhraseChips phrases={phrases('advice')} text={form.advice} onPick={set('advice')} />
           {lastButton('advice')}
           </>
@@ -850,6 +886,19 @@ export function VisitPad() {
           <div className="grid gap-top">
             {!hidden('refer_to', 'refer_to') && <TextField label="Refer to" placeholder="Doctor or hospital, and why" list="refer-to-doctors" value={form.refer_to} onChange={set('refer_to')} error={errors.refer_to} />}
             <TextField label="Next visit date" type="date" value={form.follow_up_on} onChange={set('follow_up_on')} error={errors.follow_up_on} />
+          </div>
+          {/* Pressed, not picked from a calendar: counted from the day of this visit. */}
+          <div className="rx-quick next-quick" role="group" aria-label="Next visit after">
+            <span className="muted">Come back after:</span>
+            {NEXT_VISITS.map(([label, days]) => {
+              const day = dayAfter(visit.appointment.scheduled_at.slice(0, 10), days)
+              return (
+                <button key={label} type="button" className={form.follow_up_on === day ? 'on' : ''} onClick={() => set('follow_up_on')(form.follow_up_on === day ? '' : day)}>
+                  {label}
+                </button>
+              )
+            })}
+            {form.follow_up_on && <span className="muted">{new Date(`${form.follow_up_on}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'long' })}, {longDate(form.follow_up_on)}</span>}
           </div>
           <div className="admit-advice">
             <label className="check two-line">
@@ -917,7 +966,7 @@ export function VisitPad() {
               </button>
             </div>
             <div className="pad-acts">
-              {writing && <span className={`save-state ${unsaved ? 'unsaved' : ''}`}>{saving ? 'Saving…' : unsaved ? 'Not saved yet' : visit.consultation ? 'All saved' : ''}</span>}
+              {writing && <span className={`save-state ${unsaved ? 'unsaved' : ''}`} title="The pad saves itself a few seconds after you stop typing">{saving ? 'Saving…' : unsaved ? 'Not saved yet' : visit.consultation ? `Saved${savedAt ? ` ${new Date(savedAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}` : ''}` : ''}</span>}
               {visit.consultation && (
                 <a className="btn ghost small-btn" href={`/visits/${visit.appointment.id}/print`} target="_blank" rel="noreferrer">
                   Print

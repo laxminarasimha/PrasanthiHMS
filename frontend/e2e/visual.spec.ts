@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
-import { openWithFakeServer, user } from './fakeServer'
+import { lastVisit, openWithFakeServer, padVisit, user } from './fakeServer'
 
 /**
  * The screens as the hospital's staff see them, at the widths of the live tests (2026-11-30): 660px (a narrow laptop
@@ -820,6 +820,26 @@ test.describe('the top search on the doctor’s screens', () => {
 })
 
 test.describe('the doctor’s visit pad', () => {
+  test('saves itself a few seconds after the doctor stops typing, and leaves what is on the screen alone', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    const sent: Record<string, unknown>[] = []
+    await page.route('**/api/appointments/12/consultation', (route) => {
+      if (route.request().method() !== 'PUT') return route.fallback()
+      sent.push(route.request().postDataJSON())
+      // The server keeps the words without the space typed last, as it does.
+      return route.fulfill({ json: { ...padVisit, appointment: { ...padVisit.appointment, status: 'ongoing' }, consultation: { ...lastVisit, id: 99, completed_at: null, complaints: 'Fever', medicines: [] } } })
+    })
+    await open(page, '/visits/12', 'Sample Venkata Ramana Murthy')
+    await page.getByLabel('Complaint 1', { exact: true }).pressSequentially('Fever ')
+    await expect(page.locator('.save-state')).toHaveText('Not saved yet')
+    await expect(page.locator('.save-state')).toHaveText(/^Saved /, { timeout: 8000 })
+    expect(sent).toHaveLength(1)
+    expect(sent[0].complaints).toBe('Fever ')
+    // Nothing on the screen moved: the space typed last is still there to go on from, and no message came.
+    await expect(page.getByLabel('Complaint 1', { exact: true })).toHaveValue('Fever ')
+    await expect(page.getByText('Draft saved.')).toHaveCount(0)
+  })
+
   for (const width of [1280, 380]) {
     test(`has its vitals, complaints, history and examination as small tables, and brings parts of the last visit over, at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
@@ -836,8 +856,26 @@ test.describe('the doctor’s visit pad', () => {
       await expect(page.getByLabel('Complaint 1', { exact: true })).toHaveValue('Giddiness on getting up, for one week')
       await expect(page.getByLabel('Complaint 2', { exact: true })).toHaveValue('')
       await page.getByLabel('Complaint 2', { exact: true }).fill('Headache')
-      await page.getByLabel('Duration of complaint 2').fill('3 days')
-      await page.getByLabel('Severity of complaint 2').fill('Moderate')
+      // The other boxes are pressed, not typed: each shows its usual answers, and a press goes on to the next box.
+      await page.getByLabel('Frequency of complaint 2').focus()
+      await page.getByRole('group', { name: 'Frequency of complaint 2' }).getByRole('button', { name: 'Daily' }).click()
+      await page.getByRole('group', { name: 'Severity of complaint 2' }).getByRole('button', { name: 'Moderate' }).click()
+      await page.getByRole('group', { name: 'Duration of complaint 2' }).getByRole('button', { name: '3 days' }).click()
+      await expect(page.getByLabel('Severity of complaint 2')).toHaveValue('Moderate')
+      // The cursor is in the next complaint's box now, and the hospital's list is under it, by system.
+      await expect(page.getByLabel('Complaint 3', { exact: true })).toBeFocused()
+      if (width >= 1280) {
+        const list = page.getByRole('group', { name: 'Complaints by system' })
+        await expect(list.getByText('Nervous system')).toBeVisible()
+        await list.getByRole('button', { name: 'Palpitations' }).click()
+      } else {
+        // On a phone: the systems first, then the complaints of the one pressed.
+        const list = page.getByRole('group', { name: 'Complaints, a system at a time' })
+        await list.getByRole('button', { name: 'Heart' }).click()
+        await list.getByRole('button', { name: 'Palpitations' }).click()
+      }
+      await expect(page.getByLabel('Complaint 3', { exact: true })).toHaveValue('Palpitations')
+      await page.getByLabel('Complaint 3', { exact: true }).fill('')
       // No chips of suggestions under the complaints: what was written before is offered while typing.
       await expect(page.locator('#pad-complaints .phrase-chips')).toHaveCount(0)
       // Each complaint has its own line of history, with what to ask and the usual answers to press.
@@ -891,6 +929,12 @@ test.describe('the doctor’s visit pad', () => {
       await page.evaluate(() => window.scrollTo(0, 0))
       await expect(page).toHaveScreenshot(`visit-pad-summary-${width}.png`)
       await summary.getByRole('button', { name: 'Close' }).click()
+      // The next visit is pressed, and says the day it comes to. Advice is rows too.
+      await page.getByRole('group', { name: 'Next visit after' }).getByRole('button', { name: '1 week' }).click()
+      await expect(page.getByLabel('Next visit date')).toHaveValue('2026-12-07')
+      await expect(page.getByText('Monday, 07 Dec 2026')).toBeVisible()
+      await page.getByLabel('Advice 1', { exact: true }).fill('Plenty of fluids')
+      await expect(page.getByLabel('Advice 2', { exact: true })).toHaveValue('')
       // The rest in one press: only the empty parts are filled, the medicines too.
       await page.getByRole('button', { name: /Fill the empty parts from the last visit/ }).click()
       await expect(page.getByLabel('Diagnosis 1', { exact: true })).toHaveValue('Migraine, unspecified')
