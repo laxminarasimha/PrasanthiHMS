@@ -73,6 +73,7 @@ const IpdBookletPrint = page(() => import('./pages/ipd/IpdBookletPrint'), 'IpdBo
 const IpdSetup = page(() => import('./pages/ipd/IpdSetup'), 'IpdSetup')
 const Lab = page(() => import('./pages/Lab'), 'Lab')
 const LabReportPrint = page(() => import('./pages/LabReportPrint'), 'LabReportPrint')
+const LabByDatePrint = page(() => import('./pages/LabByDatePrint'), 'LabByDatePrint')
 const LabLabels = page(() => import('./pages/LabLabels'), 'LabLabels')
 const LabPackages = page(() => import('./pages/LabPackages'), 'LabPackages')
 const LabSettings = page(() => import('./pages/LabSettings'), 'LabSettings')
@@ -182,6 +183,7 @@ export default function App() {
           <Route path="/front-desk/patients/:id/bills/:date/print" element={<PrintOnly><DayBillsPrint /></PrintOnly>} />
           <Route path="/visits/:id/print" element={<PrintOnly><PrescriptionPrint /></PrintOnly>} />
           <Route path="/lab/orders/:id/print" element={<PrintOnly><LabReportPrint /></PrintOnly>} />
+          <Route path="/lab/patients/:id/results" element={<PrintOnly><LabByDatePrint /></PrintOnly>} />
           <Route path="/lab/orders/:id/labels" element={<PrintOnly><LabLabels /></PrintOnly>} />
           <Route path="/forms/:id/print" element={<PrintOnly><FormPrint /></PrintOnly>} />
           <Route path="/documents/:id/print" element={<PrintOnly><DocumentPrint /></PrintOnly>} />

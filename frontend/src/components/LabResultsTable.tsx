@@ -15,7 +15,7 @@ type Row = { key: string; test: string; parameter: string; unit: string; range: 
  * doctor typing or opening anything. A value outside its range is shaded and marked with an arrow. It fills by itself
  * from what the lab has entered; nothing is typed here. (After the reference app's Investigations table, 2026-12-02.)
  */
-export function LabResultsTable({ orders }: { orders: LabOrder[] }) {
+export function LabResultsTable({ orders, daysShown = DAYS_SHOWN, dated = false }: { orders: LabOrder[]; /** How many days' columns before "Earlier days": more on the printed sheet than in the pad. */ daysShown?: number; /** On paper every column says its date, today's too. */ dated?: boolean }) {
   const [all, setAll] = useState(false)
   const rows = new Map<string, Row>()
   const days = new Set<string>()
@@ -36,7 +36,7 @@ export function LabResultsTable({ orders }: { orders: LabOrder[] }) {
   }
   if (rows.size === 0) return null
   const ordered = [...days].sort().reverse()
-  const shown = all ? ordered : ordered.slice(0, DAYS_SHOWN)
+  const shown = all ? ordered : ordered.slice(0, daysShown)
   const list = [...rows.values()].filter((row) => shown.some((d) => row.byDay[d]))
   const out = list.filter((row) => shown.some((d) => row.byDay[d]?.flag)).length
 
@@ -50,9 +50,9 @@ export function LabResultsTable({ orders }: { orders: LabOrder[] }) {
           </>
         )}
         .{' '}
-        {ordered.length > DAYS_SHOWN && (
-          <button type="button" className="link" onClick={() => setAll(!all)}>
-            {all ? 'Latest days only' : `Earlier days too (${ordered.length - DAYS_SHOWN})`}
+        {ordered.length > daysShown && (
+          <button type="button" className="link no-print" onClick={() => setAll(!all)}>
+            {all ? 'Latest days only' : `Earlier days too (${ordered.length - daysShown})`}
           </button>
         )}
       </p>
@@ -64,7 +64,7 @@ export function LabResultsTable({ orders }: { orders: LabOrder[] }) {
               <th>Units</th>
               {shown.map((d) => (
                 <th key={d} className="num">
-                  {d === today() ? 'Today' : longDate(d)}
+                  {d === today() && !dated ? 'Today' : longDate(d)}
                 </th>
               ))}
               <th>Range</th>

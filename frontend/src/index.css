@@ -3225,6 +3225,17 @@ tr.cancelled td { color: var(--muted); }
 .no-fee-note { margin: -6px 0 0; }
 /* The lab's results as a sheet in the visit pad: a column a day, a value outside its range shaded. */
 .lab-sheet { margin: 0 0 14px; }
+/* The same sheet on paper (Lab results by date): the newest day's values heaviest, out-of-range ones bold with their arrow. */
+.lab-by-date .lab-sheet-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+.lab-by-date .lab-sheet-table th { background: var(--lab-soft); color: var(--lab-mute); font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.06em; padding: 5px 8px; border-bottom: 1px solid var(--lab-ink); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.lab-by-date .lab-sheet-table td { padding: 3px 8px; border: 0; border-bottom: 1px solid #ebe8f1; }
+.lab-by-date .lab-sheet-table td.num { font-weight: 600; color: #000; }
+.lab-by-date .lab-sheet-table td.num ~ td.num { font-weight: 400; color: #2b2833; }
+.lab-by-date .lab-sheet-table td.out, .lab-by-date .lab-sheet-table td.num ~ td.out { background: none; color: var(--lab-red); font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.lab-by-date .lab-sheet-table td.muted { font-size: 0.74rem; color: var(--lab-mute); }
+.lab-by-date .lab-sheet-table small.block { font-weight: 700; color: var(--lab-ink); padding-top: 5px; }
+.lab-by-date .lab-sheet-table tr { break-inside: avoid; }
+@media screen { .receipt.lab-by-date { max-width: 860px; } }
 .lab-sheet-note { margin: 0 0 6px; }
 .lab-sheet-table th, .lab-sheet-table td { padding: 5px 8px; }
 .lab-sheet-table td.out { background: var(--danger-soft); color: var(--danger); font-weight: 600; }

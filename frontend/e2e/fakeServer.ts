@@ -111,6 +111,15 @@ export const sugarOrder = {
     reported(73, 'Thyroid Stimulating Hormone - TSH', 'Hormones', 'Serum', [val(731, 'TSH', '2.4', 'µIU/mL', '0.4 - 4.0', null, 'CLIA')], { interpretation: 'Adults: 0.4 – 4.0 µIU/mL is the usual reference interval.\nAbove the interval: suggests an underactive thyroid.\nBelow the interval: suggests an overactive thyroid.' }),
   ],
 }
+/** The same patient's blood picture and sugar on three days, for the results-by-date sheet. */
+const onDay = (id: number, day: string, hb: string, hbFlag: 'low' | null, sugar: string, sugarFlag: 'high' | null) => ({
+  id, order_no: `L0000${id}`, status: 'reported', ordered_at: `${day} 08:00`, referred_by: null, patient: people[1], bill: null,
+  items: [
+    { ...reported(id * 10, 'Complete Blood Picture', 'Haematology', 'EDTA blood', [val(id * 100 + 1, 'Haemoglobin', hb, 'g/dL', '13.0 - 17.0', hbFlag), val(id * 100 + 2, 'Platelet count', '2.4', 'lakhs/cu mm', '1.5 - 4.1')]), reported_at: `${day} 10:30` },
+    { ...reported(id * 10 + 1, 'Fasting Blood Sugar', 'Biochemistry', 'Fluoride plasma', [val(id * 100 + 3, 'Fasting blood sugar', sugar, 'mg/dL', '70 - 100', sugarFlag)]), reported_at: `${day} 10:30` },
+  ],
+})
+export const ordersByDate = [onDay(47, TODAY, '11.8', 'low', '104', 'high'), onDay(46, '2026-11-20', '10.9', 'low', '142', 'high'), onDay(45, '2026-11-05', '9.6', 'low', '96', null)]
 export const labSettings = {
   lab_name: '', lab_address: '', technician_1: 'Sample Technician', technician_2: '', letterhead_top_mm: 40, letterhead_bottom_mm: 20, each_test_on_new_page: false, allow_print_without_payment: true,
   print_sample_date: true, print_approved_date: true, approval_required: false, tabular_print: false, departments: ['Haematology', 'Biochemistry', 'Clinical Pathology', 'Serology'], group_by_department: true,

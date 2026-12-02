@@ -215,9 +215,14 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
         </>
       }
       actions={
+        <>
+        <a className="btn ghost" href={`/lab/patients/${order.patient.id}/results`} target="_blank" rel="noreferrer" title="This patient’s reported results side by side, a column for each day: to read repeated tests across">
+          By date
+        </a>
         <a className="btn ghost" href={`/lab/orders/${order.id}/labels`} target="_blank" rel="noreferrer" title="A sticker for each sample tube: the patient, the order number and the tests">
           Sample labels
         </a>
+        </>
       }
     >
       <div ref={panel} className="lab-results-body">

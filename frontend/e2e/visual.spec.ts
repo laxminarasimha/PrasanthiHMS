@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
-import { TODAY, labSettings, lastVisit, openWithFakeServer, overview, padLibrary, padVisit, reportedOrder, sugarOrder, user, writtenVisit } from './fakeServer'
+import { TODAY, labSettings, lastVisit, openWithFakeServer, ordersByDate, overview, padLibrary, padVisit, reportedOrder, sugarOrder, user, writtenVisit } from './fakeServer'
 
 /**
  * The screens as the hospital's staff see them, at the widths of the live tests (2026-11-30): 660px (a narrow laptop
@@ -1303,6 +1303,36 @@ test.describe('the lab report on its A4 sheet', () => {
     await expect(page.locator('.lab-report td.result').first()).toBeVisible()
     await page.waitForTimeout(300)
     expect(await fit()).toBe('')
+  })
+})
+
+test.describe('a patient’s lab results by date', () => {
+  for (const width of [900, 380]) {
+    test(`sets repeated tests side by side, a column a day, newest first, at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      await page.route(/\/api\/lab\/orders\?/, (route) => route.fulfill({ json: ordersByDate }))
+      await page.route('**/api/lab/settings', (route) => route.fulfill({ json: labSettings }))
+      await open(page, '/lab/patients/2/results', 'Sample Venkata Ramana Murthy')
+      const sheet = page.locator('.lab-by-date')
+      await expect(sheet.getByRole('heading', { name: 'Lab results by date' })).toBeVisible()
+      // The haemoglobin of three days reads across, the newest first, each out-of-range value marked.
+      const cells = sheet.getByRole('row', { name: /Haemoglobin/ }).locator('td.num')
+      await expect(cells).toHaveText(['11.8 ↓', '10.9 ↓', '9.6 ↓'])
+      await expect(sheet.getByRole('columnheader', { name: '05 Nov 2026' })).toBeVisible()
+      await expect(sheet.getByRole('columnheader', { name: 'Today' })).toHaveCount(0)
+      await expect(page).toHaveTitle(/^Lab results by date - .*Sample Venkata Ramana Murthy/)
+      expect(await sheet.locator('style').first().textContent()).toContain('size: A4')
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true)
+      await expect(page).toHaveScreenshot(`lab-by-date-${width}.png`, { fullPage: true })
+    })
+  }
+
+  test('is opened from a results window', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.route('**/api/lab/orders/43', (route) => route.fulfill({ json: reportedOrder }))
+    await page.route('**/api/lab/settings', (route) => route.fulfill({ json: labSettings }))
+    await page.goto('/lab?open=43')
+    await expect(page.getByRole('dialog').getByRole('link', { name: 'By date' })).toHaveAttribute('href', '/lab/patients/2/results')
   })
 })
 
