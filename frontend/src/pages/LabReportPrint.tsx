@@ -38,7 +38,8 @@ function byDepartment(items: LabOrderItem[], order: string[]): Group[] {
  *
  * `?letterhead=1` leaves the top and bottom of each page blank for pre-printed paper; `?items=1,2` prints only
  * those tests; `?tabular=1` puts everything in one compact table; `?with=8,9` adds the same patient's other
- * orders, so a day's tests come out as one report instead of one for each order.
+ * orders, so a day's tests come out as one report instead of one for each order; `?notes=0` leaves out the tests'
+ * interpretation notes for this print.
  */
 export function LabReportPrint() {
   const { id } = useParams()
@@ -97,7 +98,7 @@ export function LabReportPrint() {
         </ClinicHeader>
       )}
       {letterhead && <h2 className="lab-title">Laboratory report</h2>}
-      <LabReportBody plan={plan} settings={settings} tabular={tabular} />
+      <LabReportBody plan={plan} settings={settings} tabular={tabular} notes={settings.print_interpretation !== false && params.get('notes') !== '0'} />
       {!letterhead && <ClinicFooter />}
     </div>
   )
@@ -108,7 +109,7 @@ export function LabReportPrint() {
  * them. Used by the lab report print and by the case sheet, which puts its own heading above. Only for a plan with
  * something to print.
  */
-export function LabReportBody({ plan, settings, tabular }: { plan: LabPlan; settings: LabSettings; tabular: boolean }) {
+export function LabReportBody({ plan, settings, tabular, notes = settings.print_interpretation !== false }: { plan: LabPlan; settings: LabSettings; tabular: boolean; /** Each test's note on how to read it, where it has one. */ notes?: boolean }) {
   const printed = plan.printed
   const last = printed[printed.length - 1] as LabOrderItem | undefined
   const signerSignature = useSignature((last?.approver ?? last?.reporter)?.id)
@@ -217,6 +218,14 @@ export function LabReportBody({ plan, settings, tabular }: { plan: LabPlan; sett
         <tr>
           <td colSpan={4} className="lab-comment">
             <strong>Comment:</strong> {item.remarks}
+          </td>
+        </tr>
+      )}
+      {notes && item.interpretation && (
+        <tr>
+          <td colSpan={4} className="lab-interp">
+            <strong>Interpretation</strong>
+            {item.interpretation}
           </td>
         </tr>
       )}

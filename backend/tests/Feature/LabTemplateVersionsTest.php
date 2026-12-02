@@ -27,6 +27,25 @@ class LabTemplateVersionsTest extends TestCase
         Sanctum::actingAs(User::factory()->create(['role' => 'lab_tech', 'name' => 'Lab Person']));
     }
 
+    public function test_a_tests_note_on_reading_it_is_kept_with_the_test_and_sent_with_its_orders_without_making_a_version(): void
+    {
+        $test = $this->postJson('/api/lab/tests', ['interpretation' => " Below 100 mg/dL: normal\n126 mg/dL or above: diabetes "] + $this->bloodCount($this->older()))->assertCreated()->assertJsonPath('version', 1)->json();
+        $order = $this->order($test['id']);
+        $this->getJson("/api/lab/orders/{$order['id']}")->assertOk()->assertJsonPath('items.0.interpretation', "Below 100 mg/dL: normal\n126 mg/dL or above: diabetes");
+
+        // The note is the lab's words about the test, not part of a result: changing it makes no new version, and a
+        // report already made shows the note as it stands now.
+        $this->putJson("/api/lab/tests/{$test['id']}", ['interpretation' => 'Below 100 mg/dL: normal'] + $this->bloodCount($this->older()))->assertOk()->assertJsonPath('version', 1);
+        $this->getJson("/api/lab/orders/{$order['id']}")->assertJsonPath('items.0.interpretation', 'Below 100 mg/dL: normal')->assertJsonPath('items.0.template_version', 1);
+        // A screen opened before the note existed sends none: what is kept stays. Emptied, nothing is sent with the order.
+        $this->putJson("/api/lab/tests/{$test['id']}", $this->bloodCount($this->older()))->assertOk();
+        $this->assertSame('Below 100 mg/dL: normal', \App\Models\LabTest::find($test['id'])->interpretation);
+        $this->putJson("/api/lab/tests/{$test['id']}", ['interpretation' => null] + $this->bloodCount($this->older()))->assertOk();
+        $this->getJson("/api/lab/orders/{$order['id']}")->assertJsonPath('items.0.interpretation', null);
+        // The lab can leave the notes off every print.
+        $this->getJson('/api/lab/settings')->assertJsonPath('print_interpretation', true);
+    }
+
     /** The blood count as it was: 13 fields under two headings. */
     private function older(): array
     {

@@ -380,6 +380,8 @@ export type LabCatalogueTest = {
   name: string
   kind: 'values' | 'text'
   default_comment: string | null
+  /** How to read the result, in the lab's words: printed small under the test when the lab chooses to. */
+  interpretation?: string | null
   department: string | null
   sample_type: string | null
   price: number
@@ -428,6 +430,8 @@ export type LabOrderItem = {
   outside_lab?: string | null
   outside_cost?: number | null
   sent_at?: string | null
+  /** The lab's note on how to read this test, from its template as it stands now; null when it has none. */
+  interpretation?: string | null
   reporter?: { id: number; name: string; signature_text: string | null } | null
   approver?: { id: number; name: string; signature_text: string | null } | null
   results?: LabResult[]
@@ -463,6 +467,8 @@ export type LabSettings = {
   print_end_mark: boolean
   /** Results outside their range are printed in red as well as bold; off for a black-only printer (bold black). */
   abnormal_in_red?: boolean
+  /** A test's note on how to read its result is printed small under the results, where the test has one. */
+  print_interpretation?: boolean
   /** Which version of its template each test was reported on, beside the test's name. */
   print_template_version: boolean
   /** "Processed at …" under a test that was done at an outside lab. */

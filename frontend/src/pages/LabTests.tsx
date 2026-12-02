@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { standardNote } from '../labInterpretations'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { useAuth } from '../auth'
 import { TextField } from '../components/Field'
@@ -10,7 +11,7 @@ import { PanelClose, SidePanel } from '../components/SidePanel'
 
 const emptyParameter = (is_heading = false): LabParameter => ({ name: '', is_heading, unit: '', reference_range: '', method: '' })
 const emptyRange = (): LabRange => ({ sex: null, age_from: null, age_to: null, age_unit: 'years', range: '' })
-const blank = { code: '', name: '', kind: 'values' as 'values' | 'text', default_comment: '', department: '', sample_type: 'Blood', price: '', print_order: '', is_active: true, outside_lab: '', outside_cost: '' }
+const blank = { code: '', name: '', kind: 'values' as 'values' | 'text', default_comment: '', interpretation: '', department: '', sample_type: 'Blood', price: '', print_order: '', is_active: true, outside_lab: '', outside_cost: '' }
 type Form = typeof blank
 
 export function LabTests() {
@@ -48,7 +49,7 @@ export function LabTests() {
       setParameters([emptyParameter()])
     } else {
       setForm({
-        code: target.code ?? '', name: target.name, kind: target.kind, default_comment: target.default_comment ?? '', department: target.department ?? '', sample_type: target.sample_type ?? '',
+        code: target.code ?? '', name: target.name, kind: target.kind, default_comment: target.default_comment ?? '', interpretation: target.interpretation ?? '', department: target.department ?? '', sample_type: target.sample_type ?? '',
         price: String(target.price), print_order: String(target.print_order), is_active: target.is_active,
         outside_lab: target.outside_lab ?? '', outside_cost: target.outside_cost == null ? '' : String(target.outside_cost),
       })
@@ -56,7 +57,7 @@ export function LabTests() {
     }
   }
 
-  const set = (key: 'name' | 'code' | 'department' | 'sample_type' | 'price' | 'print_order' | 'default_comment' | 'outside_lab' | 'outside_cost') => (value: string) => setForm((f) => ({ ...f, [key]: value }))
+  const set = (key: 'name' | 'code' | 'department' | 'sample_type' | 'price' | 'print_order' | 'default_comment' | 'interpretation' | 'outside_lab' | 'outside_cost') => (value: string) => setForm((f) => ({ ...f, [key]: value }))
   const setParameter = (index: number, key: 'name' | 'unit' | 'reference_range' | 'method', value: string) =>
     setParameters((rows) => rows.map((row, i) => (i === index ? { ...row, [key]: value } : row)))
   /** The extra normal ranges of one parameter, each for an age band, a sex, or both. */
@@ -73,6 +74,7 @@ export function LabTests() {
       code: form.code || null,
       print_order: form.print_order || 0,
       default_comment: form.default_comment || null,
+      interpretation: form.interpretation.trim() || null,
       outside_lab: form.outside_lab.trim() || null,
       outside_cost: form.outside_lab.trim() && form.outside_cost !== '' ? form.outside_cost : null,
       parameters:
@@ -464,6 +466,23 @@ export function LabTests() {
               <span className="field-label">Default comment</span>
               <textarea rows={2} placeholder="Printed under this test on every report unless changed" value={form.default_comment} onChange={(e) => set('default_comment')(e.target.value)} />
             </label>
+
+            {/* How to read the result: for the few tests given by themselves (a sugar, an HbA1c, a TSH), where it fills
+                the page usefully. Left empty for a test like the CBP, nothing is printed. */}
+            <label className="field">
+              <span className="field-label">
+                Interpretation <small className="muted">printed small under this test’s results; leave empty for none</small>
+              </span>
+              <textarea rows={form.interpretation ? Math.min(9, form.interpretation.split('\n').length + 1) : 2} maxLength={3000} placeholder="For example: Below 100 mg/dL: normal · 100 – 125: prediabetes · 126 or above: diabetes" value={form.interpretation} onChange={(e) => set('interpretation')(e.target.value)} />
+            </label>
+            {!form.interpretation.trim() && standardNote(form.name) && (
+              <p className="muted small">
+                <button type="button" className="link" onClick={() => set('interpretation')(standardNote(form.name))}>
+                  Start from the standard note for this test
+                </button>{' '}
+                Read it and change it as your lab reports; it is printed only after you save.
+              </p>
+            )}
 
             {editing !== 'new' && (
               <label className="check">

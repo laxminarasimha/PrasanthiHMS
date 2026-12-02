@@ -56,6 +56,8 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
   const [skip, setSkip] = useState<number[]>([])
   // Follows the lab's preference until the box is ticked or unticked here.
   const [tabularChoice, setTabularChoice] = useState<boolean | null>(null)
+  // The tests' interpretation notes go on the print unless left out of this one.
+  const [notes, setNotes] = useState(true)
   const [fileFor, setFileFor] = useState('')
   const [fileTitle, setFileTitle] = useState('')
   const [fileError, setFileError] = useState('')
@@ -188,9 +190,11 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
   const printable = order.items.filter((item) => (settings?.approval_required ? item.approved_at : item.reported_at))
   const chosen = printable.filter((item) => !skip.includes(item.id))
   const unpaid = Boolean(settings && !settings.allow_print_without_payment && order.bill && order.bill.due > 0)
+  const hasNotes = settings?.print_interpretation !== false && chosen.some((item) => item.interpretation)
   const printQuery = new URLSearchParams({
     ...(letterhead ? { letterhead: '1' } : {}),
     ...(tabular ? { tabular: '1' } : {}),
+    ...(hasNotes && !notes ? { notes: '0' } : {}),
     ...(chosen.length < printable.length ? { items: chosen.map((item) => item.id).join(',') } : {}),
   }).toString()
   const printUrl = `/lab/orders/${order.id}/print${printQuery ? `?${printQuery}` : ''}`
@@ -226,6 +230,12 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
           <input type="checkbox" checked={tabular} onChange={(e) => setTabularChoice(e.target.checked)} />
           Tabular
         </label>
+        {hasNotes && (
+          <label className="check flush" title="The note on how to read the result, small under each test that has one (written on the test’s template)">
+            <input type="checkbox" checked={notes} onChange={(e) => setNotes(e.target.checked)} />
+            Interpretation
+          </label>
+        )}
         <span className="muted small grow">
           {unpaid
             ? 'The bill must be paid before this report can be printed.'
