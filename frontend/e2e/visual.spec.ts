@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
-import { openWithFakeServer } from './fakeServer'
+import { openWithFakeServer, user } from './fakeServer'
 
 /**
  * The screens as the hospital's staff see them, at the widths of the live tests (2026-11-30): 660px (a narrow laptop
@@ -763,5 +763,42 @@ test.describe('the pharmacy inventory on a laptop', () => {
     expect(after.nameHead).toBeCloseTo(before.nameHead, 0)
     expect(after.expiry).toBeCloseTo(before.expiry - moved, 0)
     expect(after.expiryHead).toBeCloseTo(after.expiry, 0)
+  })
+})
+
+test.describe('a person’s own attendance', () => {
+  /** Someone with a staff record of their own, in a hospital where staff mark their own attendance. */
+  async function asStaff(page: Page, today: Record<string, unknown>) {
+    await page.route('**/api/me', (route) => route.fulfill({ json: { ...user, abilities: { ...user.abilities, 'wf:self:view': true } } }))
+    await page.route('**/api/workforce/me/today', (route) => route.fulfill({ json: { employee: { id: 5, name: 'Sample Admin' }, self_check_in: true, regular: false, here: true, open: null, done: [], ...today } }))
+  }
+  const inAt = { id: 9, employee_id: 5, work_date: '2026-11-30', check_in: '2026-11-30 09:05', check_out: null, state: 'open' }
+
+  for (const width of [1280, 380]) {
+    test(`is a small clock in the top bar on every screen, not a card on the page, at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      await asStaff(page, { open: inAt })
+      await open(page, '/doctor', 'Sample Lakshmi Devi')
+      const clockButton = page.getByRole('button', { name: /^My attendance: Checked in at/ })
+      await expect(clockButton).toBeVisible()
+      expect((await clockButton.boundingBox())!.y).toBeLessThan(60)
+      await expect(page.locator('.punch-card')).toHaveCount(0)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+      await clockButton.click()
+      await expect(page.getByRole('dialog').getByRole('button', { name: 'Check out' })).toBeVisible()
+      await page.evaluate(() => window.scrollTo(0, 0))
+      await expect(page).toHaveScreenshot(`attendance-clock-${width}.png`)
+    })
+  }
+
+  test('someone not in yet is asked once on opening the app, and the clock asks too', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await asStaff(page, {})
+    await open(page, '/doctor', 'Sample Lakshmi Devi')
+    await expect(page.getByRole('dialog').getByRole('button', { name: 'Check in now' })).toBeVisible()
+    await page.getByRole('button', { name: 'Not now' }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'My attendance: Not checked in' })).toBeVisible()
+    await expect(page).toHaveScreenshot('attendance-not-in-1280.png')
   })
 })

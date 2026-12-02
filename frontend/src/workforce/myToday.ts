@@ -77,11 +77,19 @@ export function useMyToday(): MyToday | null {
 }
 
 /**
- * Whether the call-out on opening the app asks this person to check in: someone in the daily attendance who marks
- * their own, is not in, and has done no duty today. Doctors and consultants are not in the daily attendance: they may
- * check in from the card, and are not asked to.
+ * Whether the call-out on opening the app asks this person to check in: someone who marks their own attendance, is not
+ * in, and has done no duty today. A doctor or consultant is asked too (the owner, 2026-12-02), but only once a day:
+ * "Not now" puts it away for them until tomorrow, as they are not in the daily attendance.
  */
-export const checkInDue = (mine: MyToday | null) => Boolean(mine?.employee && mine.self_check_in && mine.regular !== false && !mine.open && (mine.done ?? []).length === 0)
+export const checkInDue = (mine: MyToday | null) => Boolean(mine?.employee && mine.self_check_in && !mine.open && (mine.done ?? []).length === 0)
+
+/** After this long in the hospital, the person is reminded once that they are still checked in. */
+export const LONG_DUTY_HOURS = 8
+/** Whether the person has been checked in long enough to be reminded to check out. */
+export const checkOutDue = (mine: MyToday | null, now: number) => {
+  const cameAt = mine?.employee && mine.self_check_in && mine.open?.check_in ? Date.parse(mine.open.check_in.replace(' ', 'T')) : NaN
+  return !Number.isNaN(cameAt) && now - cameAt >= LONG_DUTY_HOURS * 3600000
+}
 
 // The call-out put away today, as "person:day", kept for as long as this tab is open. Shared, so that whatever waits
 // while the call-out asks (the offer of notifications) comes as soon as it is put away.
@@ -90,7 +98,9 @@ let putAway: string | null = null
 const putAwayMark = () => {
   if (putAway === null) {
     try {
-      putAway = sessionStorage.getItem(ASKED) ?? ''
+      // Put away for the whole day (a doctor's "Not now") is kept on the device; otherwise for as long as the tab is open.
+      const kept = localStorage.getItem(ASKED) ?? ''
+      putAway = kept.endsWith(`:${today()}`) ? kept : (sessionStorage.getItem(ASKED) ?? '')
     } catch {
       putAway = ''
     }
@@ -100,10 +110,11 @@ const putAwayMark = () => {
 const markFor = (userId: number) => `${userId}:${today()}`
 
 /** The call-out is put away for today, by "Not now" or by checking in from it. It asks again when the app is next opened. */
-export function putCheckInAway(userId: number): void {
+export function putCheckInAway(userId: number, allDay = false): void {
   putAway = markFor(userId)
   try {
     sessionStorage.setItem(ASKED, putAway)
+    if (allDay) localStorage.setItem(ASKED, putAway)
   } catch {
     // Without storage it is only put away until the page is loaded again.
   }

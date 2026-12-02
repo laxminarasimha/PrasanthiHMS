@@ -15,6 +15,7 @@ beforeEach(() => {
   // A different person each time, so one test's answer is never the next one's.
   userId += 1
   sessionStorage.clear()
+  localStorage.clear()
 })
 afterEach(() => {
   cleanup()
@@ -49,7 +50,10 @@ describe('the check-in call-out on opening the app', () => {
   })
 
   it('does not ask someone already in, done for the day, with no staff record, or where it is switched off', async () => {
-    for (const answer of [day({ open: spell }), day({ done: [{ ...spell, check_out: '2026-11-25 17:00', state: 'completed' }] }), { data: { employee: null } }, day({ self_check_in: false })]) {
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const at = new Date()
+    const justNow = `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`
+    for (const answer of [day({ open: { ...spell, check_in: justNow } }), day({ done: [{ ...spell, check_out: '2026-11-25 17:00', state: 'completed' }] }), { data: { employee: null } }, day({ self_check_in: false })]) {
       userId += 1
       get.mockResolvedValue(answer)
       const shown = render(<CheckInPrompt />)
@@ -59,6 +63,51 @@ describe('the check-in call-out on opening the app', () => {
       shown.unmount()
       get.mockReset()
     }
+  })
+
+  it('asks a doctor too, and “Not now” puts it away for them for the whole day, on this device', async () => {
+    get.mockResolvedValue(day({ regular: false }))
+    const first = render(<CheckInPrompt />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Not now' }))
+    first.unmount()
+    expect(localStorage.getItem('hms_check_in_asked')).toMatch(new RegExp(`^${userId}:`))
+  })
+
+  it('reminds someone in for a long duty to check out, once, and checks them out at one press', async () => {
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const at = new Date(Date.now() - 9 * 3600000)
+    const long = { ...spell, check_in: `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}` }
+    get.mockResolvedValueOnce(day({ open: long })).mockResolvedValue(day({ done: [{ ...long, check_out: long.check_in, state: 'completed' }] }))
+    post.mockResolvedValue({ data: {} })
+    render(<CheckInPrompt />)
+    await screen.findByText('Still in the hospital?')
+    fireEvent.click(screen.getByRole('button', { name: 'Check out now' }))
+    await screen.findByText('You are checked out')
+    expect(post).toHaveBeenCalledWith('/workforce/me/punch')
+  })
+
+  it('does not remind again once “Not yet” is pressed, nor someone in for a short while', async () => {
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const stamp = (hoursAgo: number) => {
+      const at = new Date(Date.now() - hoursAgo * 3600000)
+      return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`
+    }
+    get.mockResolvedValue(day({ open: { ...spell, check_in: stamp(9) } }))
+    const first = render(<CheckInPrompt />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Not yet, I am still working' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    first.unmount()
+    render(<CheckInPrompt />)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    cleanup()
+
+    userId += 1
+    get.mockResolvedValue(day({ open: { ...spell, check_in: stamp(2) } }))
+    render(<CheckInPrompt />)
+    await waitFor(() => expect(get).toHaveBeenCalled())
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('says to join the hospital Wi-Fi when check-in is kept to it, and says what went wrong when the server refuses', async () => {

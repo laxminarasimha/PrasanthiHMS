@@ -20,7 +20,7 @@ vi.mock('./InstallHint', () => ({ InstallHint: () => null }))
 vi.mock('./PatientSearch', () => ({ PatientSearch: () => null }))
 vi.mock('./BottomBar', () => ({ BottomBar: () => null }))
 vi.mock('./Brand', () => ({ BrandMark: () => null }))
-vi.mock('../workforce/AttendanceCard', () => ({ AttendanceCard: () => null }))
+vi.mock('../workforce/AttendanceChip', () => ({ AttendanceChip: () => null }))
 
 const nurse = (over: Partial<User> = {}) => ({ id: 4, name: 'Sample Nurse', role: 'nurse', role_label: 'Nurse', branch: null, can_front_desk: true, notices: ['task'], abilities: { 'wf:self:view': true }, ...over }) as User
 const day = (over: Partial<MyToday> = {}): MyToday => ({ employee: { id: 8, name: 'Sample Nurse' }, self_check_in: true, regular: true, here: true, open: null, done: [], ...over })
@@ -80,7 +80,8 @@ describe('the offer of notifications on the first screen', () => {
     expect(offered()).toBe(false)
     cleanup()
 
-    mine = day({ regular: false })
+    // Where staff do not mark their own attendance, nobody is asked.
+    mine = day({ self_check_in: false })
     firstScreen()
     expect(offered()).toBe(true)
     cleanup()
