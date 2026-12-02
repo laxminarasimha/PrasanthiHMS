@@ -4,7 +4,6 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { api, fieldErrors, shownOnScreen } from '../api'
 import { useAuth } from '../auth'
 import { DoctorTabs } from '../components/DoctorTabs'
-import { Icon } from '../components/Icon'
 import { usePhone } from '../phone'
 import { STATUS_LABELS, clock, longDate, today } from '../format'
 import type { AppointmentStatus, Doctor, QueueEntry } from '../types'
@@ -19,7 +18,6 @@ import { FreshnessNote } from '../components/FreshnessNote'
 
 /** Minutes since the patient arrived, shown only while they are still waiting. */
 const QUEUE_STATUSES: AppointmentStatus[] = ['booked', 'arrived', 'ongoing', 'reviewed']
-const STATUS_ICON = { all: 'list', booked: 'calendar', arrived: 'arrived', ongoing: 'doctor', reviewed: 'check', cancelled: 'cross' } as const
 
 function waiting(entry: QueueEntry, now: number, isToday: boolean) {
   // Counted for today only: someone marked arrived on an earlier day and never seen has not waited 300 hours.
@@ -75,7 +73,6 @@ export function DoctorQueue() {
   }, [isDoctor])
 
   // Which statuses are shown: all, or one. And, for those who work the front desk too, the status changed from here.
-  const [status, setStatus] = useState<AppointmentStatus | ''>('')
   const phone = usePhone()
   const changeStatus = async (q: QueueEntry, next: AppointmentStatus) => {
     setNotice('')
@@ -90,8 +87,12 @@ export function DoctorQueue() {
   const pending = queue?.filter((q) => q.status !== 'reviewed').length ?? 0
   const done = queue?.filter((q) => q.status === 'reviewed').length ?? 0
   const term = search.trim().toLowerCase()
-  const shown = queue?.filter((q) => (!status || q.status === status) && (!term || q.patient.name.toLowerCase().includes(term) || q.patient.uhid.toLowerCase().includes(term) || q.patient.mobile.startsWith(term)))
-  const count = (key: AppointmentStatus) => queue?.filter((q) => q.status === key).length ?? 0
+  // No filter by status here (the owner, 2026-12-02): the order does that work. Whoever is still to be seen comes
+  // first, by the time of the appointment; whoever has been reviewed goes to the foot, in the same order.
+  const shown = queue
+    ?.filter((q) => !term || q.patient.name.toLowerCase().includes(term) || q.patient.uhid.toLowerCase().includes(term) || q.patient.mobile.startsWith(term))
+    .slice()
+    .sort((a, b) => Number(a.status === 'reviewed') - Number(b.status === 'reviewed') || a.scheduled_at.localeCompare(b.scheduled_at) || a.id - b.id)
   // How the day splits by reason for the visit, e.g. "Consultation 9 · Review 2".
   const purposes = Object.entries(
     (queue ?? []).reduce<Record<string, number>>((all, q) => ({ ...all, [q.service?.name ?? 'No service']: (all[q.service?.name ?? 'No service'] ?? 0) + 1 }), {}),
@@ -109,17 +110,6 @@ export function DoctorQueue() {
     </select>
   )
   const searchBox = <input className={`search${phone ? '' : ' bar-search'}`} type="search" placeholder="Name, mobile or ID" aria-label="Find in the queue by name, mobile or ID" value={search} onChange={(e) => setSearch(e.target.value)} />
-  const chip = (key: AppointmentStatus | '', label: string, n: number) => (
-    <button key={key || 'all'} className={`${key ? `st-${key}` : 'st-all'}${status === key ? ' active' : ''}`} onClick={() => setStatus(key)} title={`${label}: ${n}`} aria-label={`${label}: ${n}`} aria-pressed={status === key}>
-      {phone ? label : <Icon name={STATUS_ICON[key || 'all']} size={16} />} <span>{n}</span>
-    </button>
-  )
-  const statusChips = (
-    <div className={`tabs flush${phone ? '' : ' status-icons'}`} role="group" aria-label="Status of the visit">
-      {chip('', 'All', queue?.length ?? 0)}
-      {QUEUE_STATUSES.map((key) => chip(key, STATUS_LABELS[key], count(key)))}
-    </div>
-  )
   const tally = (
     <span className="muted queue-tally">
       Pending: <strong className="loads">{pending}</strong> · Completed: <strong className="loads">{done}</strong>
@@ -130,15 +120,14 @@ export function DoctorQueue() {
   return (
     <>
     <DoctorTabs />
-    {/* The page's own bar under the top bar, as on the front desk: the day, the doctor, the search, the statuses as
-        signs with their counts, and how many are pending and done. The card under it is all patients. A new visit
+    {/* The page's own bar under the top bar, as on the front desk: the day, the doctor, the search, and how many are pending
+        and done. The card under it is all patients. A new visit
         for someone not booked starts from the top bar's search, so there is no second search here. */}
     {!phone && (
       <div className="page-bar no-print">
         {dayPicker}
         {doctorPicker}
         {searchBox}
-        {statusChips}
         {tally}
       </div>
     )}
@@ -149,8 +138,7 @@ export function DoctorQueue() {
           {dayPicker}
           {doctorPicker}
           {searchBox}
-          {statusChips}
-          {tally}
+            {tally}
         </div>
       )}
 

@@ -39,6 +39,26 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
   const onDesk = !onPick && !billing && (pathname === '/front-desk' || pathname.startsWith('/front-desk/'))
   const atDesk = onDesk && Boolean(user?.can_front_desk)
   const desk = pathname === '/front-desk' ? { pathname, search } : '/front-desk'
+  // On the doctor's own screens a doctor looks a patient up to see them: the visit pad opens, with or without a booking.
+  const inChamber = !onPick && !billing && user?.role === 'doctor' && (pathname === '/doctor' || pathname.startsWith('/doctor/') || pathname.startsWith('/visits/'))
+  const [trouble, setTrouble] = useState('')
+  /** Opens today's visit for this patient with this doctor, starting one if the front desk has not booked it. */
+  const see = (patientId: number) =>
+    api
+      .post<{ id: number }>('/doctor/visits', { patient_id: patientId })
+      .then((res) => leaveThen(() => navigate(`/visits/${res.data.id}`)))
+      .catch((e) => setTrouble((e as { response?: { data?: { message?: string } } }).response?.data?.message ?? 'The visit could not be started. Try again.'))
+  /** Someone not on file, seen by name alone: the front desk completes their details when it bills them. */
+  const seeUnregistered = () => {
+    const name = term
+    setQuery('')
+    setOpen(false)
+    setTrouble('')
+    void api
+      .post<Patient>('/patients/temporary', { name })
+      .then((res) => see(res.data.id))
+      .catch(() => setTrouble('This person could not be added. Try again, or ask the front desk to register them.'))
+  }
   // Anyone who works the desk can add the person from the top bar's search, on any screen.
   const mayAdd = !onPick && !billing && Boolean(user?.can_front_desk)
   const [query, setQuery] = useState('')
@@ -108,6 +128,10 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
     else if (billing) navigate(`/pharmacy?patient=${p.id}`)
     // At the front desk a patient is looked up to be served: an appointment or a bill is offered for them there.
     else if (atDesk) leaveThen(() => navigate(desk, deskAsk({ found: p })))
+    else if (inChamber) {
+      setTrouble('')
+      void see(p.id)
+    }
     else leaveThen(() => navigate(`/patients/${p.id}`))
   }
   /** Not on file: the front desk's new-patient details open, started with what was typed. */
@@ -151,7 +175,7 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
         }}
         aria-label={billing ? 'Find the patient this bill is for, by name, mobile or patient ID' : wide ? 'Find a patient by name, mobile or ID; or a bill, lab order or IPD number, a medicine, doctor, staff member or rep' : 'Find a patient by name, mobile or patient ID'}
       />
-      {open && (offered || extra.length > 0) && (
+      {open && (offered || extra.length > 0 || (inChamber && term.length >= 2)) && (
         <ul className="picker">
           {term.length < 2 && <li className="picker-head">{billing ? 'Recently in the hospital · choose who the bill is for' : 'Recently in the hospital'}</li>}
           {(offered ?? []).map((p, i) => (
@@ -184,6 +208,14 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
               </li>
             )
           })}
+          {/* In the doctor's chamber: someone not registered is seen by name alone, and the front desk is told. */}
+          {inChamber && term.length >= 2 && (
+            <li className="picker-add">
+              <button type="button" onClick={seeUnregistered} title="Opens a visit pad for someone not registered. They show on the front desk's list for the day, not billed, for the desk to complete their details and bill if you ask.">
+                + See “{term}” now, not registered yet
+              </button>
+            </li>
+          )}
           {/* Under whatever was found: the person may not be on file yet. */}
           {mayAdd && term.length >= 2 && (
             <li className="picker-add">
@@ -193,6 +225,11 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
             </li>
           )}
         </ul>
+      )}
+      {trouble && (
+        <p className="form-error search-trouble" role="alert">
+          {trouble}
+        </p>
       )}
       {doctor && <DoctorCard id={doctor} onClose={() => setDoctor(null)} />}
     </div>
