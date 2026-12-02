@@ -897,6 +897,49 @@ test.describe('the doctor’s visit pad', () => {
   })
 
   for (const width of [1280, 380]) {
+    test(`has small tools beside each written part: the doctor’s kept texts, keep, clear, at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      const lists = { complaints: [] as unknown[], diagnosis_sets: [] as unknown[], part_texts: [{ part: 'advice', name: 'Diabetic diet', text: 'No sugar or sweets\nWalk for thirty minutes a day' }] }
+      await page.route('**/api/doctor/library*', (route) => route.fulfill({ json: { ...padLibrary, pad_lists: lists } }))
+      const sent: { part_texts: { part: string; name: string; text: string }[] }[] = []
+      await page.route('**/api/doctor/pad-lists', (route) => {
+        sent.push(route.request().postDataJSON())
+        return route.fulfill({ json: { ...lists, part_texts: sent[sent.length - 1].part_texts } })
+      })
+      await open(page, '/visits/12', 'Sample Venkata Ramana Murthy')
+
+      // A kept text goes in with one press, under what is already written.
+      await page.getByLabel('Advice 1', { exact: true }).fill('Drink plenty of water')
+      await page.getByRole('button', { name: 'Tools for Advice' }).click()
+      const menu = page.getByRole('menu', { name: 'Tools for Advice' })
+      await expect(menu).toHaveScreenshot(`visit-pad-part-tools-${width}.png`)
+      await menu.getByRole('menuitem', { name: 'Diabetic diet' }).click()
+      await expect(page.getByLabel('Advice 2', { exact: true })).toHaveValue('No sugar or sweets')
+      await expect(page.getByLabel('Advice 3', { exact: true })).toHaveValue('Walk for thirty minutes a day')
+
+      // What is written is kept under a name, for the next patient.
+      await page.getByRole('button', { name: 'Tools for Assessment / plan' }).click()
+      await expect(page.getByRole('menuitem', { name: /^Keep what is written/ })).toBeDisabled()
+      await page.keyboard.press('Escape')
+      await page.locator('#pad-assessment_plan textarea').fill('Home BP chart; review in a week')
+      await page.getByRole('button', { name: 'Tools for Assessment / plan' }).click()
+      await page.getByRole('menuitem', { name: /^Keep what is written/ }).click()
+      await page.getByRole('dialog').getByLabel('Name it').fill('BP review')
+      await page.getByRole('dialog').getByRole('button', { name: 'Keep it' }).click()
+      await expect.poll(() => sent.length).toBe(1)
+      expect(sent[0].part_texts).toContainEqual({ part: 'assessment_plan', name: 'BP review', text: 'Home BP chart; review in a week' })
+
+      // Clearing a part asks first, and leaves the other parts alone.
+      await page.getByRole('button', { name: 'Tools for Advice' }).click()
+      await page.getByRole('menuitem', { name: 'Clear this part' }).click()
+      await page.getByRole('dialog').getByRole('button', { name: 'Clear it' }).click()
+      await expect(page.getByLabel('Advice 1', { exact: true })).toHaveValue('')
+      await expect(page.locator('#pad-assessment_plan textarea')).toHaveValue('Home BP chart; review in a week')
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true)
+    })
+  }
+
+  for (const width of [1280, 380]) {
     test(`lists each medicine with its form and what it comes to, and offers the doses of that form, at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
       await page.route('**/api/doctor/rx-quantities', (route) => route.fulfill({ json: (route.request().postDataJSON().lines as unknown[]).map(() => ({ quantity: 10, worked_out: '1 × 2 a day × 5 days' })) }))
@@ -1008,7 +1051,9 @@ test.describe('the doctor’s visit pad', () => {
       await expect(bought.getByText('On the prescription')).toHaveCount(1)
       expect(await page.evaluate(() => [...document.querySelectorAll('.pad-earlier *, .pad-day *')].filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1).length)).toBe(0)
       await page.evaluate(() => window.scrollTo(0, 0))
-      await expect(page).toHaveScreenshot(`visit-pad-day-records-top-${width}.png`)
+      // The bar of parts slides sideways to the part in view for a moment after the page moves; it is left out of
+      // this picture (the pictures of the whole pad show it).
+      await expect(page).toHaveScreenshot(`visit-pad-day-records-top-${width}.png`, { mask: [page.locator('.pad-jump')] })
       await expect(earlier).toHaveScreenshot(`visit-pad-day-earlier-${width}.png`)
       await bought.scrollIntoViewIfNeeded()
       await expect(bought).toHaveScreenshot(`visit-pad-day-pharmacy-${width}.png`)
@@ -1094,7 +1139,11 @@ test.describe('the doctor’s visit pad', () => {
       await page.getByLabel('Complaint 1', { exact: true }).focus()
       // On a phone the picture is of the vitals; on a computer, of the top of the pad.
       if (width < 700) await page.locator('#pad-vitals').scrollIntoViewIfNeeded()
-      else await page.evaluate(() => window.scrollTo(0, 0))
+      else {
+        await page.evaluate(() => window.scrollTo(0, 0))
+        // The bar of parts marks the part in view a moment after the page has moved: the picture waits for it.
+        await expect(page.locator('.pad-jump .here')).toHaveText('Notes')
+      }
       await expect(page).toHaveScreenshot(`visit-pad-${width}.png`)
       if (width >= 1280) {
         // The pad's bar is one row across the whole screen, and the pad under it has the whole width: no panel beside it.

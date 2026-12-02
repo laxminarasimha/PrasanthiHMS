@@ -1243,7 +1243,9 @@ export type PrescriptionTemplate = { id: number; name: string; content: Template
 export type OwnComplaint = { name: string; system: string; ask: string | null; say: string[] }
 /** What a doctor usually gives for a diagnosis. */
 export type DiagnosisSet = { diagnosis: string; tests_advised: string | null; advice: string | null; medicines: PrescribedMedicine[] }
-export type PadLists = { complaints: OwnComplaint[]; diagnosis_sets: DiagnosisSet[] }
+/** A text a doctor keeps for one part of the pad (an advice sheet, a usual plan), put in with one press. */
+export type PartText = { part: string; name: string; text: string }
+export type PadLists = { complaints: OwnComplaint[]; diagnosis_sets: DiagnosisSet[]; part_texts?: PartText[] }
 export type DoctorLibrary = {
   doctor_id: number
   /** The doctor's own lists for the visit pad. */

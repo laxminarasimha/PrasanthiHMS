@@ -19,7 +19,7 @@ class DoctorPadExtrasTest extends TestCase
         $doctor = User::factory()->create(['role' => 'doctor']);
         $other = User::factory()->create(['role' => 'doctor']);
         Sanctum::actingAs($doctor);
-        $this->getJson('/api/doctor/library')->assertOk()->assertJsonPath('pad_lists', ['complaints' => [], 'diagnosis_sets' => []]);
+        $this->getJson('/api/doctor/library')->assertOk()->assertJsonPath('pad_lists', ['complaints' => [], 'diagnosis_sets' => [], 'part_texts' => []]);
 
         $sent = [
             'complaints' => [
@@ -36,6 +36,15 @@ class DoctorPadExtrasTest extends TestCase
         $this->assertSame('Sample Tablet 500mg', $kept['diagnosis_sets'][0]['medicines'][0]['medicine']);
         $this->assertArrayNotHasKey('id', $kept['diagnosis_sets'][0]['medicines'][0]);
         $this->getJson('/api/doctor/library')->assertJsonPath('pad_lists.diagnosis_sets.0.advice', 'Avoid missing meals');
+
+        // A text kept for one part of the pad: one of a name for a part, the later one; a part that is not words is refused.
+        $texts = [['part' => 'advice', 'name' => 'Diabetic diet', 'text' => 'No sugar'], ['part' => 'advice', 'name' => 'diabetic diet ', 'text' => " No sugar or sweets\nWalk daily "], ['part' => 'assessment_plan', 'name' => 'Diabetic diet', 'text' => 'Review with sugars']];
+        $kept = $this->putJson('/api/doctor/pad-lists', $sent + ['part_texts' => $texts])->assertOk()->json();
+        $this->assertSame([['part' => 'advice', 'name' => 'diabetic diet', 'text' => "No sugar or sweets\nWalk daily"], ['part' => 'assessment_plan', 'name' => 'Diabetic diet', 'text' => 'Review with sugars']], $kept['part_texts']);
+        // A screen opened before these texts existed sends none: what is kept stays.
+        $this->assertCount(2, $this->putJson('/api/doctor/pad-lists', $sent)->assertOk()->json('part_texts'));
+        $this->getJson('/api/doctor/library')->assertJsonPath('pad_lists.part_texts.1.text', 'Review with sugars');
+        $this->putJson('/api/doctor/pad-lists', $sent + ['part_texts' => [['part' => 'vitals', 'name' => 'x', 'text' => 'y']]])->assertStatus(422);
 
         // A complaint needs its name; each doctor's lists are their own; the desk has none.
         $this->putJson('/api/doctor/pad-lists', ['complaints' => [['name' => '', 'say' => []]], 'diagnosis_sets' => []])->assertStatus(422);
