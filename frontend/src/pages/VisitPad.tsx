@@ -18,16 +18,29 @@ import { testLabel } from '../labName'
 import { LabOrderLink } from '../components/RecordLinks'
 import { ask } from '../questions'
 
+/** The vitals, each with a name short enough for all of them to sit in one row, and its full name for a screen reader. */
 const VITALS = [
-  { key: 'weight_kg', label: 'Weight (kg)' },
-  { key: 'height_cm', label: 'Height (cm)' },
-  { key: 'bp_systolic', label: 'BP systolic' },
-  { key: 'bp_diastolic', label: 'BP diastolic' },
-  { key: 'pulse', label: 'Pulse (/min)' },
-  { key: 'temperature_f', label: 'Temp (°F)' },
-  { key: 'spo2', label: 'SpO₂ (%)' },
-  { key: 'resp_rate', label: 'Resp. rate (/min)' },
+  { key: 'weight_kg', label: 'Weight', unit: 'kg', full: 'Weight (kg)' },
+  { key: 'height_cm', label: 'Height', unit: 'cm', full: 'Height (cm)' },
+  { key: 'bp_systolic', label: 'BP', unit: 'mmHg', full: 'BP systolic' },
+  { key: 'bp_diastolic', label: 'BP', unit: 'mmHg', full: 'BP diastolic' },
+  { key: 'pulse', label: 'Pulse', unit: '/min', full: 'Pulse (/min)' },
+  { key: 'temperature_f', label: 'Temp', unit: '°F', full: 'Temp (°F)' },
+  { key: 'spo2', label: 'SpO₂', unit: '%', full: 'SpO₂ (%)' },
+  { key: 'resp_rate', label: 'Resp.', unit: '/min', full: 'Resp. rate (/min)' },
 ] as const
+
+/** The written parts of a visit that can be brought over from the patient's last visit, each with its name in a sentence. */
+const CARRIED: { key: 'complaints' | 'history' | 'past_medication' | 'general_exam_notes' | 'findings' | 'diagnosis' | 'assessment_plan' | 'advice'; name: string }[] = [
+  { key: 'complaints', name: 'complaints' },
+  { key: 'history', name: 'history' },
+  { key: 'past_medication', name: 'past medication' },
+  { key: 'general_exam_notes', name: 'general examination' },
+  { key: 'findings', name: 'systemic examination' },
+  { key: 'diagnosis', name: 'diagnosis' },
+  { key: 'assessment_plan', name: 'plan' },
+  { key: 'advice', name: 'advice' },
+]
 
 /** The standard order of the pad, used until the doctor's own order has loaded. */
 /** Each part of the pad as the jump bar names it: short enough to sit in one row. */
@@ -447,6 +460,55 @@ export function VisitPad() {
   const visibleTests = labTests.filter((t) => t.name.toLowerCase().includes(testFilter.trim().toLowerCase()))
   const errorList = Object.entries(errors)
   const pastVisits = history.filter((h) => h.id !== visit.consultation?.id)
+  // The last visit before this one (the list is newest first): what "from last visit" brings over.
+  const lastVisit = pastVisits[0] ?? null
+  // "02 Nov", with the year only when it is not this one: short enough to sit in a link under each box.
+  const lastDay = lastVisit?.completed_at ? stampDate(lastVisit.completed_at).replace(` ${today().slice(0, 4)}`, '') : ''
+  /** What the last visit had written in a part, when it is not already in this visit's box. */
+  const fromLast = (key: (typeof CARRIED)[number]['key']) => {
+    const was = (lastVisit?.[key] ?? '').trim()
+    return was && !form[key].includes(was) ? was : ''
+  }
+  /** Brings a part over: into an empty box as it was, under what is already written otherwise. */
+  const carry = (key: (typeof CARRIED)[number]['key']) => {
+    const was = fromLast(key)
+    if (was) setForm((f) => ({ ...f, [key]: f[key].trim() ? `${f[key].trimEnd()}\n${was}` : was }))
+  }
+  /** The small button under a box that brings that part over from the last visit. */
+  const lastButton = (key: (typeof CARRIED)[number]['key']) =>
+    writing && fromLast(key) ? (
+      <button type="button" className="link from-last" onClick={() => carry(key)} title={`Last visit, ${lastDay}: ${fromLast(key)}`}>
+        ↺ From last visit · {lastDay}
+      </button>
+    ) : null
+  const lastMedicines = (lastVisit?.medicines ?? []).filter((m) => !medicines.some((mine) => mine.medicine.trim().toLowerCase() === m.medicine.trim().toLowerCase()))
+  const lastCodes = (lastVisit?.diagnosis_codes ?? []).filter((d) => !codes.some((c) => c.code === d.code))
+  const lastSigns = lastVisit?.general_exam && SIGNS.some((sign) => lastVisit.general_exam?.[sign.key] && !exam[sign.key]) ? lastVisit.general_exam : null
+  /** Everything the last visit had, into the parts of this one that are still empty. Nothing written is replaced. */
+  const carryAll = () => {
+    if (!lastVisit) return
+    setForm((f) => ({ ...f, ...Object.fromEntries(CARRIED.filter(({ key }) => !f[key].trim() && (lastVisit[key] ?? '').trim()).map(({ key }) => [key, (lastVisit[key] ?? '').trim()])) }))
+    if (codes.length === 0 && lastVisit.diagnosis_codes?.length) setCodes(lastVisit.diagnosis_codes)
+    if (lastVisit.general_exam && SIGNS.every((sign) => !exam[sign.key])) setExam(toExam(lastVisit))
+    if (filled().length === 0 && lastVisit.medicines.length) setMedicines(lastVisit.medicines.map(({ id: _id, ...rest }) => rest))
+    setNotice(`The last visit (${lastDay}) was brought into the empty parts. Check each before completing the visit.`)
+  }
+  const lastHasSomething = Boolean(lastVisit) && (CARRIED.some(({ key }) => (lastVisit?.[key] ?? '').trim()) || (lastVisit?.medicines.length ?? 0) > 0)
+  // The last visit's vitals in one line, to read today's against.
+  const lastVitals = lastVisit
+    ? [
+        lastVisit.weight_kg ? `${lastVisit.weight_kg} kg` : '',
+        lastVisit.bp_systolic ? `BP ${lastVisit.bp_systolic}/${lastVisit.bp_diastolic ?? '—'}` : '',
+        lastVisit.pulse ? `pulse ${lastVisit.pulse}` : '',
+        lastVisit.temperature_f ? `${lastVisit.temperature_f} °F` : '',
+        lastVisit.spo2 ? `SpO₂ ${lastVisit.spo2}%` : '',
+        lastVisit.resp_rate ? `RR ${lastVisit.resp_rate}` : '',
+      ].filter(Boolean)
+    : []
+  const vitalBox = (key: (typeof VITALS)[number]['key'], placeholder?: string) => {
+    const v = VITALS.find((one) => one.key === key)!
+    return <input type="number" step="any" inputMode="decimal" placeholder={placeholder} value={form[key]} onChange={(e) => set(key)(e.target.value)} aria-label={v.full} aria-invalid={Boolean(errors[key])} />
+  }
 
   // Each movable part of the pad, so it can be laid out in the order this doctor prefers.
   const sections: Record<string, ReactNode> = {
@@ -462,15 +524,44 @@ export function VisitPad() {
     vitals: (
           <>
           <h3>Vitals</h3>
-          <div className="vitals">
-            {VITALS.map((v) => (
-              <TextField key={v.key} label={v.label} type="number" step="any" value={form[v.key]} onChange={set(v.key)} error={errors[v.key]} />
-            ))}
-            <label className="field">
+          {/* One row on a computer: each vital a small box under its short name, the two BP numbers side by side. */}
+          <div className="vitals one-row">
+            {VITALS.filter((v) => v.key !== 'bp_diastolic').map((v) =>
+              v.key === 'bp_systolic' ? (
+                <div key="bp" className="field vital bp">
+                  <span className="field-label">
+                    BP <small>mmHg</small>
+                  </span>
+                  <span className="bp-pair">
+                    {vitalBox('bp_systolic', 'Sys')}
+                    <span aria-hidden="true">/</span>
+                    {vitalBox('bp_diastolic', 'Dia')}
+                  </span>
+                </div>
+              ) : (
+                <label key={v.key} className="field vital">
+                  <span className="field-label">
+                    {v.label} <small>{v.unit}</small>
+                  </span>
+                  {vitalBox(v.key)}
+                </label>
+              ),
+            )}
+            <label className="field vital">
               <span className="field-label">BMI</span>
               <output className="bmi">{bmi ?? '—'}</output>
             </label>
           </div>
+          {VITALS.filter((v) => errors[v.key]).map((v) => (
+            <span key={v.key} className="field-error block">
+              {v.full}: {errors[v.key]}
+            </span>
+          ))}
+          {lastVitals.length > 0 && (
+            <p className="muted small last-vitals">
+              Last visit, {lastDay}: {lastVitals.join(' · ')}
+            </p>
+          )}
           </>
     ),
     complaints: (
@@ -479,6 +570,7 @@ export function VisitPad() {
             <textarea rows={2} placeholder="What the patient reports, and for how long" value={form.complaints} onChange={(e) => set('complaints')(e.target.value)} />
           </Field>
           <PhraseChips phrases={phrases('complaint')} text={form.complaints} onPick={set('complaints')} />
+          {lastButton('complaints')}
           </>
     ),
     history: (
@@ -488,6 +580,7 @@ export function VisitPad() {
               <textarea rows={2} placeholder="Past illnesses, surgeries, family and personal history" value={form.history} onChange={(e) => set('history')(e.target.value)} />
             </Field>
           )}
+          {!hidden('history', 'history') && lastButton('history')}
           </>
     ),
     past_medication: (
@@ -497,6 +590,7 @@ export function VisitPad() {
               <textarea rows={2} placeholder="Medicines the patient is already taking" value={form.past_medication} onChange={(e) => set('past_medication')(e.target.value)} />
             </Field>
           )}
+          {!hidden('past_medication', 'past_medication') && lastButton('past_medication')}
           </>
     ),
     general_exam: (
@@ -525,6 +619,19 @@ export function VisitPad() {
           <Field label="General examination notes" error={errors.general_exam_notes}>
             <textarea rows={2} placeholder="" value={form.general_exam_notes} onChange={(e) => set('general_exam_notes')(e.target.value)} />
           </Field>
+          {writing && (lastSigns || fromLast('general_exam_notes')) && (
+            <button
+              type="button"
+              className="link from-last"
+              onClick={() => {
+                // Only the signs not marked today are taken; one already marked stays as the doctor marked it.
+                if (lastSigns) setExam((current) => ({ ...current, ...Object.fromEntries(SIGNS.filter((sign) => !current[sign.key] && lastSigns[sign.key]).map((sign) => [sign.key, lastSigns[sign.key]])) }))
+                carry('general_exam_notes')
+              }}
+            >
+              ↺ From last visit · {lastDay}
+            </button>
+          )}
           </>
           )}
           </>
@@ -536,6 +643,7 @@ export function VisitPad() {
               <textarea rows={2} placeholder="CVS, RS, P/A, CNS" value={form.findings} onChange={(e) => set('findings')(e.target.value)} />
             </Field>
           )}
+          {!hidden('systemic_exam', 'findings') && lastButton('findings')}
           </>
     ),
     diagnosis: (
@@ -545,6 +653,19 @@ export function VisitPad() {
           </Field>
           <PhraseChips phrases={phrases('diagnosis')} text={form.diagnosis} onPick={set('diagnosis')} />
           <IcdPicker value={codes} onChange={setCodes} disabled={!writing} />
+          {writing && (fromLast('diagnosis') || lastCodes.length > 0) && (
+            <button
+              type="button"
+              className="link from-last"
+              title={`Last visit, ${lastDay}: ${[lastVisit?.diagnosis, ...lastCodes.map((d) => `${d.code} ${d.name}`)].filter(Boolean).join('; ')}`}
+              onClick={() => {
+                carry('diagnosis')
+                if (lastCodes.length) setCodes([...codes, ...lastCodes])
+              }}
+            >
+              ↺ From last visit · {lastDay}
+            </button>
+          )}
           </>
     ),
     assessment_plan: (
@@ -554,6 +675,7 @@ export function VisitPad() {
               <textarea rows={2} placeholder="" value={form.assessment_plan} onChange={(e) => set('assessment_plan')(e.target.value)} />
             </Field>
           )}
+          {!hidden('assessment_plan', 'assessment_plan') && lastButton('assessment_plan')}
           </>
     ),
     tests: (
@@ -635,6 +757,11 @@ export function VisitPad() {
     prescription: (
           <>
           <h3>Prescription</h3>
+          {writing && lastMedicines.length > 0 && (
+            <button type="button" className="link from-last" onClick={() => addMedicines(lastMedicines.map(({ id: _id, ...rest }) => rest as Medicine))} title={`Last visit, ${lastDay}: ${lastMedicines.map((m) => m.medicine).join(', ')}`}>
+              ↺ Add the last visit’s medicines · {lastDay} ({lastMedicines.length})
+            </button>
+          )}
           {library && (
             <div className="pad-tools">
               <select
@@ -691,6 +818,7 @@ export function VisitPad() {
             <textarea rows={2} placeholder="Diet, rest, warning signs" value={form.advice} onChange={(e) => set('advice')(e.target.value)} />
           </Field>
           <PhraseChips phrases={phrases('advice')} text={form.advice} onPick={set('advice')} />
+          {lastButton('advice')}
           </>
     ),
     follow_up: (
@@ -805,6 +933,13 @@ export function VisitPad() {
           <div className={`allergy ${form.allergies.trim() ? 'has' : ''}`}>
             <TextField label="Allergies (kept on the patient's record)" placeholder="None known" value={form.allergies} onChange={set('allergies')} error={errors.allergies} />
           </div>
+          {writing && lastHasSomething && (
+            <div className="pad-tools">
+              <button type="button" className="btn ghost small-btn" onClick={carryAll} title="Fills only the parts of this visit that are still empty, the medicines too. Nothing you have written is changed.">
+                ↺ Fill the empty parts from the last visit · {lastDay}
+              </button>
+            </div>
+          )}
           {library && (
             <div className="pad-tools">
               <select
