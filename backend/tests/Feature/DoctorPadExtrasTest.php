@@ -14,6 +14,37 @@ class DoctorPadExtrasTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_each_doctor_keeps_their_own_complaints_and_what_they_give_for_a_diagnosis(): void
+    {
+        $doctor = User::factory()->create(['role' => 'doctor']);
+        $other = User::factory()->create(['role' => 'doctor']);
+        Sanctum::actingAs($doctor);
+        $this->getJson('/api/doctor/library')->assertOk()->assertJsonPath('pad_lists', ['complaints' => [], 'diagnosis_sets' => []]);
+
+        $sent = [
+            'complaints' => [
+                ['name' => 'Heel pain', 'system' => '', 'ask' => 'Morning or evening? After walking?', 'say' => ['worse in the morning', 'worse in the morning', 'after long standing']],
+                ['name' => 'heel pain ', 'system' => 'Bones and joints', 'ask' => null, 'say' => ['first steps']],
+            ],
+            'diagnosis_sets' => [
+                ['diagnosis' => 'Migraine, unspecified', 'tests_advised' => null, 'advice' => 'Avoid missing meals', 'medicines' => [['medicine' => 'Sample Tablet 500mg', 'dose' => '1 tablet', 'frequency' => 'SOS', 'timing' => null, 'duration' => '5 days', 'instructions' => null, 'id' => 9]]],
+            ],
+        ];
+        $kept = $this->putJson('/api/doctor/pad-lists', $sent)->assertOk()->json();
+        // Named twice, kept once: the later one.
+        $this->assertSame([['name' => 'heel pain', 'system' => 'Bones and joints', 'ask' => null, 'say' => ['first steps']]], $kept['complaints']);
+        $this->assertSame('Sample Tablet 500mg', $kept['diagnosis_sets'][0]['medicines'][0]['medicine']);
+        $this->assertArrayNotHasKey('id', $kept['diagnosis_sets'][0]['medicines'][0]);
+        $this->getJson('/api/doctor/library')->assertJsonPath('pad_lists.diagnosis_sets.0.advice', 'Avoid missing meals');
+
+        // A complaint needs its name; each doctor's lists are their own; the desk has none.
+        $this->putJson('/api/doctor/pad-lists', ['complaints' => [['name' => '', 'say' => []]], 'diagnosis_sets' => []])->assertStatus(422);
+        Sanctum::actingAs($other);
+        $this->getJson('/api/doctor/library')->assertJsonPath('pad_lists.complaints', []);
+        Sanctum::actingAs(User::factory()->create(['role' => 'frontdesk']));
+        $this->putJson('/api/doctor/pad-lists', ['complaints' => [], 'diagnosis_sets' => []])->assertForbidden();
+    }
+
     public function test_each_doctor_keeps_their_own_order_of_pad_sections(): void
     {
         $doctor = User::factory()->create(['role' => 'doctor']);

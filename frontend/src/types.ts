@@ -1237,8 +1237,15 @@ export type TemplateContent = {
   medicines?: PrescribedMedicine[] | null
 }
 export type PrescriptionTemplate = { id: number; name: string; content: TemplateContent }
+/** A complaint of a doctor's own, or their own way of taking the history of one in the hospital's list. */
+export type OwnComplaint = { name: string; system: string; ask: string | null; say: string[] }
+/** What a doctor usually gives for a diagnosis. */
+export type DiagnosisSet = { diagnosis: string; tests_advised: string | null; advice: string | null; medicines: PrescribedMedicine[] }
+export type PadLists = { complaints: OwnComplaint[]; diagnosis_sets: DiagnosisSet[] }
 export type DoctorLibrary = {
   doctor_id: number
+  /** The doctor's own lists for the visit pad. */
+  pad_lists?: PadLists
   // The server sends an empty list instead of an object when nothing is remembered yet.
   phrases: Partial<Record<PhraseKind, RememberedPhrase[]>> | []
   rx_groups: RxGroup[]

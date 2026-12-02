@@ -5,6 +5,8 @@
  * typed in other words is matched by its words; one that fits nothing gets the general questions.
  */
 
+import type { OwnComplaint } from './types'
+
 type Way = { ask: string; say: string[] }
 
 /** The ways of taking a history, each used by one or more complaints. */
@@ -119,11 +121,25 @@ export const COMPLAINTS: Listed[] = [
  * How the history of a complaint is taken: by its name in the list, else by its words (a more particular complaint
  * before a wider one: "chest pain" before any other pain), else the general questions.
  */
-export function promptFor(complaint: string): Way {
+export function promptFor(complaint: string, own: OwnComplaint[] = []): Way {
   const said = complaint.trim().toLowerCase()
+  // The doctor's own way with this complaint comes first: their question, their answers.
+  const mine = own.find((c) => c.name.trim().toLowerCase() === said)
+  if (mine) {
+    const usual = promptFor(complaint)
+    return { ask: mine.ask || usual.ask, say: mine.say.length ? mine.say : usual.say }
+  }
   const listed = COMPLAINTS.find((c) => c.name.toLowerCase() === said) ?? COMPLAINTS.find((c) => c.words?.test(complaint))
   if (listed) return WAYS[listed.way]
   // A pain somewhere not listed: where, what kind, what makes it worse and better.
   if (/pain|ache/i.test(complaint)) return { ask: 'Where? What kind? Does it go anywhere? What brings it on? What relieves it?', say: ['dull', 'sharp', 'burning', 'throbbing', 'radiates', 'does not radiate', 'after injury', 'worse on movement', 'worse on exertion', 'relieved by rest', 'relieved by medicine'] }
   return WAYS.general
 }
+
+/** The hospital's list with a doctor's own complaints added, each under its system; one of the hospital's is not repeated. */
+export function complaintsWith(own: OwnComplaint[] = []): { name: string; system: string }[] {
+  const listed = new Set(COMPLAINTS.map((c) => c.name.toLowerCase()))
+  return [...COMPLAINTS, ...own.filter((c) => !listed.has(c.name.trim().toLowerCase())).map((c) => ({ name: c.name, system: c.system || 'My complaints' }))]
+}
+/** The system a complaint is under: the hospital's for one in its list, else the doctor's own. */
+export const systemOf = (complaint: string, own: OwnComplaint[] = []) => complaintsWith(own).find((c) => c.name.toLowerCase() === complaint.trim().toLowerCase())?.system ?? 'My complaints'

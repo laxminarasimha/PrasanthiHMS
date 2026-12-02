@@ -13,7 +13,7 @@ import { MedicineRows, emptyMedicine, filledMedicines } from '../components/Medi
 import { PhraseChips } from '../components/PhraseChips'
 import { ReferralList } from '../components/ReferralList'
 import { clock, longDate, rupees, stampDate, stampDay, stampTime, today } from '../format'
-import type { Consultation, DoctorLibrary, LabCatalogueTest, LabOrder, PhraseKind, PrescribedMedicine as Medicine, PrescriptionTemplate, RxGroup, Visit } from '../types'
+import type { Consultation, DiagnosisSet, DoctorLibrary, PadLists, LabCatalogueTest, LabOrder, PhraseKind, PrescribedMedicine as Medicine, PrescriptionTemplate, RxGroup, Visit } from '../types'
 import { testLabel } from '../labName'
 import { LabOrderLink } from '../components/RecordLinks'
 import { ask } from '../questions'
@@ -306,6 +306,41 @@ export function VisitPad() {
     setInvestigations((rows) => (index >= rows.length ? [...rows, { name: '', result: '', date: '', [key]: value }] : rows.map((row, i) => (i === index ? { ...row, [key]: value } : row))))
   const filled = () => medicines.filter((m) => m.medicine.trim())
   const addMedicines = (rows: Medicine[]) => setMedicines([...filled(), ...rows.map((m) => ({ ...emptyMedicine(), ...m }))])
+
+  // The doctor's own lists: complaints with their questions, and what they usually give for a diagnosis.
+  const padLists: PadLists = library?.pad_lists ?? { complaints: [], diagnosis_sets: [] }
+  const savePadLists = async (next: PadLists) => {
+    try {
+      const res = await api.put<PadLists>('/doctor/pad-lists', { ...next, doctor_id: visit.doctor.id })
+      setLibrary((l) => (l ? { ...l, pad_lists: res.data } : l))
+    } catch (err) {
+      setErrors(fieldErrors(err))
+      throw err
+    }
+  }
+  /** The lines of one text that another does not have yet, added under it. */
+  const withLines = (text: string, more: string | null) => {
+    const have = text.split('\n').map((line) => line.trim().toLowerCase())
+    const added = (more ?? '').split('\n').filter((line) => line.trim() && !have.includes(line.trim().toLowerCase()))
+    return added.length ? [text.trimEnd(), ...added].filter(Boolean).join('\n') : text
+  }
+  /** The usual for a diagnosis, added to this visit: nothing already written is changed. */
+  const applySet = (kept: DiagnosisSet) => {
+    const have = medicines.map((m) => m.medicine.trim().toLowerCase())
+    const more = kept.medicines.filter((m) => !have.includes(m.medicine.trim().toLowerCase()))
+    if (more.length) addMedicines(more)
+    setForm((f) => ({ ...f, advice: withLines(f.advice, kept.advice), tests_advised: withLines(f.tests_advised, kept.tests_advised) }))
+    setNotice(`Your usual for “${kept.diagnosis}” was added. Check it before completing the visit.`)
+  }
+  /** Today's tests, medicines and advice, kept as the usual for a diagnosis. A medicine stopped today is not part of it. */
+  const keepSet = (diagnosis: string) => {
+    const advice = form.advice.split('\n').filter((line) => line.trim() && !/^stop /i.test(line.trim())).join('\n')
+    const kept: DiagnosisSet = { diagnosis, tests_advised: form.tests_advised.trim() || null, advice: advice || null, medicines: filledMedicines(medicines) }
+    void savePadLists({ ...padLists, diagnosis_sets: [...padLists.diagnosis_sets.filter((one) => one.diagnosis.trim().toLowerCase() !== diagnosis.trim().toLowerCase()), kept] }).then(
+      () => setNotice(`Kept as your usual for “${diagnosis}”. It is offered whenever you write this diagnosis.`),
+      () => undefined,
+    )
+  }
 
   const applyTemplate = (template: PrescriptionTemplate) => {
     // Only the parts the template has are replaced; anything else already typed stays.
@@ -676,7 +711,7 @@ export function VisitPad() {
           <>
           <h3>Complaints</h3>
           {/* A table, as in HealthPlix; the hospital's list of complaints is offered while one is typed. */}
-          <ComplaintRows value={form.complaints} onChange={set('complaints')} invalid={Boolean(errors.complaints)} />
+          <ComplaintRows value={form.complaints} onChange={set('complaints')} own={padLists.complaints} invalid={Boolean(errors.complaints)} />
           {errors.complaints && <span className="field-error block">{errors.complaints}</span>}
           {lastButton('complaints')}
           </>
@@ -686,7 +721,7 @@ export function VisitPad() {
           {!hidden('history', 'history') && (
             <>
               <h3>History</h3>
-              <HistoryParts value={form.history} onChange={set('history')} complaints={complaintNames(form.complaints)} patientId={visit.patient.id} canEdit={canEdit} refresh={summaryClosed} onPast={(past) => (pastOnRecord.current = past)} />
+              <HistoryParts value={form.history} onChange={set('history')} complaints={complaintNames(form.complaints)} patientId={visit.patient.id} canEdit={canEdit} refresh={summaryClosed} onPast={(past) => (pastOnRecord.current = past)} own={padLists.complaints} onOwn={writing ? (next) => savePadLists({ ...padLists, complaints: next }) : undefined} />
               {errors.history && <span className="field-error block">{errors.history}</span>}
             </>
           )}
@@ -762,7 +797,7 @@ export function VisitPad() {
           <>
           <h3>Diagnosis</h3>
           {/* The diagnosis and its ICD-10 code are one box: the list is searched as the diagnosis is typed. */}
-          <DiagnosisRows value={form.diagnosis} onChange={set('diagnosis')} codes={codes} onCodes={setCodes} disabled={!writing} invalid={Boolean(errors.diagnosis)} />
+          <DiagnosisRows value={form.diagnosis} onChange={set('diagnosis')} codes={codes} onCodes={setCodes} disabled={!writing} invalid={Boolean(errors.diagnosis)} sets={padLists.diagnosis_sets} onApply={applySet} onKeep={filled().length > 0 || form.advice.trim() || form.tests_advised.trim() ? keepSet : undefined} />
           {errors.diagnosis && <span className="field-error block">{errors.diagnosis}</span>}
           {writing && (fromLast('diagnosis') || lastCodes.length > 0) && (
             <button

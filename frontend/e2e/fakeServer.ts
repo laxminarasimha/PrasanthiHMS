@@ -167,7 +167,7 @@ export const padVisit = {
   patient: { ...people[1], allergies: null, blood_group: null }, doctor: { ...doctors[0], department: 'General Medicine', signature_text: null },
   service: { id: 1, name: 'Consultation' }, consultation: null, locked: false,
 }
-const padLibrary = {
+export const padLibrary = {
   doctor_id: doctors[0].id, phrases: [], rx_groups: [], templates: [], medicine_defaults: [], has_seal: false, pad_hidden_sections: [], pad_sections: [],
   pad_section_order: ['quick_notes', 'vitals', 'complaints', 'history', 'past_medication', 'general_exam', 'systemic_exam', 'diagnosis', 'assessment_plan', 'tests', 'results', 'prescription', 'advice', 'follow_up'],
   rx_settings: { frequencies: ['1-0-1', '1-0-0', '0-0-1'], timings: ['After food', 'Before food'], print_language: 'en', translations: [], capitalize_name: false },

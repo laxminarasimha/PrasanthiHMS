@@ -1,11 +1,14 @@
 import { useRef, useState, type KeyboardEvent } from 'react'
-import { COMPLAINTS } from '../../complaintList'
+import { complaintsWith } from '../../complaintList'
+import type { OwnComplaint } from '../../types'
 import { formatComplaints, noComplaint, parseComplaints, type Complaint } from '../../padText'
 
 type Props = {
   /** The complaints as text, one a line. */
   value: string
   onChange: (value: string) => void
+  /** The doctor's own complaints, offered with the hospital's. */
+  own?: OwnComplaint[]
   invalid?: boolean
 }
 
@@ -21,7 +24,6 @@ const USUAL: Record<string, string[]> = {
   severity: ['Mild', 'Moderate', 'Severe'],
   duration: ['1 day', '2 days', '3 days', '5 days', '1 week', '2 weeks', '1 month', '3 months', '6 months', '1 year'],
 }
-const SYSTEMS = COMPLAINTS.map((c) => c.system).filter((system, i, all) => all.indexOf(system) === i)
 
 /**
  * The complaints as a table, as HealthPlix has it (the owner, 2026-12-02): the complaint, how often, how bad and for
@@ -31,7 +33,9 @@ const SYSTEMS = COMPLAINTS.map((c) => c.system).filter((system, i, all) => all.i
  * ("Cough × 5 days · Frequency: At night · Severity: Moderate"), so the prescription reads well. A day written with a
  * complaint before the "Since" column was taken away stays in its line.
  */
-export function ComplaintRows({ value, onChange, invalid }: Props) {
+export function ComplaintRows({ value, onChange, own, invalid }: Props) {
+  const COMPLAINTS = complaintsWith(own)
+  const SYSTEMS = COMPLAINTS.map((c) => c.system).filter((system, i, all) => all.indexOf(system) === i)
   const box = useRef<HTMLDivElement>(null)
   const written = parseComplaints(value)
   const rows = written.length === 0 || written[written.length - 1].name.trim() ? [...written, noComplaint()] : written

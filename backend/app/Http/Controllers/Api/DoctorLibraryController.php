@@ -85,6 +85,7 @@ class DoctorLibraryController extends Controller
             'pad_hidden_sections' => User::find($doctorId)?->pad_hidden_sections ?? [],
             'pad_sections' => self::PAD_SECTIONS,
             'pad_section_order' => self::padOrder(User::find($doctorId)?->pad_section_order),
+            'pad_lists' => self::padLists(User::find($doctorId)?->pad_lists),
         ]);
     }
 
@@ -170,6 +171,52 @@ class DoctorLibraryController extends Controller
         $template->delete();
 
         return response()->json(['message' => 'Template deleted.']);
+    }
+
+    // ---- The doctor's own lists for the visit pad ----
+
+    /** The lists as the pad reads them: always both, each a list. */
+    public static function padLists(?array $kept): array
+    {
+        return ['complaints' => array_values($kept['complaints'] ?? []), 'diagnosis_sets' => array_values($kept['diagnosis_sets'] ?? [])];
+    }
+
+    /**
+     * A doctor's own complaints (each with the system it is under, what to ask and the usual answers) and what they
+     * usually give for a diagnosis. Sent whole each time; a complaint or a diagnosis named twice is kept once, the
+     * later one.
+     */
+    public function savePadLists(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'complaints' => ['present', 'array', 'max:300'],
+            'complaints.*.name' => ['required', 'string', 'max:80'],
+            'complaints.*.system' => ['nullable', 'string', 'max:40'],
+            'complaints.*.ask' => ['nullable', 'string', 'max:300'],
+            'complaints.*.say' => ['present', 'array', 'max:40'],
+            'complaints.*.say.*' => ['required', 'string', 'max:80'],
+            'diagnosis_sets' => ['present', 'array', 'max:300'],
+            'diagnosis_sets.*.diagnosis' => ['required', 'string', 'max:255'],
+            'diagnosis_sets.*.tests_advised' => ['nullable', 'string', 'max:5000'],
+            'diagnosis_sets.*.advice' => ['nullable', 'string', 'max:5000'],
+        ] + $this->medicineRules('diagnosis_sets.*.medicines', 'nullable'));
+
+        $once = fn (array $rows, string $key) => collect($rows)->keyBy(fn ($row) => mb_strtolower(trim($row[$key])))->values();
+        $lists = [
+            'complaints' => $once($data['complaints'], 'name')->map(fn ($c) => [
+                'name' => trim($c['name']), 'system' => trim($c['system'] ?? '') ?: 'My complaints', 'ask' => trim($c['ask'] ?? '') ?: null,
+                'say' => array_values(array_unique(array_map('trim', $c['say']))),
+            ])->all(),
+            'diagnosis_sets' => $once($data['diagnosis_sets'], 'diagnosis')->map(fn ($d) => [
+                'diagnosis' => trim($d['diagnosis']), 'tests_advised' => $d['tests_advised'] ?? null, 'advice' => $d['advice'] ?? null,
+                'medicines' => collect($d['medicines'] ?? [])->map(fn ($m) => collect($m)->only(['medicine', 'dose', 'frequency', 'timing', 'duration', 'instructions'])->all())->all(),
+            ])->all(),
+        ];
+        $ownerId = $this->owner($request);
+        $owner = $ownerId === $request->user()->id ? $request->user() : User::findOrFail($ownerId);
+        $owner->update(['pad_lists' => $lists]);
+
+        return response()->json(self::padLists($lists));
     }
 
     // ---- Visit pad sections ----

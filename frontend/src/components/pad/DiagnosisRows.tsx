@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { api } from '../../api'
 import type { IcdCode } from '../IcdPicker'
+import type { DiagnosisSet } from '../../types'
 
 type Props = {
   /** The diagnoses as text, one a line. */
@@ -11,6 +12,11 @@ type Props = {
   onCodes: (codes: IcdCode[]) => void
   disabled?: boolean
   invalid?: boolean
+  /** What this doctor usually gives for a diagnosis: offered under the rows for a diagnosis written here. */
+  sets?: DiagnosisSet[]
+  onApply?: (set: DiagnosisSet) => void
+  /** Keeps today's tests, medicines and advice as the usual for a diagnosis. Given only when there is something to keep. */
+  onKeep?: (diagnosis: string) => void
 }
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
@@ -22,7 +28,7 @@ const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLow
  * foot. The text and the codes are saved as they always were; a code from an earlier visit whose name is on no row is
  * listed under the rows, so none is lost.
  */
-export function DiagnosisRows({ value, onChange, codes, onCodes, disabled, invalid }: Props) {
+export function DiagnosisRows({ value, onChange, codes, onCodes, disabled, invalid, sets = [], onApply, onKeep }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const lines = value === '' ? [] : value.split('\n')
   const rows = lines.length === 0 || lines[lines.length - 1].trim() !== '' ? [...lines, ''] : lines
@@ -49,8 +55,16 @@ export function DiagnosisRows({ value, onChange, codes, onCodes, disabled, inval
     const close = (e: MouseEvent) => {
       if (!box.current?.contains(e.target as Node)) setAt(null)
     }
+    // The cursor going anywhere else closes it too: by the keyboard, or after a button here was pressed and went away.
+    const moved = (e: FocusEvent) => {
+      if (!(e.target instanceof HTMLInputElement && box.current?.contains(e.target))) setAt(null)
+    }
     document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
+    document.addEventListener('focusin', moved)
+    return () => {
+      document.removeEventListener('mousedown', close)
+      document.removeEventListener('focusin', moved)
+    }
   }, [])
 
   const focus = (row: number) => window.setTimeout(() => box.current?.querySelector<HTMLInputElement>(`[data-dx="${row}"]`)?.focus(), 0)
@@ -151,6 +165,37 @@ export function DiagnosisRows({ value, onChange, codes, onCodes, disabled, inval
           </div>
         )
       })}
+      {!disabled &&
+        lines
+          .map((line) => line.trim())
+          .filter((line, i, all) => line && all.findIndex((other) => same(other, line)) === i)
+          .map((line) => {
+            const set = sets.find((one) => same(one.diagnosis, line))
+            const has = set ? [set.medicines.length ? `${set.medicines.length} ${set.medicines.length === 1 ? 'medicine' : 'medicines'}` : '', set.tests_advised ? 'tests' : '', set.advice ? 'advice' : ''].filter(Boolean).join(' · ') : ''
+            return set ? (
+              <p className="dx-set" key={line}>
+                <span>
+                  Your usual for <b>{line}</b>: {has || 'nothing kept'}
+                </span>
+                {onApply && has && (
+                  <button type="button" className="btn ghost small-btn" onClick={() => onApply(set)} title="Adds its medicines, tests and advice to this visit. Nothing already written is changed.">
+                    Apply
+                  </button>
+                )}
+                {onKeep && (
+                  <button type="button" className="link" onClick={() => onKeep(line)} title="Replaces your usual for this diagnosis with today's tests, medicines and advice">
+                    Update with today’s
+                  </button>
+                )}
+              </p>
+            ) : onKeep ? (
+              <p className="dx-set none" key={line}>
+                <button type="button" className="link" onClick={() => onKeep(line)} title="Next time this diagnosis is written, today's tests, medicines and advice are offered in one press">
+                  Keep today’s tests, medicines and advice as my usual for “{line}”
+                </button>
+              </p>
+            ) : null
+          })}
       {loose.length > 0 && (
         <ul className="icd-chosen" aria-label="ICD-10 codes of this visit on no row">
           {loose.map((c) => (
