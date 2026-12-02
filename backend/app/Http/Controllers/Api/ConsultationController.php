@@ -15,6 +15,7 @@ use App\Models\PrescriptionItem;
 use App\Models\RepProduct;
 use App\Models\User;
 use App\Support\PrescriptionSafety;
+use App\Support\RxQuantity;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -253,6 +254,27 @@ class ConsultationController extends Controller
 
         // The pad may hold allergies typed but not yet saved; those count too.
         return response()->json(['warnings' => PrescriptionSafety::warnings(array_key_exists('allergies', $data) ? $data['allergies'] : $patient->allergies, $data['medicines'])]);
+    }
+
+    /**
+     * How many tablets or capsules each line of a prescription comes to, by the same rule the pharmacy counter starts
+     * its quantity from (App\Support\RxQuantity), for the pad to show beside the line as it is written. A line that
+     * cannot be counted gives null.
+     */
+    public function rxQuantities(Request $request): JsonResponse
+    {
+        abort_unless($request->user()->allows('canConsult'), 403);
+        $data = $request->validate([
+            'lines' => ['present', 'array', 'max:60'],
+            'lines.*.dose' => ['nullable', 'string', 'max:50'], 'lines.*.frequency' => ['nullable', 'string', 'max:50'], 'lines.*.duration' => ['nullable', 'string', 'max:50'],
+            'lines.*.timing' => ['nullable', 'string', 'max:30'], 'lines.*.instructions' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        return response()->json(array_map(function (array $line) {
+            $count = RxQuantity::count($line['dose'] ?? null, $line['frequency'] ?? null, $line['duration'] ?? null, $line['timing'] ?? null, $line['instructions'] ?? null);
+
+            return $count ? ['quantity' => $count['quantity'], 'worked_out' => $count['worked_out']] : null;
+        }, $data['lines']));
     }
 
     /** A patient's completed visits, newest first. */

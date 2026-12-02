@@ -126,6 +126,8 @@ export function VisitPad() {
   const [history, setHistory] = useState<Consultation[]>([])
   // The health summary, lab results and past visits: a window opened from the pad's bar, so the pad has the whole width.
   const [summaryOpen, setSummaryOpen] = useState(false)
+  // The prescription looked at before the visit is ended: the moment it was opened, so each look is read afresh.
+  const [preview, setPreview] = useState(0)
   // Counts the times that window was closed: the pad's past history is read again then, as it may have been changed there.
   const [summaryClosed, setSummaryClosed] = useState(0)
   // The past history as the patient's record has it, told by the history part; null where the record may not be read.
@@ -485,6 +487,11 @@ export function VisitPad() {
    * last, naming the patient: what is not written yet, tests whose results have not come, results not typed in, and
    * what the prescription check found. Nothing here stops the doctor; it only puts it in front of them once.
    */
+  /** What is typed is saved first, quietly, so the preview is of the pad as it stands. */
+  const openPreview = async () => {
+    if (unsaved || !visit.consultation) await save('draft', true)
+    setPreview(Date.now())
+  }
   const endVisit = async () => {
     const hiddenHere = library?.pad_hidden_sections ?? []
     const notWritten = ['complaints', 'diagnosis', 'prescription', 'advice', 'follow_up'].filter((key) => !written[key] && !hiddenHere.includes(key)).map((key) => PAD_LABELS[key])
@@ -859,7 +866,7 @@ export function VisitPad() {
           )}
           <div className="field">
             <span className="field-label">Other tests advised (done outside)</span>
-            <LineRows label="Other test" placeholder="A test done outside" value={form.tests_advised} onChange={set('tests_advised')} invalid={Boolean(errors.tests_advised)} />
+            <LineRows label="Other test" placeholder="A test done outside" second={{ label: 'By when', placeholder: 'By when', between: ' — by ' }} value={form.tests_advised} onChange={set('tests_advised')} invalid={Boolean(errors.tests_advised)} />
             {errors.tests_advised && <span className="field-error">{errors.tests_advised}</span>}
           </div>
 
@@ -945,7 +952,7 @@ export function VisitPad() {
               )}
             </div>
           )}
-          <MedicineRows rows={medicines} onChange={setMedicines} names={suggestions} defaults={library?.medicine_defaults} frequencies={library?.rx_settings.frequencies} timings={library?.rx_settings.timings} invalid={(i) => Boolean(errors[`medicines.${i}.medicine`])} />
+          <MedicineRows quantities rows={medicines} onChange={setMedicines} names={suggestions} defaults={library?.medicine_defaults} frequencies={library?.rx_settings.frequencies} timings={library?.rx_settings.timings} invalid={(i) => Boolean(errors[`medicines.${i}.medicine`])} />
           {warnings.length > 0 && (
             <div className="rx-warnings" role="alert">
               {warnings.map((w, i) => (
@@ -1059,14 +1066,21 @@ export function VisitPad() {
                   Print
                 </a>
               )}
-              {writing && (
+              {/* An open visit saves itself (and Ctrl + S, and Save draft at the foot of the pad): the bar keeps the
+                  room for the preview. A finished visit being corrected is saved only at the doctor's word. */}
+              {writing && completed && (
                 <button type="button" className="btn ghost small-btn" disabled={saving} onClick={() => save('draft')} title="Ctrl + S">
-                  {completed ? 'Save changes' : 'Save draft'}
+                  Save changes
                 </button>
               )}
               {completed && canWrite && !correcting && (
                 <button type="button" className="btn ghost small-btn" onClick={() => setCorrecting(true)} title="Finished today: it can be corrected until midnight, then only amendments are added">
                   Correct this visit
+                </button>
+              )}
+              {writing && !completed && (
+                <button type="button" className="btn ghost small-btn" disabled={saving} onClick={() => void openPreview()} title="The prescription as it will print, before the consultation is ended">
+                  Preview
                 </button>
               )}
               {canWrite && padEnd}
@@ -1288,6 +1302,49 @@ export function VisitPad() {
         <FormsPanel url={`/appointments/${visit.appointment.id}/forms`} use="doctor" canEdit={canEdit} />
       </section>
 
+      {/* On a phone the pad's own bar scrolls away with the page: saving and ending stay in reach at the foot. */}
+      {canWrite && padEnd && (
+        <div className="pad-foot" role="group" aria-label="Save or end the visit">
+          <span className={`save-state ${unsaved ? 'unsaved' : ''}`}>{saving ? 'Saving…' : unsaved ? 'Not saved yet' : visit.consultation ? 'Saved' : ''}</span>
+          <button type="button" className="btn ghost small-btn" disabled={saving} onClick={() => void openPreview()}>
+            Preview
+          </button>
+          <button type="button" className="btn primary small-btn" disabled={saving} onClick={() => void endVisit()}>
+            End consultation
+          </button>
+        </div>
+      )}
+      {preview > 0 && (
+        <Popup
+          size="wide"
+          kind="rx-preview"
+          title="The prescription, as it will print"
+          sub={`${visit.patient.name} · ${visit.patient.uhid}`}
+          onClose={() => setPreview(0)}
+          foot={
+            <>
+              <button type="button" className="btn ghost" onClick={() => setPreview(0)}>
+                Back to the pad
+              </button>
+              {canWrite && !completed && (
+                <button
+                  type="button"
+                  className="btn primary"
+                  onClick={() => {
+                    setPreview(0)
+                    void endVisit()
+                  }}
+                >
+                  End consultation
+                </button>
+              )}
+            </>
+          }
+        >
+          {/* The print page itself, opened to be looked at: what is shown is what prints. */}
+          <iframe className="rx-preview" title="Prescription preview" src={`/visits/${visit.appointment.id}/print?view=1&at=${preview}`} />
+        </Popup>
+      )}
       {summaryOpen && (
       <Popup size="wide" kind="health-summary" title="Health summary" sub={`${visit.patient.name} · ${visit.patient.uhid}`} onClose={() => (setSummaryOpen(false), setSummaryClosed((n) => n + 1))}>
         <HealthSummary

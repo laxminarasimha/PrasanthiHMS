@@ -40,13 +40,15 @@ type Props = {
   /** How this doctor usually gives each medicine; fills the rest of a row when its name is chosen. */
   defaults?: Medicine[]
   invalid?: (index: number) => boolean
+  /** Where the prescription is written for a patient: each line says how many tablets or capsules it comes to. */
+  quantities?: boolean
   /** The doctor's own lists for the Frequency and When suggestions. */
   frequencies?: string[]
   timings?: string[]
 }
 
 /** The medicine grid used on the visit pad and in Rx groups. */
-export function MedicineRows({ rows: given, onChange, names = [], defaults = [], invalid, frequencies = FREQUENCIES, timings = TIMINGS }: Props) {
+export function MedicineRows({ rows: given, onChange, names = [], defaults = [], invalid, quantities = false, frequencies = FREQUENCIES, timings = TIMINGS }: Props) {
   // There is always one empty row at the foot, so the next medicine is typed without pressing anything (the owner,
   // 2026-12-02, as in HealthPlix). It is only shown: it joins the list when something is typed in it.
   const rows = given.length === 0 || given[given.length - 1].medicine.trim() ? [...given, emptyMedicine()] : given
@@ -74,6 +76,27 @@ export function MedicineRows({ rows: given, onChange, names = [], defaults = [],
     }, 500)
     return () => window.clearTimeout(wait)
   }, [wanted])
+
+  // What each line comes to, by the pharmacy counter's own rule (asked of the server, so the two never differ).
+  const [counts, setCounts] = useState<Record<string, { quantity: number; worked_out: string } | null>>({})
+  const lineKey = (m: Medicine) => [m.dose, m.frequency, m.duration, m.timing, m.instructions].map((part) => (part ?? '').trim()).join('|')
+  const uncounted = quantities ? given.filter((m) => m.medicine.trim() && (m.duration ?? '').trim() && !(lineKey(m) in counts)) : []
+  const asking = uncounted.map(lineKey).filter((key, i, all) => all.indexOf(key) === i).join('\n')
+  useEffect(() => {
+    if (!asking) return
+    const keys = asking.split('\n')
+    const wait = window.setTimeout(() => {
+      const lines = keys.map((key) => {
+        const [dose, frequency, duration, timing, instructions] = key.split('|')
+        return { dose: dose || null, frequency: frequency || null, duration: duration || null, timing: timing || null, instructions: instructions || null }
+      })
+      api.post<({ quantity: number; worked_out: string } | null)[]>('/doctor/rx-quantities', { lines }).then(
+        (res) => setCounts((known) => ({ ...known, ...Object.fromEntries(keys.map((key, i) => [key, res.data[i] ?? null])) })),
+        () => undefined,
+      )
+    }, 600)
+    return () => window.clearTimeout(wait)
+  }, [asking])
 
   // The box the cursor is in, so its usual choices can be offered beneath that line.
   const [focus, setFocus] = useState<{ row: number; field: FieldKey } | null>(null)
@@ -229,6 +252,11 @@ export function MedicineRows({ rows: given, onChange, names = [], defaults = [],
                     aria-expanded={offer?.row === i && found.length > 0}
                     aria-controls="rx-pick"
                   />
+                  {quantities && m.medicine.trim() && counts[lineKey(m)] && (
+                    <small className="rx-about rx-qty" title={counts[lineKey(m)]?.worked_out}>
+                      Comes to <b>{counts[lineKey(m)]?.quantity}</b> · {counts[lineKey(m)]?.worked_out}
+                    </small>
+                  )}
                   {known?.listed && (
                     <small className="rx-about">
                       {known.composition ? `${known.combination ? 'Combination: ' : ''}${known.composition} · ` : ''}

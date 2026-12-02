@@ -11,18 +11,18 @@ type Props = {
    * A second, narrow box on each row (how long a complaint has lasted, say), with what it is called. The two are kept as
    * one line of the text, "Fever × 3 days", which is how it is read on the prescription.
    */
-  second?: { label: string; placeholder: string }
+  second?: { label: string; placeholder: string; /** What stands between the two in the text, in place of " × ": " — by " for a test and when it is wanted by. */ between?: string }
   invalid?: boolean
 }
 
 /** Between a row's two boxes in the text, as doctors write it: "Fever × 3 days". */
 const TIMES = ' × '
 
-const split = (line: string): [string, string] => {
-  const at = line.lastIndexOf(TIMES)
-  return at < 0 ? [line, ''] : [line.slice(0, at), line.slice(at + TIMES.length)]
+const split = (line: string, between: string): [string, string] => {
+  const at = line.lastIndexOf(between)
+  return at < 0 ? [line, ''] : [line.slice(0, at), line.slice(at + between.length)]
 }
-const join = (first: string, second: string) => (second.trim() ? `${first}${TIMES}${second}` : first)
+const join = (first: string, second: string, between: string) => (second.trim() ? `${first}${between}${second}` : first)
 
 /**
  * A part of the visit written a line at a time (complaints, diagnoses), as rows: there is always one empty row at the
@@ -59,7 +59,8 @@ export function LineRows({ value, onChange, label, placeholder, second, invalid 
   return (
     <div className={`pad-lines${second ? ' two' : ''}`} ref={box}>
       {rows.map((line, i) => {
-        const [first, more] = second ? split(line) : [line, '']
+        const between = second?.between ?? TIMES
+        const [first, more] = second ? split(line, between) : [line, '']
         return (
           <div className="pad-line" key={i}>
             <span className="pad-line-no" aria-hidden="true">
@@ -69,7 +70,7 @@ export function LineRows({ value, onChange, label, placeholder, second, invalid 
               data-line={`${i}-0`}
               value={first}
               placeholder={i === lines.length || lines.length === 0 ? placeholder : undefined}
-              onChange={(e) => set(i, second ? join(e.target.value, more) : e.target.value)}
+              onChange={(e) => set(i, second ? join(e.target.value, more, between) : e.target.value)}
               onKeyDown={(e) => key(i, 0, e)}
               aria-label={`${label} ${i + 1}`}
               aria-invalid={invalid || undefined}
@@ -81,7 +82,7 @@ export function LineRows({ value, onChange, label, placeholder, second, invalid 
                 className="pad-line-more"
                 value={more}
                 placeholder={second.placeholder}
-                onChange={(e) => set(i, join(first, e.target.value))}
+                onChange={(e) => set(i, join(first, e.target.value, between))}
                 onKeyDown={(e) => key(i, 1, e)}
                 aria-label={`${second.label} of ${label.toLowerCase()} ${i + 1}`}
                 autoComplete="off"

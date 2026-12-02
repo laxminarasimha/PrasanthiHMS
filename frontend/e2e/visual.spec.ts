@@ -831,13 +831,23 @@ test.describe('the doctor’s visit pad', () => {
     })
     await open(page, '/visits/12', 'Sample Venkata Ramana Murthy')
     await page.getByLabel('Complaint 1', { exact: true }).pressSequentially('Fever ')
-    await expect(page.locator('.save-state')).toHaveText('Not saved yet')
-    await expect(page.locator('.save-state')).toHaveText(/^Saved /, { timeout: 8000 })
+    await expect(page.locator('.pad-acts .save-state')).toHaveText('Not saved yet')
+    await expect(page.locator('.pad-acts .save-state')).toHaveText(/^Saved /, { timeout: 8000 })
     expect(sent).toHaveLength(1)
     expect(sent[0].complaints).toBe('Fever ')
     // Nothing on the screen moved: the space typed last is still there to go on from, and no message came.
     await expect(page.getByLabel('Complaint 1', { exact: true })).toHaveValue('Fever ')
     await expect(page.getByText('Draft saved.')).toHaveCount(0)
+    // The prescription can be looked at before the visit is ended: what is typed is saved first, then the print page is shown.
+    await page.getByLabel('Complaint 2', { exact: true }).fill('Cough')
+    await page.locator('.pad-acts').getByRole('button', { name: 'Preview' }).click()
+    const look = page.getByRole('dialog')
+    await expect(look.getByText('The prescription, as it will print')).toBeVisible()
+    await expect(look.locator('iframe')).toHaveAttribute('src', /\/visits\/12\/print\?view=1/)
+    expect(sent).toHaveLength(2)
+    await expect(look.getByRole('button', { name: 'End consultation' })).toBeVisible()
+    await look.getByRole('button', { name: 'Back to the pad' }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
   })
 
   test('offers the doctor’s usual for a diagnosis, keeps today’s as the usual, and makes a complaint’s questions the doctor’s own', async ({ page }) => {
@@ -889,6 +899,7 @@ test.describe('the doctor’s visit pad', () => {
   for (const width of [1280, 380]) {
     test(`shows the last visit of a patient seen before, and each medicine goes on, is changed or is stopped, at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
+      await page.route('**/api/doctor/rx-quantities', (route) => route.fulfill({ json: (route.request().postDataJSON().lines as unknown[]).map(() => ({ quantity: 30, worked_out: '1 tablet 1-0-0 for 30 days = 30' })) }))
       await open(page, '/visits/12', 'Sample Venkata Ramana Murthy')
       const last = page.locator('.last-visit')
       await expect(last.locator('summary strong')).toHaveText('Last visit · 02 Nov')
@@ -898,6 +909,12 @@ test.describe('the doctor’s visit pad', () => {
       await last.getByRole('group', { name: 'Amlodipine 5mg Tablet today' }).getByRole('button', { name: 'Continue' }).click()
       await expect(page.getByLabel('Medicine 1', { exact: true })).toHaveValue('Amlodipine 5mg Tablet')
       await expect(page.getByLabel('Duration of medicine 1')).toHaveValue('30 days')
+      // The line says what it comes to, by the pharmacy counter's own rule.
+      await expect(page.locator('.rx-qty')).toContainText('Comes to 30')
+      // A test done outside has a box for when it is wanted by; the two are one line of the text.
+      await page.getByLabel('Other test 1', { exact: true }).fill('2D echo')
+      await page.getByLabel('By when of other test 1').fill('next visit')
+      await expect(page.getByLabel('Other test 2', { exact: true })).toHaveValue('')
       // Stop keeps it off the list and says so in the advice, for the patient to read.
       await last.getByRole('group', { name: 'Pantoprazole 40mg Tablet today' }).getByRole('button', { name: 'Stop' }).click()
       await expect(page.getByLabel('Advice 1', { exact: true })).toHaveValue('Stop Pantoprazole 40mg Tablet')
@@ -907,6 +924,14 @@ test.describe('the doctor’s visit pad', () => {
       await page.getByLabel('BP systolic').fill('126')
       await expect(page.getByLabel('Change since the last visit')).toContainText('Weight ↑ 2 kg')
       await expect(page.getByLabel('Change since the last visit')).toContainText('BP sys ↓ 12')
+      // On a phone saving and ending stay in reach at the foot, over the app's own bar; on a computer they are in the pad's bar.
+      if (width < 700) {
+        const foot = page.getByRole('group', { name: 'Save or end the visit' })
+        await expect(foot.getByRole('button', { name: 'End consultation' })).toBeVisible()
+        const at = (await foot.boundingBox())!
+        const bar = (await page.locator('.bottom-bar').boundingBox())!
+        expect(at.y + at.height).toBeLessThanOrEqual(bar.y + 1)
+      } else await expect(page.getByRole('group', { name: 'Save or end the visit' })).toBeHidden()
       expect(await page.evaluate(() => [...document.querySelectorAll('.last-visit *')].filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1).length)).toBe(0)
       await page.evaluate(() => window.scrollTo(0, 0))
       await expect(page).toHaveScreenshot(`visit-pad-review-${width}.png`)

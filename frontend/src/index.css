@@ -2063,6 +2063,18 @@ td strong { font-weight: 650; }
 .vital-moves span { display: inline-block; margin-right: 10px; padding: 1px 8px; border-radius: 999px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .vital-moves .up { background: var(--accent-soft); color: var(--warn); }
 .vital-moves .down { background: var(--info-soft, var(--brand-soft)); color: var(--info, var(--brand-dark)); }
+/* The prescription looked at before the visit is ended: the print page in a window. */
+.rx-preview { display: block; width: 100%; height: min(70vh, 900px); border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+/* Saving and ending, kept in reach at the foot of a phone, over the bar of the app's places. */
+.pad-foot { display: none; }
+@media screen and (max-width: 700px) {
+  .pad-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; position: fixed; left: 0; right: 0; bottom: calc(var(--tab-h) + env(safe-area-inset-bottom, 0px)); z-index: 44; padding: 7px 12px; background: var(--surface); border-top: 1px solid var(--border); box-shadow: 0 -4px 12px -8px var(--shadow); }
+  .pad-foot .save-state { margin-right: auto; }
+  /* The same buttons in the patient's card at the top would be said twice: there, only the saving of a draft stays. */
+  .pad-head ~ .pad-foot { display: flex; }
+  .pad-top .pad-acts .wait, .pad-top .pad-acts .end-visit { display: none; }
+  .pad-head ~ section.card { margin-bottom: 56px; }
+}
 /* A table in the pad (the complaints): headings over small boxes, one empty row at the foot. */
 .pad-table { display: grid; grid-gap: 5px; }
 .pad-table-head, .pad-table-row { display: grid; grid-template-columns: 26px minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1fr) 22px; grid-gap: 6px; align-items: center; }
@@ -2297,6 +2309,7 @@ small.soon { color: var(--warn); font-weight: 600; }
 .rx-med { min-width: 0; }
 .rx-about { display: block; margin-top: 3px; color: var(--muted); font-size: 0.8rem; line-height: 1.3; }
 .rx-about .in { color: var(--ok); font-weight: 600; }
+.rx-about.rx-qty b { color: var(--text); font-variant-numeric: tabular-nums; }
 .rx-about .out { color: var(--warn); font-weight: 600; }
 .rx-acts { display: flex; gap: 9px; align-items: center; padding-top: 7px; white-space: nowrap; }
 .rx-acts .link { font-size: 1rem; text-decoration: none; }

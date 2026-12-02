@@ -45,6 +45,19 @@ class DoctorPadExtrasTest extends TestCase
         $this->putJson('/api/doctor/pad-lists', ['complaints' => [], 'diagnosis_sets' => []])->assertForbidden();
     }
 
+    public function test_the_pad_is_told_what_each_line_of_a_prescription_comes_to(): void
+    {
+        Sanctum::actingAs(User::factory()->create(['role' => 'doctor']));
+        $this->postJson('/api/doctor/rx-quantities', ['lines' => [
+            ['dose' => '1 tablet', 'frequency' => '1-0-1', 'duration' => '5 days', 'timing' => 'After food', 'instructions' => null],
+            ['dose' => '1 tablet', 'frequency' => 'SOS', 'duration' => '5 days', 'timing' => null, 'instructions' => null],
+            ['dose' => '5 ml', 'frequency' => '1-1-1', 'duration' => '3 days'],
+        ]])->assertOk()->assertJsonPath('0.quantity', 10)->assertJsonPath('1', null)->assertJsonPath('2', null)->assertJsonCount(3);
+
+        Sanctum::actingAs(User::factory()->create(['role' => 'frontdesk']));
+        $this->postJson('/api/doctor/rx-quantities', ['lines' => []])->assertForbidden();
+    }
+
     public function test_each_doctor_keeps_their_own_order_of_pad_sections(): void
     {
         $doctor = User::factory()->create(['role' => 'doctor']);
