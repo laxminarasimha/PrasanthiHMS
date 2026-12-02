@@ -11,6 +11,7 @@ use App\Models\PatientMerge;
 use App\Models\Payment;
 use App\Models\ReferralDoctor;
 use App\Models\Setting;
+use App\Support\ComplaintList;
 use App\Support\ConsentWording;
 use App\Support\IpdBillOrder;
 use Illuminate\Http\JsonResponse;
@@ -252,6 +253,22 @@ class AdminController extends Controller
         IpdBillOrder::forget();
 
         return response()->json([IpdBillOrder::KEY => []]);
+    }
+
+    // ---- The complaint list of the visit pad ----
+
+    /** What the hospital has changed in the pad's complaint list: complaints added or reworded, and those taken off. */
+    public function complaintList(): JsonResponse
+    {
+        return response()->json(ComplaintList::get());
+    }
+
+    public function saveComplaintList(Request $request): JsonResponse
+    {
+        $kept = ComplaintList::keep($request->validate(ComplaintList::rules()));
+        AuditLog::record('setup.complaint_list', null, null, count($kept['complaints']).' added or reworded · '.count($kept['hidden']).' taken off the list');
+
+        return response()->json($kept);
     }
 
     // ---- Wording of the admission desk's papers ----

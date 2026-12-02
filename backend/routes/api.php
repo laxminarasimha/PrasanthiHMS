@@ -638,6 +638,8 @@ Route::middleware(['auth:sanctum', 'actor:staff', 'limits', 'activity', 'money']
         Route::get('/admin-lists/{kind}', 'entries');
         // The wording of the admission desk's papers, read by the screens and prints that show them.
         Route::get('/consent-wording', 'consentWording');
+        // What the hospital has changed in the visit pad's complaint list, read by the pad.
+        Route::get('/complaint-list', 'complaintList');
 
         Route::middleware('ability:canManageSetup')->group(function () {
             Route::put('/clinic', 'saveClinic');
@@ -646,6 +648,7 @@ Route::middleware(['auth:sanctum', 'actor:staff', 'limits', 'activity', 'money']
             Route::put('/billing-preferences/ipd-bill-order', 'keepIpdBillOrder');
             Route::delete('/billing-preferences/ipd-bill-order', 'forgetIpdBillOrder');
             Route::put('/consent-wording/{kind}', 'saveConsentWording');
+            Route::put('/complaint-list', 'saveComplaintList');
             Route::post('/admin-lists/{kind}', 'storeEntry');
             Route::put('/admin-lists/{kind}/{entry}', 'updateEntry');
             Route::post('/clinic/logo', 'saveLogo');

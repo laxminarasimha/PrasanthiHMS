@@ -1181,6 +1181,51 @@ test.describe('the doctor’s visit pad', () => {
   }
 })
 
+test.describe('Setup → Complaint list', () => {
+  for (const width of [1280, 380]) {
+    test(`lists the pad’s complaints by system and opens one to reword it, at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      const kept = { complaints: [{ name: 'Heel pain', system: 'Bones and joints', ask: 'Morning or evening? After walking?', say: ['first steps'] }, { name: 'Fever', system: 'General', ask: 'How many days? Chills?', say: [] }], hidden: ['Weakness'] }
+      const sent: (typeof kept)[] = []
+      await page.route('**/api/complaint-list', (route) => {
+        if (route.request().method() !== 'PUT') return route.fulfill({ json: kept })
+        sent.push(route.request().postDataJSON())
+        return route.fulfill({ json: sent[sent.length - 1] })
+      })
+      await page.goto('/admin?tab=complaints')
+      await expect(page.getByRole('heading', { name: 'Complaint list' })).toBeVisible()
+      await page.evaluate(() => document.fonts.ready)
+      await installStripShown(page, width)
+      await expect(page.getByText('Added by us')).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Put Weakness back on the list' })).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true)
+      await expect(page).toHaveScreenshot(`complaint-list-${width}.png`)
+
+      await page.getByRole('button', { name: 'Edit Fever' }).click()
+      const form = page.getByRole('group', { name: 'Edit Fever' })
+      await form.getByLabel('What to ask the patient').fill('Since when? High or low?')
+      await form.getByRole('button', { name: 'Save' }).click()
+      await expect.poll(() => sent.length).toBe(1)
+      expect(sent[0].complaints).toContainEqual({ name: 'Fever', system: 'General', ask: 'Since when? High or low?', say: [] })
+      await expect(page.getByText('Ask: Since when? High or low?')).toBeVisible()
+    })
+  }
+
+  test('a change to the hospital’s list reaches the visit pad: the complaint is offered and its question asked', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.route('**/api/doctor/library*', (route) => route.fulfill({ json: { ...padLibrary, hospital_complaints: { complaints: [{ name: 'Heel pain', system: 'Bones and joints', ask: 'Morning or evening? After walking?', say: ['first steps'] }], hidden: ['Fever'] } } }))
+    await open(page, '/visits/12', 'Sample Venkata Ramana Murthy')
+    await page.getByLabel('Complaint 1', { exact: true }).focus()
+    const list = page.getByRole('group', { name: 'Complaints by system' })
+    await expect(list.getByRole('button', { name: 'Heel pain' })).toBeVisible()
+    await expect(list.getByRole('button', { name: 'Fever', exact: true })).toHaveCount(0)
+    await list.getByRole('button', { name: 'Heel pain' }).click()
+    await page.getByLabel('About Heel pain').focus()
+    await expect(page.getByText(/^Ask: Morning or evening\? After walking\?/)).toBeVisible()
+    await expect(page.getByRole('button', { name: 'first steps', exact: true })).toBeVisible()
+  })
+})
+
 test.describe('a visit written on paper, read later', () => {
   const sale = { id: 9, bill_no: 'P00009', at: '2026-11-02 12:05', from_prescription: false, medicines: [{ name: 'Sample Telmisartan 40mg Tablet', quantity: 30 }, { name: 'Sample Vitamin D3 60K Capsule', quantity: 4 }] }
 
