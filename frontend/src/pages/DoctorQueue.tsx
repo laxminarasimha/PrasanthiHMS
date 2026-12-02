@@ -1,12 +1,13 @@
 import { DayStepper } from '../components/DayStepper'
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { api, shownOnScreen } from '../api'
+import { Link, useSearchParams } from 'react-router-dom'
+import { api, fieldErrors, shownOnScreen } from '../api'
 import { useAuth } from '../auth'
 import { DoctorTabs } from '../components/DoctorTabs'
-import { PatientSearch } from '../components/PatientSearch'
+import { Icon } from '../components/Icon'
+import { usePhone } from '../phone'
 import { STATUS_LABELS, clock, longDate, today } from '../format'
-import type { Doctor, Patient, QueueEntry } from '../types'
+import type { AppointmentStatus, Doctor, QueueEntry } from '../types'
 import { PatientLink } from '../components/PatientLink'
 import { useNotice } from '../notices'
 import { DoctorLink } from '../components/DoctorLink'
@@ -17,9 +18,13 @@ import { useFreshness } from '../freshness'
 import { FreshnessNote } from '../components/FreshnessNote'
 
 /** Minutes since the patient arrived, shown only while they are still waiting. */
+const QUEUE_STATUSES: AppointmentStatus[] = ['booked', 'arrived', 'ongoing', 'reviewed']
+const STATUS_ICON = { all: 'list', booked: 'calendar', arrived: 'arrived', ongoing: 'doctor', reviewed: 'check', cancelled: 'cross' } as const
+
 function waiting(entry: QueueEntry, now: number, isToday: boolean) {
   // Counted for today only: someone marked arrived on an earlier day and never seen has not waited 300 hours.
-  if (!isToday || entry.status !== 'arrived' || !entry.arrived_at) return null
+  // For everyone who has come and is not yet reviewed (waiting to go in, or in and not finished): the owner's word.
+  if (!isToday || (entry.status !== 'arrived' && entry.status !== 'ongoing') || !entry.arrived_at) return null
   const minutes = Math.max(0, Math.round((now - new Date(entry.arrived_at.replace(' ', 'T')).getTime()) / 60000))
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
@@ -40,7 +45,6 @@ export function DoctorQueue() {
   useKeptInAddress({ day: date === today() ? '' : date, doctor: doctorId, q: search })
   const [notice, setNotice] = useState('')
   const [reps, setReps] = useState<string[]>([])
-  const navigate = useNavigate()
 
   // How current the queue is, for the day and doctor chosen: a failed load says so over the list.
   const fresh = useFreshness(`${date}|${doctorId}`)
@@ -70,53 +74,85 @@ export function DoctorQueue() {
     if (!isDoctor) api.get<Doctor[]>('/doctors').then((res) => setDoctors(res.data))
   }, [isDoctor])
 
-  // A patient who walks straight in: open a pad without waiting for the front desk to book them.
-  const startVisit = async (p: Patient) => {
-    const doctor = isDoctor ? undefined : doctorId || (doctors.length === 1 ? String(doctors[0].id) : '')
-    if (!isDoctor && !doctor) return setNotice('Choose the doctor first, then pick the patient again.')
+  // Which statuses are shown: all, or one. And, for those who work the front desk too, the status changed from here.
+  const [status, setStatus] = useState<AppointmentStatus | ''>('')
+  const phone = usePhone()
+  const changeStatus = async (q: QueueEntry, next: AppointmentStatus) => {
     setNotice('')
     try {
-      const res = await api.post<{ id: number }>('/doctor/visits', { patient_id: p.id, doctor_id: doctor })
-      navigate(`/visits/${res.data.id}`)
+      await api.put(`/appointments/${q.id}`, { status: next })
+      load()
     } catch (e) {
-      const response = (e as { response?: { data?: { message?: string } } }).response
-      setNotice(response?.data?.message ?? 'Could not start the visit.')
+      setNotice(Object.values(fieldErrors(e))[0] ?? 'The status was not changed.')
     }
   }
 
   const pending = queue?.filter((q) => q.status !== 'reviewed').length ?? 0
   const done = queue?.filter((q) => q.status === 'reviewed').length ?? 0
   const term = search.trim().toLowerCase()
-  const shown = queue?.filter((q) => !term || q.patient.name.toLowerCase().includes(term) || q.patient.uhid.toLowerCase().includes(term) || q.patient.mobile.startsWith(term))
+  const shown = queue?.filter((q) => (!status || q.status === status) && (!term || q.patient.name.toLowerCase().includes(term) || q.patient.uhid.toLowerCase().includes(term) || q.patient.mobile.startsWith(term)))
+  const count = (key: AppointmentStatus) => queue?.filter((q) => q.status === key).length ?? 0
   // How the day splits by reason for the visit, e.g. "Consultation 9 · Review 2".
   const purposes = Object.entries(
     (queue ?? []).reduce<Record<string, number>>((all, q) => ({ ...all, [q.service?.name ?? 'No service']: (all[q.service?.name ?? 'No service'] ?? 0) + 1 }), {}),
   )
 
+  const dayPicker = <DayStepper value={date} onChange={setDate} />
+  const doctorPicker = !isDoctor && doctors.length > 1 && (
+    <select className="narrow" value={doctorId} onChange={(e) => setDoctorId(e.target.value)} aria-label="Doctor">
+      <option value="">All doctors</option>
+      {doctors.map((d) => (
+        <option key={d.id} value={d.id}>
+          {d.name}
+        </option>
+      ))}
+    </select>
+  )
+  const searchBox = <input className={`search${phone ? '' : ' bar-search'}`} type="search" placeholder="Name, mobile or ID" aria-label="Find in the queue by name, mobile or ID" value={search} onChange={(e) => setSearch(e.target.value)} />
+  const chip = (key: AppointmentStatus | '', label: string, n: number) => (
+    <button key={key || 'all'} className={`${key ? `st-${key}` : 'st-all'}${status === key ? ' active' : ''}`} onClick={() => setStatus(key)} title={`${label}: ${n}`} aria-label={`${label}: ${n}`} aria-pressed={status === key}>
+      {phone ? label : <Icon name={STATUS_ICON[key || 'all']} size={16} />} <span>{n}</span>
+    </button>
+  )
+  const statusChips = (
+    <div className={`tabs flush${phone ? '' : ' status-icons'}`} role="group" aria-label="Status of the visit">
+      {chip('', 'All', queue?.length ?? 0)}
+      {QUEUE_STATUSES.map((key) => chip(key, STATUS_LABELS[key], count(key)))}
+    </div>
+  )
+  const tally = (
+    <span className="muted queue-tally">
+      Pending: <strong className="loads">{pending}</strong> · Completed: <strong className="loads">{done}</strong>
+      {purposes.length > 0 && <small className="block">{purposes.map(([name, n]) => `${name} ${n}`).join(' · ')}</small>}
+    </span>
+  )
+
   return (
     <>
     <DoctorTabs />
-    <section className="card">
-      <div className="toolbar">
-        <h1>{isDoctor ? 'My patients' : 'Doctor queue'}</h1>
-        <DayStepper value={date} onChange={setDate} />
-        {!isDoctor && doctors.length > 1 && (
-          <select className="narrow" value={doctorId} onChange={(e) => setDoctorId(e.target.value)} aria-label="Doctor">
-            <option value="">All doctors</option>
-            {doctors.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
-          </select>
-        )}
-        <input className="search" type="search" placeholder="Name, mobile or ID" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <PatientSearch className="patient-search on-page" placeholder="+ New visit: find a patient" onPick={startVisit} />
-        <span className="muted">
-          Pending: <strong className="loads">{pending}</strong> · Completed: <strong className="loads">{done}</strong>
-          {purposes.length > 0 && <small className="block">{purposes.map(([name, count]) => `${name} ${count}`).join(' · ')}</small>}
-        </span>
+    {/* The page's own bar under the top bar, as on the front desk: the day, the doctor, the search, the statuses as
+        signs with their counts, and how many are pending and done. The card under it is all patients. A new visit
+        for someone not booked starts from the top bar's search, so there is no second search here. */}
+    {!phone && (
+      <div className="page-bar no-print">
+        {dayPicker}
+        {doctorPicker}
+        {searchBox}
+        {statusChips}
+        {tally}
       </div>
+    )}
+    <section className="card">
+      <h1 className="sr-only">{isDoctor ? 'My patients' : 'Doctor queue'}</h1>
+      {phone && (
+        <div className="toolbar">
+          {dayPicker}
+          {doctorPicker}
+          {searchBox}
+          {statusChips}
+          {tally}
+        </div>
+      )}
 
       {notice && <p className="form-error">{notice}</p>}
       {reps.length > 0 && date === today() && (
@@ -174,6 +210,15 @@ export function DoctorQueue() {
                       {q.reports === 'ready' && <small className="settled block">Reports ready</small>}
                       {q.reports === 'pending' && <small className="muted block">Reports not ready yet</small>}
                     </>
+                  ) : user?.can_front_desk ? (
+                    // Changed from here, as at the front desk, by someone who works there too.
+                    <select className={`status ${q.status}`} value={q.status} onChange={(e) => void changeStatus(q, e.target.value as AppointmentStatus)} aria-label={`Status for ${q.patient.name}`}>
+                      {QUEUE_STATUSES.map((key) => (
+                        <option key={key} value={key}>
+                          {STATUS_LABELS[key]}
+                        </option>
+                      ))}
+                    </select>
                   ) : (
                     <span className={`pill status-${q.status}`}>{STATUS_LABELS[q.status]}</span>
                   )}
@@ -198,7 +243,7 @@ export function DoctorQueue() {
             )}
             {queue && !fresh.hideRows && queue.length === 0 && (
               <tr className="empty">
-                <td colSpan={isDoctor ? 8 : 9}>No patients for this day yet. Appointments booked at the front desk appear here, or start one with “New visit”.</td>
+                <td colSpan={isDoctor ? 8 : 9}>No patients for this day yet. Appointments booked at the front desk appear here.</td>
               </tr>
             )}
           </tbody>
