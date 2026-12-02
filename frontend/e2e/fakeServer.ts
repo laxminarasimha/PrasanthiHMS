@@ -101,6 +101,16 @@ export const reportedOrder = {
     ]),
   ],
 }
+/** A small report of the kind given by itself: sugars, HbA1c and TSH, each with the lab's note on how to read it. */
+export const sugarOrder = {
+  id: 44, order_no: 'L000044', status: 'reported', ordered_at: `${TODAY} 07:50`, referred_by: 'Dr Sample Rao', patient: people[1],
+  bill: { id: 36, bill_no: 'B000036', total: 900, paid: 900, due: 0 },
+  items: [
+    reported(71, 'Fasting Blood Sugar - FBS', 'Biochemistry', 'Fluoride plasma', [val(711, 'Fasting blood sugar', '118', 'mg/dL', '70 - 100', 'high', 'GOD-POD')], { interpretation: 'After at least 8 hours without food:\nBelow 100 mg/dL: normal\n100 – 125 mg/dL: impaired fasting glucose (prediabetes)\n126 mg/dL or above: diabetes' }),
+    reported(72, 'Glycosylated Haemoglobin - HbA1c', 'Biochemistry', 'EDTA blood', [val(721, 'HbA1c', '6.1', '%', 'Below 5.7', 'high', 'HPLC'), val(722, 'Estimated average glucose', '128', 'mg/dL', '')], { interpretation: 'Below 5.7 %: normal\n5.7 – 6.4 %: prediabetes (increased risk of diabetes)\n6.5 % or above: diabetes\nHbA1c reflects the average blood sugar of the last 2 – 3 months.' }),
+    reported(73, 'Thyroid Stimulating Hormone - TSH', 'Hormones', 'Serum', [val(731, 'TSH', '2.4', 'µIU/mL', '0.4 - 4.0', null, 'CLIA')], { interpretation: 'Adults: 0.4 – 4.0 µIU/mL is the usual reference interval.\nAbove the interval: suggests an underactive thyroid.\nBelow the interval: suggests an overactive thyroid.' }),
+  ],
+}
 export const labSettings = {
   lab_name: '', lab_address: '', technician_1: 'Sample Technician', technician_2: '', letterhead_top_mm: 40, letterhead_bottom_mm: 20, each_test_on_new_page: false, allow_print_without_payment: true,
   print_sample_date: true, print_approved_date: true, approval_required: false, tabular_print: false, departments: ['Haematology', 'Biochemistry', 'Clinical Pathology', 'Serology'], group_by_department: true,

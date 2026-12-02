@@ -1417,6 +1417,9 @@ h3.flush { margin-top: 0; }
 .lab-report .lab-values tr.lab-heading td { width: auto; background: none; padding-top: 6px; padding-bottom: 1px; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #2b2833; border-bottom: 1px solid var(--lab-line); }
 .lab-report .lab-values td.report-text, .lab-report .lab-values td.lab-comment { width: auto; padding-top: 5px; line-height: 1.45; border-bottom: 0; }
 .lab-report .lab-values td.lab-comment { font-size: 0.82rem; }
+/* How to read the result, in the lab's words: small, grey, in a ruled box of its own under the test. */
+.lab-report .lab-values td.lab-interp { width: auto; padding: 5px 9px 6px; font-size: 0.72rem; line-height: 1.4; color: #4a4656; white-space: pre-line; border: 1px solid var(--lab-line); border-left: 3px solid var(--lab-line); background-clip: padding-box; }
+.lab-report .lab-values td.lab-interp strong { display: block; font-size: 0.64rem; letter-spacing: 0.07em; text-transform: uppercase; color: var(--lab-mute); }
 .lab-report .lab-pending, .lab-report .lab-legend, .lab-report .lab-note { margin: 8px 0 0; font-size: 0.72rem; color: var(--lab-mute); }
 .lab-report .lab-note { text-align: center; font-style: italic; }
 .lab-report .lab-end { margin: 12px 0 0; text-align: center; text-transform: uppercase; letter-spacing: 0.3em; font-size: 0.68rem; color: var(--lab-mute); }

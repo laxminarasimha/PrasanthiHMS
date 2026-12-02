@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
-import { TODAY, labSettings, lastVisit, openWithFakeServer, overview, padLibrary, padVisit, reportedOrder, user, writtenVisit } from './fakeServer'
+import { TODAY, labSettings, lastVisit, openWithFakeServer, overview, padLibrary, padVisit, reportedOrder, sugarOrder, user, writtenVisit } from './fakeServer'
 
 /**
  * The screens as the hospital's staff see them, at the widths of the live tests (2026-11-30): 660px (a narrow laptop
@@ -1249,6 +1249,47 @@ test.describe('the printed lab report', () => {
     expect(black.colour).toBe('rgb(0, 0, 0)')
     expect(black.weight).toBeGreaterThanOrEqual(700)
     await expect(page.getByText('Results outside the reference interval are in bold: ▲ H = above it, ▼ L = below it.')).toBeVisible()
+  })
+})
+
+test.describe('a small lab report with interpretation notes', () => {
+  test('prints each test’s note on how to read it under its results, unless left out of this print or of every print', async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 1200 })
+    await page.addInitScript(() => (window.print = () => undefined))
+    await page.route('**/api/lab/orders/44', (route) => route.fulfill({ json: sugarOrder }))
+    await page.route('**/api/users/*/s*', (route) => route.fulfill({ status: 404, json: {} }))
+    let settings: Record<string, unknown> = labSettings
+    await page.route('**/api/lab/settings', (route) => route.fulfill({ json: settings }))
+    await open(page, '/lab/orders/44/print?view=1', 'Sample Venkata Ramana Murthy')
+    const notes = page.locator('.lab-report td.lab-interp')
+    await expect(notes).toHaveCount(3)
+    await expect(notes.first()).toContainText('126 mg/dL or above: diabetes')
+    // Smaller than the result it explains.
+    expect(await notes.first().evaluate((td) => parseFloat(getComputedStyle(td).fontSize))).toBeLessThan(13)
+    await expect(page).toHaveScreenshot('lab-report-interpretation-900.png', { fullPage: true })
+
+    // Left out of this one print from the results window.
+    await open(page, '/lab/orders/44/print?view=1&notes=0', 'Sample Venkata Ramana Murthy')
+    await expect(page.locator('.lab-report td.result').first()).toBeVisible()
+    await expect(notes).toHaveCount(0)
+    // Lab → Preferences: off for every print.
+    settings = { ...labSettings, print_interpretation: false }
+    await open(page, '/lab/orders/44/print?view=1', 'Sample Venkata Ramana Murthy')
+    await expect(page.locator('.lab-report td.result').first()).toBeVisible()
+    await expect(notes).toHaveCount(0)
+  })
+
+  test('the results window offers to leave the notes out of a print', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.route('**/api/lab/orders/44', (route) => route.fulfill({ json: sugarOrder }))
+    await page.route('**/api/lab/settings', (route) => route.fulfill({ json: labSettings }))
+    await page.goto('/lab?open=44')
+    const results = page.getByRole('dialog')
+    await expect(results.getByRole('heading', { name: 'Results · L000044' })).toBeVisible()
+    const print = results.getByRole('link', { name: 'Print report' })
+    await expect(print).not.toHaveAttribute('href', /notes=0/)
+    await results.getByRole('checkbox', { name: 'Interpretation' }).uncheck()
+    await expect(print).toHaveAttribute('href', /notes=0/)
   })
 })
 

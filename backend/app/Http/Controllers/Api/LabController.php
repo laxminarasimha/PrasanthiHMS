@@ -130,6 +130,9 @@ class LabController extends Controller
             'price' => ['required', 'numeric', 'min:0', 'max:9999999'],
             'print_order' => ['nullable', 'integer', 'min:0', 'max:65000'],
             'default_comment' => ['nullable', 'string', 'max:5000'],
+            // How to read the result, printed small under the test when the lab chooses to. Left out by a screen opened
+            // before it existed: what is kept then stays.
+            'interpretation' => ['sometimes', 'nullable', 'string', 'max:3000'],
             'is_active' => ['sometimes', 'boolean'],
             // A test sent to another lab: that lab's name, and what it charges the hospital.
             'outside_lab' => ['sometimes', 'nullable', 'string', 'max:255'],
@@ -332,6 +335,7 @@ class LabController extends Controller
             'print_method' => ['sometimes', 'boolean'],
             'print_end_mark' => ['sometimes', 'boolean'],
             'abnormal_in_red' => ['sometimes', 'boolean'],
+            'print_interpretation' => ['sometimes', 'boolean'],
             'print_template_version' => ['sometimes', 'boolean'],
             'print_outside_lab' => ['sometimes', 'boolean'],
             'label_width_mm' => ['sometimes', 'integer', 'between:20,120'],
@@ -857,6 +861,9 @@ class LabController extends Controller
             $now = LabTest::whereIn('id', $missing->pluck('lab_test_id'))->pluck('department', 'id');
             $missing->each(fn (LabOrderItem $item) => $item->department = $now[$item->lab_test_id] ?? null);
         }
+        // The lab's note on reading each test (its own words, kept with the test), for the print to put under the results.
+        $notes = LabTest::whereIn('id', $order->items->pluck('lab_test_id')->filter()->unique())->whereNotNull('interpretation')->pluck('interpretation', 'id');
+        $order->items->each(fn (LabOrderItem $item) => $item->setAttribute('interpretation', filled($notes[$item->lab_test_id] ?? null) ? $notes[$item->lab_test_id] : null));
 
         return $order;
     }
