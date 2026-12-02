@@ -185,7 +185,7 @@ export function PrescriptionPrint() {
 
   return (
     <div className="receipt prescription rxp" style={layout ? { fontSize: `${layout.font_size_pt}pt` } : undefined}>
-      {layout && <style>{`@media print { @page { margin: ${layout.margin_top_mm}mm ${layout.margin_side_mm}mm ${layout.margin_bottom_mm}mm; } .receipt.prescription { padding: 0; } }`}</style>}
+      {layout && <style>{`@media print { @page { size: A4; margin: ${layout.margin_top_mm}mm ${layout.margin_side_mm}mm ${layout.margin_bottom_mm}mm; } .receipt.prescription { padding: 0; } }`}</style>}
       {/* Opened by itself (not inside the pad's preview window): the ways to print it or keep it as a file. */}
       {(onlyLooking() ? window.self === window.top : true) && (
         <div className="rxp-bar no-print">

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import { ClinicFooter, ClinicHeader } from '../components/ClinicHeader'
@@ -8,12 +8,57 @@ import type { LabOrder, LabOrderItem, LabSettings } from '../types'
 import { nth } from '../labName'
 import { labReportPlan, type LabPlan } from './labReportPlan'
 import { useAutoPrint } from '../printPaper'
+import { onePageScale } from '../rxWords'
 
 const stamp = (at: string) => `${longDate(at)}, ${clock(at)}`
 const earliest = (times: (string | null)[]) => (times.filter(Boolean) as string[]).sort()[0]
 const latest = (times: (string | null)[]) => (times.filter(Boolean) as string[]).sort().pop()
 
 type Group = { department: string; items: LabOrderItem[] }
+
+/** The paper every report is given on: A4, as the hospital's letterheads are. Plain paper keeps these margins (mm). */
+const A4 = { width: 210, height: 297, top: 10, bottom: 10, side: 10 }
+
+/**
+ * Keeps a report that runs a few lines over on its one A4 sheet: the report is laid out out of sight at the page's
+ * width, measured against the page's height inside its margins, and set in slightly smaller letters in print when that
+ * is enough (down to 80%; a longer report runs on to a second page at its own size). Every size of the report is in
+ * rem, so the page's root letter size is what is made smaller, in print only. Not done where the lab starts each test
+ * or department on a new page.
+ */
+function useOneSheet(sheet: RefObject<HTMLElement | null>, margins: { top: number; bottom: number; side: number }, on: boolean, when: unknown) {
+  const { top, bottom, side } = margins
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    const fit = () => {
+      const node = sheet.current
+      if (!node || !on) return root.style.removeProperty('--lab-fit')
+      // Measured at its full size, whatever was worked out the last time.
+      root.style.removeProperty('--lab-fit')
+      const px = 96 / 25.4
+      const copy = node.cloneNode(true) as HTMLElement
+      copy.setAttribute('aria-hidden', 'true')
+      Object.assign(copy.style, { position: 'absolute', left: '-10000px', top: '0', width: `${(A4.width - 2 * side) * px}px`, maxWidth: 'none', minHeight: '0', padding: '0', margin: '0', display: 'flow-root', visibility: 'hidden' })
+      copy.querySelectorAll('.no-print, style').forEach((part) => part.remove())
+      document.body.appendChild(copy)
+      const height = copy.getBoundingClientRect().height
+      copy.remove()
+      // A little is added to what was measured: the rules and paddings set in pixels do not shrink with the letters.
+      const scale = onePageScale(height * 1.07, (A4.height - top - bottom) * px)
+      if (scale < 1) root.style.setProperty('--lab-fit', String(scale))
+      else root.style.removeProperty('--lab-fit')
+    }
+    fit()
+    let live = true
+    document.fonts?.ready.then(() => live && fit())
+    window.addEventListener('beforeprint', fit)
+    return () => {
+      live = false
+      window.removeEventListener('beforeprint', fit)
+      root.style.removeProperty('--lab-fit')
+    }
+  }, [sheet, top, bottom, side, on, when])
+}
 
 /** The tests under their departments, the departments in the lab's own order; tests filed nowhere come last. */
 function byDepartment(items: LabOrderItem[], order: string[]): Group[] {
@@ -63,6 +108,9 @@ export function LabReportPrint() {
   const order = plan?.order ?? null
   const canPrint = Boolean(plan?.canPrint)
 
+  const sheet = useRef<HTMLDivElement>(null)
+  const pageBreaks = Boolean(settings && !tabular && (settings.each_test_on_new_page || settings.department_on_new_page))
+  useOneSheet(sheet, letterhead && settings ? { top: settings.letterhead_top_mm, bottom: settings.letterhead_bottom_mm, side: 12 } : A4, canPrint && !pageBreaks, `${canPrint}|${plan?.printed.length ?? 0}|${params.toString()}`)
   // Never by itself when the page was opened only to be looked at (?view=1).
   useAutoPrint(canPrint, 800)
   // The name the file gets when the report is saved as a PDF from the print window.
@@ -86,8 +134,13 @@ export function LabReportPrint() {
   }
 
   return (
-    <div className="receipt prescription lab-report">
-      {letterhead && <style>{`@media print { @page { margin: ${settings.letterhead_top_mm}mm 12mm ${settings.letterhead_bottom_mm}mm; } }`}</style>}
+    <div className="receipt prescription lab-report" ref={sheet}>
+      {/* A4 always: the hospital's paper and its letterheads. On a letterhead the top and the foot of every page are left clear. */}
+      {letterhead ? (
+        <style>{`@media print { @page { size: A4; margin: ${settings.letterhead_top_mm}mm 12mm ${settings.letterhead_bottom_mm}mm; } }`}</style>
+      ) : (
+        <style>{`@media print { @page { size: A4; margin: ${A4.top}mm ${A4.side}mm ${A4.bottom}mm; } .receipt.lab-report { padding: 0; } }`}</style>
+      )}
       {letterhead ? (
         <div className="letterhead-gap no-print" style={{ height: `${settings.letterhead_top_mm}mm` }}>
           Space left for the letterhead ({settings.letterhead_top_mm} mm)
