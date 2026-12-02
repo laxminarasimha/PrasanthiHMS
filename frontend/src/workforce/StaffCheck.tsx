@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { PageBar } from '../components/PageBar'
 import { Link } from 'react-router-dom'
 import { api, fieldErrors } from '../api'
 import { PersonLink } from './PersonLink'
@@ -159,7 +160,7 @@ export function StaffCheck() {
     <>
       <WorkforceTabs />
       <section className="card staff-check">
-        <div className="toolbar">
+        <PageBar>
           <div className="grow">
             <h1>Staff check</h1>
             <span className="muted">Every login should belong to one member of staff. This page shows where that is not yet so.</span>
@@ -167,7 +168,7 @@ export function StaffCheck() {
           <Link className="btn ghost" to="/workforce/staff">
             Back to Staff
           </Link>
-        </div>
+        </PageBar>
         {notice && <p className="notice">{notice}</p>}
         {failed && <div className="form-error">{failed}</div>}
         {!check && !failed && <p className="loading">Checking…</p>}

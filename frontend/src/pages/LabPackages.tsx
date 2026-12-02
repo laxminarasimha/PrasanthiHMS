@@ -1,4 +1,5 @@
 import { Popup } from '../components/Popup'
+import { PageBar } from '../components/PageBar'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { useAuth } from '../auth'
@@ -67,7 +68,7 @@ export function LabPackages() {
       <LabTabs />
       <div className="split">
         <section className="card">
-          <div className="toolbar">
+          <PageBar>
             <h1>Packages</h1>
             <span className="grow" />
             {canEdit && (
@@ -75,7 +76,7 @@ export function LabPackages() {
                 + New package
               </button>
             )}
-          </div>
+          </PageBar>
           {notice && <p className="notice">{notice}</p>}
           <div className="table-wrap">
             <table>

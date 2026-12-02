@@ -1,4 +1,5 @@
 import { FrontDeskTabs } from '../components/FrontDeskTabs'
+import { PageBar } from '../components/PageBar'
 import { MoneyByMode } from '../components/MoneyByMode'
 import { useCallback, useEffect, useState } from 'react'
 import { useLoadOnChange } from '../loading'
@@ -76,11 +77,11 @@ export function AllBills() {
     <FrontDeskTabs />
     <div className="split">
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <h1>All bills</h1>
           {!searching && !loose && <DateRange from={from} to={to} onChange={setRange} />}
           {!loose && <input className="search" type="search" placeholder="Bill no., patient, mobile or ID" title="Finds bills on every date." value={query} onChange={(e) => setQuery(e.target.value)} />}
-        </div>
+        </PageBar>
         <div className="tabs">
           {KINDS.map(([value, label]) => (
             <button key={value} className={kind === value ? 'active' : ''} onClick={() => setKind(value)}>

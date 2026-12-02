@@ -1306,6 +1306,42 @@ test.describe('the lab report on its A4 sheet', () => {
   })
 })
 
+test.describe('the page’s own bar under the top bar', () => {
+  const SCREENS = ['/front-desk', '/front-desk/bills', '/front-desk/calendar', '/doctor', '/doctor/consults', '/doctor/results', '/doctor/library', '/lab', '/lab/packages', '/lab/settings', '/pharmacy', '/pharmacy/bills', '/pharmacy/purchases', '/ipd', '/patients', '/services', '/admin']
+  for (const width of [1256, 1440]) {
+    test(`is on every screen, one bar each, and never wider than the screen, at ${width}px`, async ({ page }) => {
+      test.setTimeout(90_000)
+      await page.setViewportSize({ width, height: 800 })
+      const wrong: string[] = []
+      for (const path of SCREENS) {
+        await page.goto(path)
+        await expect(page.locator('.page-bar').first()).toBeVisible()
+        const seen = await page.evaluate(() => {
+          const bars = [...document.querySelectorAll<HTMLElement>('.page-bar')]
+          const box = bars[0].getBoundingClientRect()
+          const out = [...bars[0].querySelectorAll<HTMLElement>('*')].filter((el) => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().right > window.innerWidth + 1).length
+          return { bars: bars.length, left: Math.round(box.left), right: Math.round(window.innerWidth - box.right), wide: document.documentElement.scrollWidth - document.documentElement.clientWidth, out }
+        })
+        // One bar, from edge to edge, with nothing of it off the screen and no sideways scroll of the page.
+        if (seen.bars !== 1 || seen.left !== 0 || seen.right > 16 || seen.wide > 1 || seen.out > 0) wrong.push(`${path} ${JSON.stringify(seen)}`)
+      }
+      expect(wrong).toEqual([])
+    })
+  }
+
+  test('the lab’s bar keeps its new order on the screen with every step and a long list of departments', async ({ page }) => {
+    await page.setViewportSize({ width: 1256, height: 800 })
+    await page.route('**/api/lab/settings', (route) => route.fulfill({ json: { ...labSettings, approval_required: true, departments: ['Haematology', 'Biochemistry', 'Clinical Pathology', 'Serology and Immunology', 'Microbiology', 'Histopathology and Cytology'] } }))
+    await open(page, '/lab', 'Sample Lakshmi Devi')
+    const bar = page.locator('.page-bar.lab-bar')
+    await expect(bar.getByRole('button', { name: '+ New lab order' })).toBeInViewport({ ratio: 1 })
+    await bar.getByRole('button', { name: 'Find reports' }).click()
+    await expect(bar.getByRole('button', { name: '+ New lab order' })).toBeInViewport({ ratio: 1 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true)
+    await expect(bar).toHaveScreenshot('lab-bar-full-1256.png')
+  })
+})
+
 test.describe('a short report on its A4 sheet', () => {
   test('has its signatures at the foot of the page in print, not under the last result', async ({ page }) => {
     await page.setViewportSize({ width: 794, height: 1123 })

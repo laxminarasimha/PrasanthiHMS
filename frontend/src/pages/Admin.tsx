@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { PageBar } from '../components/PageBar'
 import { useSearchParams } from 'react-router-dom'
 import { rememberBrand } from '../brand'
 import { ClinicHeader, useClinic } from '../components/ClinicHeader'
@@ -922,9 +923,9 @@ export function Admin() {
     <>
     <SetupTabs />
     <section className="card">
-      <div className="toolbar">
+      <PageBar>
         <h1>Hospital setup</h1>
-      </div>
+      </PageBar>
       <div className="setup-layout">
         <nav className="setup-nav" aria-label="Parts of setup">
           {groups.map(([name, parts]) => (

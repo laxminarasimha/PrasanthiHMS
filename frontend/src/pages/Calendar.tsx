@@ -1,4 +1,5 @@
 import { FrontDeskTabs } from '../components/FrontDeskTabs'
+import { PageBar } from '../components/PageBar'
 import { Popup } from '../components/Popup'
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { api, fieldErrors, type FieldErrors } from '../api'
@@ -311,7 +312,7 @@ export function Calendar() {
     <FrontDeskTabs />
     <div className="split">
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <h1>Calendar</h1>
           <div className="tabs flush">
             <button className={view === 'day' ? 'active' : ''} onClick={() => setView('day')}>
@@ -350,7 +351,7 @@ export function Calendar() {
               OPD hours
             </button>
           )}
-        </div>
+        </PageBar>
 
         {(moreBefore || moreAfter) && settings && columns.length > 0 && (
           <p className="cal-more muted small" role="note">

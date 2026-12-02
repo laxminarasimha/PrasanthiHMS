@@ -1,4 +1,5 @@
 import { Popup } from '../components/Popup'
+import { PageBar } from '../components/PageBar'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { SelectField, TextField } from '../components/Field'
@@ -44,7 +45,7 @@ export function WorkforceAttendance() {
     <>
       <WorkforceTabs />
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <h1>Attendance</h1>
           <div className="tabs flush" role="group" aria-label="What to show">
             <button className={view === 'day' ? 'active' : ''} onClick={() => setView('day')}>
@@ -85,7 +86,7 @@ export function WorkforceAttendance() {
               ))}
             </select>
           )}
-        </div>
+        </PageBar>
         {view === 'day' && <DayView department={department} who={who} />}
         {view === 'month' && <MonthView department={department} who={who} />}
         {view === 'times' && <TimesView department={department} who={who} />}

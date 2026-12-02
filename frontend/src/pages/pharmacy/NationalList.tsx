@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { PageBar } from '../../components/PageBar'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, fieldErrors } from '../../api'
 import { useAuth } from '../../auth'
@@ -160,7 +161,7 @@ export function PharmacyNationalList() {
     <>
       <PharmacyTabs />
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <h1 className="grow">National drug list</h1>
           {opened ? (
             <button className="btn ghost" onClick={() => setParams({})}>
@@ -174,7 +175,7 @@ export function PharmacyNationalList() {
           <Link className="btn ghost" to="/pharmacy/medicines">
             Medicines
           </Link>
-        </div>
+        </PageBar>
         {status && (
           <p className="muted">
             {status.brands.toLocaleString('en-IN')} brands and {status.generics.toLocaleString('en-IN')} generics from the Government&apos;s Common Drug Codes for India

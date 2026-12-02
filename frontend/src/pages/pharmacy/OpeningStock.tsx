@@ -1,4 +1,5 @@
 import { MedicineChoose } from '../../components/MedicineChoose'
+import { PageBar } from '../../components/PageBar'
 import { NewMedicine } from '../../components/NewMedicine'
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, fieldErrors } from '../../api'
@@ -97,9 +98,9 @@ export function PharmacyOpeningStock() {
         </>
       )}
       <form className="card" onSubmit={save} noValidate hidden={way !== 'type'}>
-        <div className="toolbar">
+        <PageBar>
           <h1 className="grow">Opening stock</h1>
-        </div>
+        </PageBar>
         <p className="muted small">Use this for stock that is already on the shelf and has no purchase invoice here. Count what is on the shelf in single units (tablets, bottles); the purchase rate and MRP are per pack, as printed on the strip and the bill. If a medicine is missing, add it under Medicines first.</p>
         {notice && <p className="notice">{notice}</p>}
         {lines.map((l, i) => {

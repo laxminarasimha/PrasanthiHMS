@@ -551,11 +551,24 @@ html.window-open { overflow: hidden; padding-right: var(--scroll-bar, 0px); }
 .page-bar.lab-bar.ranging { flex-wrap: wrap; }
 .lab-range { display: inline-flex; flex: none; flex-wrap: nowrap; align-items: center; gap: 6px; white-space: nowrap; }
 .lab-range input[type='date'] { min-height: 34px; padding: 4px 8px; width: auto; }
+/* Every page's heading row as its own bar (PageBar): the page's name small at the left, its tools after it, on as many
+   rows as they need and never wider than the screen. */
+.bar-host:empty { display: none; }
+.page-bar.toolbar.in-bar { justify-content: flex-start; flex-wrap: wrap; gap: 6px 12px; margin: -22px -22px 18px; padding: 7px 20px; min-height: 50px; }
+.page-bar.in-bar h1 { margin: 0 6px 0 0; font-size: 1.05rem; line-height: 1.2; white-space: nowrap; }
+.page-bar.in-bar h1 + .muted { display: inline; font-size: 0.86rem; }
+.page-bar.in-bar .search { flex: 0 1 280px; min-width: 160px; min-height: 34px; padding: 5px 10px; }
+.page-bar.in-bar input[type='date'], .page-bar.in-bar input[type='month'], .page-bar.in-bar select { min-height: 34px; padding: 4px 8px; width: auto; }
+.page-bar.in-bar .btn { padding: 6px 12px; }
+.page-bar.in-bar .tabs { margin: 0; }
+.page-bar.in-bar > .grow, .page-bar.in-bar > .spacer { flex: 1 1 0; }
+/* The lab's bar never runs wider than the screen: what does not fit goes on to a second row. */
+.page-bar.lab-bar { flex-wrap: wrap; }
 /* The lab's bar: day, search, what the orders are waiting for, the count, and the new order at the right. */
 .page-bar.lab-bar .tabs { margin: 0; }
 .page-bar.lab-bar .workload { margin: 0; }
 .page-bar.lab-bar .page-tools .btn { padding: 7px 14px; }
-.page-bar.lab-bar { flex-wrap: nowrap; gap: 8px 12px; }
+.page-bar.lab-bar { gap: 8px 12px; }
 .page-bar.lab-bar .bar-search { flex: 0 0 190px; }
 /* With Find reports and the department beside the day, the steps have short names in the bar so it stays one row from 1200px. */
 @media screen and (max-width: 1200px) { .page-bar.lab-bar { flex-wrap: wrap; } }

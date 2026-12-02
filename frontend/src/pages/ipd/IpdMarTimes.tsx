@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { PageBar } from '../../components/PageBar'
 import { api, fieldErrors, type FieldErrors } from '../../api'
 import { useAuth } from '../../auth'
 import { today } from '../../format'
@@ -83,12 +84,12 @@ export function IpdMarTimes() {
 
   return (
     <form className="card" onSubmit={save} noValidate>
-      <div className="toolbar">
+      <PageBar>
         <div className="grow">
           <h1>Medicine chart times</h1>
           <span className="muted">The chart times each word on an order follows. A doctor ticking times on an order sets that order’s own times instead.</span>
         </div>
-      </div>
+      </PageBar>
       {notice && <p className="notice">{notice}</p>}
       <p className="muted small">
         The chart’s columns are {saved.columns.map(slotWord).join(', ')} and the as-needed column. A dose is due from {saved.due_before_minutes} minutes before its time and overdue {saved.late_after_minutes} minutes after it; a STAT is overdue{' '}

@@ -13,6 +13,7 @@ import { Icon } from './Icon'
 import { deskAsk } from '../deskAsk'
 import { ModuleMenu } from './ModuleMenu'
 import { TopSlot } from '../topSlot'
+import { BarSlot } from '../barSlot'
 import { usePins } from '../pins'
 import { usePhone } from '../phone'
 import { clearLoadTrouble, onLoadTrouble } from '../api'
@@ -48,6 +49,7 @@ export function Layout() {
   const [open, setOpen] = useState(false)
   // A computer's screen has the module button and the open module's pages in the top bar; a phone keeps its own bar at the foot.
   const phone = usePhone()
+  const [barHost, setBarHost] = useState<HTMLElement | null>(null)
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   const [pins, setPins] = usePins(user?.id)
   const { pathname, search } = useLocation()
@@ -252,10 +254,14 @@ export function Layout() {
             so not while the call-out is asking them to check in. */}
         {pathname === homeFor(user) && getsNotices(user) && !checkInAsks && <PushHint />}
         {/* One broken screen shows a message in place; the menu stays, and going elsewhere starts afresh. */}
+        {/* The open page's own bar is drawn here, across the screen under the top bar (PageBar). */}
+        <div ref={setBarHost} className="bar-host" />
         <ErrorBoundary key={pathname}>
           <Suspense fallback={<ScreenComing />}>
             <TopSlot.Provider value={phone ? null : slot}>
-              <Outlet />
+              <BarSlot.Provider value={phone ? null : barHost}>
+                <Outlet />
+              </BarSlot.Provider>
             </TopSlot.Provider>
           </Suspense>
         </ErrorBoundary>

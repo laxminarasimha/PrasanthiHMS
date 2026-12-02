@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { PageBar } from '../components/PageBar'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, fieldErrors } from '../api'
 import type { FieldErrors } from '../api'
@@ -243,7 +244,7 @@ export function PastRecordCheck() {
   return (
     <div className="stack">
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <Link className="btn ghost" to={`/patients/${paper.patient_id}`}>
             ← Patient
           </Link>
@@ -259,7 +260,7 @@ export function PastRecordCheck() {
           <Link className="btn ghost small-btn" to="/past-records">
             All papers to check
           </Link>
-        </div>
+        </PageBar>
         {paper.name_on_paper && (
           <p className="form-error">
             The name on this paper reads “{paper.name_on_paper}”, not {paper.patient?.name}. Make sure it belongs to this patient before filing it.

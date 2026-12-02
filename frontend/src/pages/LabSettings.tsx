@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { PageBar } from '../components/PageBar'
 import { Link } from 'react-router-dom'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { useAuth } from '../auth'
@@ -123,9 +124,9 @@ export function LabSettings() {
     <>
       <LabTabs />
       <form className="card narrow" onSubmit={save} noValidate>
-        <div className="toolbar">
+        <PageBar>
           <h1>Lab preferences</h1>
-        </div>
+        </PageBar>
         {notice && <p className="notice">{notice}</p>}
         {!canEdit && <p className="muted">Only lab staff can change these.</p>}
         <fieldset disabled={!canEdit}>

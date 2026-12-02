@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react'
+import { PageBar } from '../components/PageBar'
 import { useLoadOnChange } from '../loading'
 import { Link } from 'react-router-dom'
 import { api } from '../api'
@@ -28,7 +29,7 @@ export function DoctorConsults() {
     <>
       <DoctorTabs />
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <h1>Consults</h1>
           <DateRange
             from={from}
@@ -39,7 +40,7 @@ export function DoctorConsults() {
           <span className="muted">
             <strong className="loads">{rows?.length ?? 0}</strong> consult{rows?.length === 1 ? '' : 's'}
           </span>
-        </div>
+        </PageBar>
         <div className="table-wrap">
           <table>
             <thead>

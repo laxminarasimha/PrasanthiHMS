@@ -1,4 +1,5 @@
 import { MedicineChoose } from '../../components/MedicineChoose'
+import { PageBar } from '../../components/PageBar'
 import { NewMedicine } from '../../components/NewMedicine'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -501,12 +502,12 @@ export function PharmacyPurchases() {
       />
       {adding ? (
         <form className="card" onSubmit={save} noValidate>
-          <div className="toolbar">
+          <PageBar>
             <h1 className="grow">{editing ? `Correct invoice ${editing.invoice_no}` : 'Add purchase invoice'}</h1>
             <button type="button" className="btn ghost" onClick={() => leaveThen(() => setAdding(false))}>
               Cancel
             </button>
-          </div>
+          </PageBar>
           <div className="grid four">
             <SelectField
               label="Stockist"
@@ -724,14 +725,14 @@ export function PharmacyPurchases() {
       ) : (
         <div className="split">
           <section className="card">
-            <div className="toolbar">
+            <PageBar>
               <h1 className="grow">Purchase invoices</h1>
               {canEdit && (
                 <button className="btn primary" onClick={startAdding}>
                   + Add invoice
                 </button>
               )}
-            </div>
+            </PageBar>
             {notice && <p className="notice">{notice}</p>}
             <div className="table-wrap">
               <table>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { PageBar } from '../../components/PageBar'
 import { Link } from 'react-router-dom'
 import { api } from '../../api'
 import { PharmacyTabs } from '../../components/PharmacyTabs'
@@ -25,13 +26,13 @@ export function PharmacyOrders() {
     <>
       <PharmacyTabs />
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <h1>Prescriptions</h1>
           <input type="date" className="date" value={date} max={today()} onChange={(e) => setDate(e.target.value || today())} aria-label="Day" />
           <span className="muted grow">
             {orders ? `${pending} waiting · ${orders.length - pending} billed` : ''}
           </span>
-        </div>
+        </PageBar>
         <div className="table-wrap">
           <table>
             <thead>

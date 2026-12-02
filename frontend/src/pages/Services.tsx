@@ -1,4 +1,5 @@
 import { Popup } from '../components/Popup'
+import { PageBar } from '../components/PageBar'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { SetupTabs } from '../components/SetupTabs'
 import { api, fieldErrors, type FieldErrors } from '../api'
@@ -79,13 +80,13 @@ export function Services() {
     <SetupTabs />
     <div className="split">
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <h1>Services</h1>
           <span className="muted grow">What the hospital charges for. Prices are copied onto each bill when it is made.</span>
           <button className="btn primary" onClick={() => open('new')}>
             + New service
           </button>
-        </div>
+        </PageBar>
 
         <div className="tabs">
           <button className={tab === 'appointment' ? 'active' : ''} onClick={() => setTab('appointment')}>

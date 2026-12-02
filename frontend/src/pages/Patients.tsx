@@ -1,4 +1,5 @@
 import { FrontDeskTabs } from '../components/FrontDeskTabs'
+import { PageBar } from '../components/PageBar'
 import { DoctorTabs } from '../components/DoctorTabs'
 import { useAuth } from '../auth'
 import { patientsSection } from '../nav'
@@ -98,7 +99,7 @@ export function Patients() {
     {section === 'doctor' ? <DoctorTabs /> : section === 'front-desk' ? <FrontDeskTabs /> : null}
     <div className="split">
       <section className="card patient-list">
-        <div className="toolbar">
+        <PageBar>
           <h1>Patients</h1>
           <input
             ref={searchBox}
@@ -120,7 +121,7 @@ export function Patients() {
           <button className="btn primary" onClick={() => open('new')}>
             + New patient
           </button>
-        </div>
+        </PageBar>
 
         {notice && <p className="notice">{notice}</p>}
 

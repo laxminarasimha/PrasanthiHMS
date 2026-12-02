@@ -1,4 +1,5 @@
 import { Popup } from '../components/Popup'
+import { PageBar } from '../components/PageBar'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { SelectField, TextField } from '../components/Field'
@@ -103,9 +104,9 @@ export function WorkforceSetup() {
       <WorkforceTabs />
       <div className="split">
         <section className="card">
-          <div className="toolbar">
+          <PageBar>
             <h1>Workforce setup</h1>
-          </div>
+          </PageBar>
           {notice && <p className="notice">{notice}</p>}
           {failed && <div className="form-error">{failed}</div>}
           {!all && !failed && <p className="loading">Loading the setup…</p>}

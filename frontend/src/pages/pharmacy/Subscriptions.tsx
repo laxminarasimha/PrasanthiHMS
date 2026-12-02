@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { PageBar } from '../../components/PageBar'
 import { Link } from 'react-router-dom'
 import { api, fieldErrors } from '../../api'
 import { useAuth } from '../../auth'
@@ -51,10 +52,10 @@ export function PharmacySubscriptions() {
     <>
       <PharmacyTabs />
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <h1>Monthly medicines</h1>
           <span className="muted grow">Lists patients have set up in the mobile app. Make up the pack, bill it as usual under Billing, then mark it done here.</span>
-        </div>
+        </PageBar>
         <div className="tabs">
           {(Object.keys(SHOW) as (keyof typeof SHOW)[]).map((key) => (
             <button key={key} className={show === key ? 'active' : ''} onClick={() => setShow(key)}>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { PageBar } from '../../components/PageBar'
 import { Link } from 'react-router-dom'
 import { api, fieldErrors, type FieldErrors } from '../../api'
 import { useAuth } from '../../auth'
@@ -79,7 +80,7 @@ export function IpdSetup() {
     <div className="split">
       <div className="stack grow">
         <section className="card">
-          <div className="toolbar">
+          <PageBar>
             <Link className="btn ghost" to="/ipd">
               ← Cases
             </Link>
@@ -93,7 +94,7 @@ export function IpdSetup() {
             <button className="btn primary" onClick={() => openBed(null)}>
               + Add bed
             </button>
-          </div>
+          </PageBar>
           {notice && <p className="notice">{notice}</p>}
           <div className="table-wrap">
             <table>
@@ -136,12 +137,12 @@ export function IpdSetup() {
         </section>
 
         <section className="card">
-          <div className="toolbar">
+          <PageBar>
             <h1 className="grow">IPD services</h1>
             <button className="btn ghost" onClick={() => openService(null)}>
               + Add service
             </button>
-          </div>
+          </PageBar>
           <div className="table-wrap">
             <table>
               <thead>

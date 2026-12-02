@@ -1,4 +1,5 @@
 import { Popup } from '../components/Popup'
+import { PageBar } from '../components/PageBar'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { SelectField, TextField } from '../components/Field'
@@ -27,7 +28,7 @@ export function WorkforceLeave() {
     <>
       <WorkforceTabs />
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <h1>Leave</h1>
           <div className="tabs flush" role="group" aria-label="What to show">
             <button className={view === 'requests' ? 'active' : ''} onClick={() => setView('requests')}>
@@ -43,7 +44,7 @@ export function WorkforceLeave() {
               Export
             </button>
           )}
-        </div>
+        </PageBar>
         {view === 'requests' ? <Requests /> : <BalanceSheet />}
       </section>
     </>

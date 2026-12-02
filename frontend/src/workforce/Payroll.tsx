@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { PageBar } from '../components/PageBar'
 import { Link } from 'react-router-dom'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { SelectField, TextField } from '../components/Field'
@@ -56,7 +57,7 @@ function RunList({ onOpen }: { onOpen: (id: number) => void }) {
 
   return (
     <section className="card">
-      <div className="toolbar">
+      <PageBar>
         <h1>Payroll</h1>
         <span className="grow" />
         {data?.can.create && !starting && (
@@ -64,7 +65,7 @@ function RunList({ onOpen }: { onOpen: (id: number) => void }) {
             + Start a payroll
           </button>
         )}
-      </div>
+      </PageBar>
       {failed && <div className="form-error">{failed}</div>}
       {starting && (
         <form onSubmit={start} noValidate className="day-section">
@@ -184,7 +185,7 @@ function RunPage({ id, onBack, onOpen }: { id: number; onBack: () => void; onOpe
   return (
     <div className={slip ? 'split' : ''}>
       <section className="card grow">
-        <div className="toolbar">
+        <PageBar>
           <button className="btn ghost" onClick={onBack}>
             ← All runs
           </button>
@@ -231,7 +232,7 @@ function RunPage({ id, onBack, onOpen }: { id: number; onBack: () => void; onOpe
               Reverse
             </button>
           )}
-        </div>
+        </PageBar>
 
         {notice && <p className={notice.bad ? 'form-error' : 'notice'}>{notice.text}</p>}
         {points.length > 0 && (

@@ -1,4 +1,5 @@
 import { MEDICINE_CATEGORIES } from './medicineChoices'
+import { PageBar } from '../../components/PageBar'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { useLoadOnChange } from '../../loading'
 import { api, fieldErrors, type FieldErrors } from '../../api'
@@ -135,7 +136,7 @@ export function PharmacyMedicines() {
       <div className="split" hidden={view === 'options'}>
         <div className="stack grow">
           <section className="card">
-            <div className="toolbar">
+            <PageBar>
               <h1>Medicines</h1>
               <input className="search" type="search" placeholder="Filter by name, composition or manufacturer" value={query} onChange={(e) => setQuery(e.target.value)} />
               <select className="narrow" value={filter.category} onChange={(e) => setFilter({ ...filter, category: e.target.value })} aria-label="Category">
@@ -159,7 +160,7 @@ export function PharmacyMedicines() {
                   + New medicine
                 </button>
               )}
-            </div>
+            </PageBar>
             {notice && <p className="notice">{notice}</p>}
             <div className="table-wrap">
               <table className={`fit-table ${editing ? 'beside-panel' : ''}`}>
@@ -218,7 +219,7 @@ export function PharmacyMedicines() {
           </section>
 
           <section className="card">
-            <div className="toolbar">
+            <PageBar>
               <h1>Stockists</h1>
               <span className="muted grow">
                 We owe in all: <strong className={`loads ${stockists.some((s) => (s.balance ?? 0) > 0) ? 'due' : ''}`}>{rupees(stockists.reduce((sum, s) => sum + Math.max(0, s.balance ?? 0), 0))}</strong>
@@ -235,7 +236,7 @@ export function PharmacyMedicines() {
                   + New stockist
                 </button>
               )}
-            </div>
+            </PageBar>
             <div className="table-wrap">
               <table>
                 <thead>
@@ -282,14 +283,14 @@ export function PharmacyMedicines() {
           </section>
 
           <section className="card">
-            <div className="toolbar">
+            <PageBar>
               <h1 className="grow">Manufacturers</h1>
               {canEdit && (
                 <button className="btn ghost" onClick={() => openManufacturer(null)}>
                   + New manufacturer
                 </button>
               )}
-            </div>
+            </PageBar>
             <div className="chips">
               {manufacturers.map((m) => (
                 <button key={m.id} className={`chip ${editing?.kind === 'manufacturer' && editing.id === m.id ? 'absent' : ''}`} onClick={() => openManufacturer(m)}>

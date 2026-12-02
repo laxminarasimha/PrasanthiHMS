@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { PageBar } from '../../components/PageBar'
 import { Link, useParams } from 'react-router-dom'
 import { api, fieldErrors } from '../../api'
 import { PharmacyTabs } from '../../components/PharmacyTabs'
@@ -121,7 +122,7 @@ export function StockCountPage() {
     <>
       <PharmacyTabs />
       <section className="card stock-count">
-        <div className="toolbar">
+        <PageBar>
           <Link className="btn ghost no-print" to="/pharmacy/audit?tab=counts">
             ← Counts
           </Link>
@@ -140,7 +141,7 @@ export function StockCountPage() {
           <button className="btn no-print" onClick={() => window.print()} title="A sheet to take to the shelf">
             Print sheet
           </button>
-        </div>
+        </PageBar>
 
         <div className="tiles small audit-tiles">
           <div className="tile">

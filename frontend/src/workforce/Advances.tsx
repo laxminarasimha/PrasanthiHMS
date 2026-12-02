@@ -1,4 +1,5 @@
 import { Popup } from '../components/Popup'
+import { PageBar } from '../components/PageBar'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { SelectField, TextField } from '../components/Field'
@@ -43,7 +44,7 @@ export function WorkforceAdvances() {
       <WorkforceTabs />
       <div className={open ? 'split' : ''}>
         <section className="card grow">
-          <div className="toolbar">
+          <PageBar>
             <h1>Advances and loans</h1>
             <div className="tabs flush" role="group" aria-label="Which to show">
               {SHOW.map(([value, label]) => (
@@ -69,7 +70,7 @@ export function WorkforceAdvances() {
                 + New request
               </button>
             )}
-          </div>
+          </PageBar>
           {notice && <p className="notice">{notice}</p>}
           {failed && <div className="form-error">{failed}</div>}
           <div className="tiles">

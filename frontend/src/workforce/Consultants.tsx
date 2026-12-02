@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { PageBar } from '../components/PageBar'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { SelectField, TextField } from '../components/Field'
@@ -126,7 +127,7 @@ export function Consultants() {
     <>
       <WorkforceTabs />
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <div className="grow">
             <h1>Consultants</h1>
             <span className="muted">What each doctor earned in the month, what was paid to them for it, and what is still due.</span>
@@ -138,7 +139,7 @@ export function Consultants() {
           <button className="btn ghost" onClick={() => setMonth(addMonths(month, 1))} disabled={month >= thisMonth()} aria-label="The month after">
             ›
           </button>
-        </div>
+        </PageBar>
         {notice && <p className="notice">{notice}</p>}
         {failed && <div className="form-error">{failed}</div>}
         {shown && (

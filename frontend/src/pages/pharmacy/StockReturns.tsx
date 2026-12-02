@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { PageBar } from '../../components/PageBar'
 import { api, fieldErrors } from '../../api'
 import { useAuth } from '../../auth'
 import { PharmacyTabs } from '../../components/PharmacyTabs'
@@ -62,12 +63,12 @@ export function PharmacyStockReturns() {
       <PharmacyTabs />
       {adding ? (
         <form className="card" onSubmit={save}>
-          <div className="toolbar">
+          <PageBar>
             <h1 className="grow">Return stock to a stockist</h1>
             <button type="button" className="btn ghost" onClick={() => setAdding(false)}>
               Cancel
             </button>
-          </div>
+          </PageBar>
           <div className="grid four">
             <label className="field">
               <span className="field-label">Stockist *</span>
@@ -130,14 +131,14 @@ export function PharmacyStockReturns() {
       ) : (
         <div className="split">
           <section className="card">
-            <div className="toolbar">
+            <PageBar>
               <h1 className="grow">Stock returns</h1>
               {user?.can_run_pharmacy && (
                 <button className="btn primary" onClick={start}>
                   + Return stock
                 </button>
               )}
-            </div>
+            </PageBar>
             {notice && <p className="notice">{notice}</p>}
             <div className="table-wrap">
               <table>

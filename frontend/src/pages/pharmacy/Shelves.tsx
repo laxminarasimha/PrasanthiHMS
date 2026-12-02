@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { PageBar } from '../../components/PageBar'
 import { PlaceProgress } from '../../components/PlaceProgress'
 import { api, fieldErrors } from '../../api'
 import { PharmacyTabs } from '../../components/PharmacyTabs'
@@ -120,7 +121,7 @@ export function PharmacyShelves() {
       <PharmacyTabs />
       <UnsavedGuard on={changed.length > 0} message="The places you typed are not saved yet. Leave without saving them?" />
       <section className="card no-print shelves">
-        <div className="toolbar">
+        <PageBar>
           <h1 className="grow">Racks and boxes</h1>
           <button type="button" className="btn ghost" onClick={() => window.print()} disabled={racks.length === 0} title="A sheet for each rack, listing what belongs in each box">
             {show.kind === 'rack' ? `Print rack ${show.rack}` : 'Print all racks'}
@@ -133,7 +134,7 @@ export function PharmacyShelves() {
           <button type="button" className="btn primary" onClick={save} disabled={saving || changed.length === 0}>
             {saving ? 'Saving…' : changed.length > 0 ? `Save ${changed.length} ${changed.length === 1 ? 'place' : 'places'}` : 'Save'}
           </button>
-        </div>
+        </PageBar>
         <p className="muted small">
           Give every medicine a rack and, if you use them, a box on that rack. Name them the way they are labelled in the pharmacy: A, B, 1, 2, Fridge, Counter. The place then shows wherever the medicine is picked: on the
           billing screen, the inventory and the stock counts. New stock of the medicine goes to the same place by itself.

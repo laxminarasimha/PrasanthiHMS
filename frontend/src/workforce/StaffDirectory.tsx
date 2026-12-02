@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { PageBar } from '../components/PageBar'
 import { useSearchParams } from 'react-router-dom'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { useAuth } from '../auth'
@@ -212,7 +213,7 @@ export function StaffDirectory() {
       <WorkforceTabs />
       <div className="split">
         <section className="card">
-          <div className="toolbar">
+          <PageBar>
             <h1>Staff</h1>
             <input className="search" type="search" placeholder="Name, employee number, phone or designation" value={query} onChange={(e) => setQuery(e.target.value)} />
             <select className="narrow" value={department} onChange={(e) => setDepartment(e.target.value)} aria-label="Department">
@@ -233,7 +234,7 @@ export function StaffDirectory() {
                 + Add staff
               </button>
             )}
-          </div>
+          </PageBar>
           <div className="tabs flush" role="group" aria-label="Which staff to show">
             {([['active', 'On the staff', (counts.active ?? 0) + (counts.on_notice ?? 0)], ['on_notice', 'On notice', counts.on_notice ?? 0], ['inactive', 'Left', counts.inactive ?? 0]] as const).map(([value, label, n]) => (
               <button key={value} className={status === value ? 'active' : ''} onClick={() => setStatus(value)}>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { PageBar } from '../components/PageBar'
 import { api, fieldErrors } from '../api'
 import { useAuth } from '../auth'
 import { DoctorTabs } from '../components/DoctorTabs'
@@ -65,7 +66,7 @@ export function DoctorLibrary() {
     <>
       <DoctorTabs />
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <h1>{isDoctor ? 'My library' : 'Doctor library'}</h1>
           {!isDoctor && (
             <select className="narrow" value={doctorId ?? ''} onChange={(e) => setDoctorId(Number(e.target.value))} aria-label="Doctor">
@@ -77,7 +78,7 @@ export function DoctorLibrary() {
             </select>
           )}
           <span className="muted grow">Shortcuts used on the visit pad. They build up on their own as visits are completed.</span>
-        </div>
+        </PageBar>
 
         <div className="tabs">
           {PHRASE_TABS.map(([kind, label]) => (

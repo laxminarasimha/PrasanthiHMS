@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { PageBar } from '../../components/PageBar'
 import { PlaceProgress } from '../../components/PlaceProgress'
 import { Link } from 'react-router-dom'
 import { api, fieldErrors } from '../../api'
@@ -146,14 +147,14 @@ export function PharmacyManager() {
     <>
       <PharmacyTabs />
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <h1>Pharmacy manager</h1>
           {data && <span className="muted">{longDate(data.today)}</span>}
           <span className="grow" />
           <button className="btn ghost no-print" onClick={() => window.print()}>
             Print
           </button>
-        </div>
+        </PageBar>
         {!data && <p className="loading">Loading…</p>}
 
         {data && (
