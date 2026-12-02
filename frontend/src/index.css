@@ -2083,6 +2083,15 @@ td strong { font-weight: 650; }
 .past-boxes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-gap: 8px 10px; }
 .past-box label { display: grid; grid-gap: 3px; }
 .past-box input { width: 100%; min-width: 0; }
+/* The past history kept on the patient's record: each entry a small tag, and a box to add the next. */
+.past-boxes[hidden] { display: none; }
+.past-boxes.on-record .past-box { display: grid; grid-template-columns: minmax(0, 1fr); grid-gap: 3px; align-content: start; min-width: 0; }
+.past-items { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-height: 38px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.past-items:focus-within { border-color: var(--brand); }
+.past-items input { flex: 1 1 70px; width: auto; min-width: 60px; min-height: 28px; padding: 2px 4px; border: 0; background: none; box-shadow: none; outline: none; }
+.past-item { display: inline-flex; align-items: center; gap: 3px; padding: 2px 4px 2px 9px; border-radius: 999px; background: var(--brand-soft); color: var(--brand-dark); font-size: 0.86rem; font-weight: 600; }
+.past-item button { text-decoration: none; font-size: 1rem; line-height: 1; padding: 0 4px; }
+.past-item.loose { padding: 2px 9px; border: 1px dashed var(--brand-line); background: none; font: inherit; font-size: 0.86rem; cursor: pointer; }
 /* The systemic examination, a system a row. */
 .system-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 22px; grid-gap: 8px; align-items: center; margin-bottom: 6px; }
 .system-row label { grid-template-columns: 64px minmax(0, 1fr); }

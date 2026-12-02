@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { api, fieldErrors } from '../../api'
+import { ask } from '../../questions'
 import { PAST, addSaying, formatHeaded, parseHeaded, promptFor } from '../../padText'
 
 type Props = {
@@ -7,7 +9,24 @@ type Props = {
   onChange: (value: string) => void
   /** What each complaint of this visit is called: each has its own line of history. */
   complaints: string[]
+  /**
+   * The patient whose own record keeps the past history (the owner, 2026-12-02: written once, seen at every visit, by
+   * every doctor). Without it, or where the record may not be read, the past history is this visit's text only.
+   */
+  patientId?: number
+  /** Whether the patient's record may be added to and taken from here. */
+  canEdit?: boolean
+  /** Changes when the record may have been changed elsewhere (the Health summary window closed): it is read again. */
+  refresh?: number
+  /** Told the past history as the patient's record has it, a heading each, for the visit's text to carry when it is saved. */
+  onPast?: (past: Record<string, string> | null) => void
 }
+
+type Item = { id: number; kind: string; title: string; detail: string | null; since: string | null; is_active: boolean }
+type Summary = { sections: { kind: string; items: Item[] }[] }
+/** Which part of the patient's health summary each box is. */
+const KIND: Record<string, string> = { 'Past illnesses': 'condition', 'Past surgeries': 'surgery', 'Personal history': 'habit', 'Family history': 'family' }
+const said = (item: Item) => `${item.title}${item.since ? ` (${item.since})` : ''}`
 
 /** The usual entries of each part of the past history, to press. */
 const USUAL: Record<string, string[]> = {
@@ -24,12 +43,62 @@ const USUAL: Record<string, string[]> = {
  * a heading a line, so it prints and is brought over from an earlier visit as before; anything written before these
  * boxes is kept under "Other history".
  */
-export function HistoryParts({ value, onChange, complaints }: Props) {
+export function HistoryParts({ value, onChange, complaints, patientId, canEdit = false, refresh = 0, onPast }: Props) {
   // A complaint named twice has one line; one named as a past heading would be taken for it, so it is left out.
   const mine = complaints.filter((name, i) => complaints.findIndex((other) => other.toLowerCase() === name.toLowerCase()) === i && !PAST.some((p) => p.toLowerCase() === name.toLowerCase()))
   const headings = [...mine, ...PAST]
   const { known, rest } = parseHeaded(value, headings)
   const [at, setAt] = useState('')
+  // The patient's own record, once read. Null until then, and where it may not be read (the boxes are then this visit's text).
+  const [record, setRecord] = useState<Summary | null>(null)
+  const [draft, setDraft] = useState<Record<string, string>>({})
+  const [trouble, setTrouble] = useState('')
+  const tell = useRef(onPast)
+  useEffect(() => {
+    tell.current = onPast
+  })
+  useEffect(() => {
+    if (!patientId) return
+    let live = true
+    api.get<Summary>(`/patients/${patientId}/health`).then(
+      (res) => live && setRecord(res.data && Array.isArray(res.data.sections) ? res.data : null),
+      () => live && setRecord(null),
+    )
+    return () => {
+      live = false
+    }
+  }, [patientId, refresh])
+  const onRecord = (heading: string) => (record?.sections.find((section) => section.kind === KIND[heading])?.items ?? []).filter((item) => item.is_active)
+  const pastNow = record ? JSON.stringify(Object.fromEntries(PAST.map((heading) => [heading, onRecord(heading).map(said).join(', ')]))) : ''
+  useEffect(() => {
+    tell.current?.(pastNow ? (JSON.parse(pastNow) as Record<string, string>) : null)
+  }, [pastNow])
+  const keep = async (heading: string, title: string) => {
+    const text = title.trim()
+    if (!text || !patientId) return
+    setTrouble('')
+    try {
+      setRecord((await api.post<Summary>(`/patients/${patientId}/health`, { kind: KIND[heading], title: text, detail: null, since: null })).data)
+      setDraft((d) => ({ ...d, [heading]: '' }))
+    } catch (err) {
+      setTrouble(Object.values(fieldErrors(err))[0] ?? 'That was not saved on the patient’s record. Try again.')
+    }
+  }
+  const drop = async (item: Item) => {
+    if (!(await ask({ title: `Remove “${item.title}” from this patient’s record?`, body: 'It will no longer show at their visits. For something that is over, not a mistake, mark it so in the Health summary instead.', yes: 'Remove', danger: true }))) return
+    setTrouble('')
+    try {
+      setRecord((await api.delete<Summary>(`/health-items/${item.id}`)).data)
+    } catch {
+      setTrouble('That was not removed. Try again.')
+    }
+  }
+  /** What this visit's own text says under a heading that the patient's record does not have yet. */
+  const onlyHere = (heading: string) =>
+    (known[heading] ?? '')
+      .split(/[,;]/)
+      .map((piece) => piece.trim())
+      .filter((piece) => piece && !/^(none|none known|nil|nothing significant)$/i.test(piece) && !onRecord(heading).some((item) => said(item).toLowerCase() === piece.toLowerCase() || item.title.toLowerCase() === piece.toLowerCase()))
   const write = (heading: string, text: string) => onChange(formatHeaded(headings, { ...known, [heading]: text }, rest))
   const sayings = (heading: string, list: string[]) =>
     at === heading && (
@@ -63,8 +132,71 @@ export function HistoryParts({ value, onChange, complaints }: Props) {
         )
       })}
 
-      <h4>Past history</h4>
-      <div className="past-boxes">
+      <h4>Past history{record ? ' · kept on the patient’s record' : ''}</h4>
+      {record && (
+        <>
+          <div className="past-boxes on-record">
+            {PAST.map((heading) => (
+              <div className="past-box" key={heading}>
+                <span className="field-label">{heading}</span>
+                <div className="past-items">
+                  {onRecord(heading).map((item) => (
+                    <span className="past-item" key={item.id} title={item.detail ?? undefined}>
+                      {said(item)}
+                      {canEdit && (
+                        <button type="button" className="link danger" onClick={() => void drop(item)} aria-label={`Remove ${item.title}`} title="Remove from the patient’s record">
+                          ×
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                  {/* Written at an earlier visit, before the record kept these: one press keeps it for good. */}
+                  {canEdit &&
+                    onlyHere(heading).map((piece) => (
+                      <button key={piece} type="button" className="past-item loose" onClick={() => void keep(heading, piece)} title="Written in this visit’s notes. Press to keep it on the patient’s record.">
+                        + {piece}
+                      </button>
+                    ))}
+                  {canEdit && (
+                    <input
+                      value={draft[heading] ?? ''}
+                      placeholder={onRecord(heading).length ? 'Add…' : heading === 'Personal history' ? 'Smoking, alcohol, diet' : 'None known. Add…'}
+                      onFocus={() => setAt(heading)}
+                      onChange={(e) => setDraft((d) => ({ ...d, [heading]: e.target.value }))}
+                      onKeyDown={(e) => {
+                        if (e.key !== 'Enter') return
+                        e.preventDefault()
+                        void keep(heading, draft[heading] ?? '')
+                      }}
+                      onBlur={() => (draft[heading] ?? '').trim() && void keep(heading, draft[heading] ?? '')}
+                      aria-label={`Add to ${heading.toLowerCase()}`}
+                      autoComplete="off"
+                    />
+                  )}
+                  {!canEdit && onRecord(heading).length === 0 && <span className="muted small">None recorded</span>}
+                </div>
+              </div>
+            ))}
+          </div>
+          {canEdit &&
+            PAST.map(
+              (heading) =>
+                at === heading && (
+                  <div className="chips pad-sayings" key={heading}>
+                    {USUAL[heading]
+                      .filter((saying) => !/^(none|nothing significant)$/i.test(saying) && !onRecord(heading).some((item) => item.title.toLowerCase() === saying.toLowerCase()))
+                      .map((saying) => (
+                        <button key={saying} type="button" className="chip" onMouseDown={(e) => (e.preventDefault(), void keep(heading, saying))}>
+                          {saying}
+                        </button>
+                      ))}
+                  </div>
+                ),
+            )}
+          {trouble && <p className="form-error">{trouble}</p>}
+        </>
+      )}
+      <div className="past-boxes" hidden={Boolean(record)}>
         {PAST.map((heading) => (
           <div className="past-box" key={heading}>
             <label>
@@ -74,9 +206,7 @@ export function HistoryParts({ value, onChange, complaints }: Props) {
           </div>
         ))}
       </div>
-      {PAST.map((heading) => (
-        <div key={heading}>{sayings(heading, USUAL[heading])}</div>
-      ))}
+      {!record && PAST.map((heading) => <div key={heading}>{sayings(heading, USUAL[heading])}</div>)}
       {rest.trim() !== '' && (
         <label className="field">
           <span className="field-label">Other history</span>
