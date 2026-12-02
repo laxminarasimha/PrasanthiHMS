@@ -1371,43 +1371,58 @@ h3.flush { margin-top: 0; }
 @media print { .lab-report section.new-page { break-before: page; } }
 
 .toolbar select.dept-filter { width: auto; max-width: 250px; flex: none; }
-/* ---- The printed lab report ---- */
-/* Whose report it is, in a ruled box: two columns of label and value. */
-.lab-report .lab-patient { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 28px; margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--text); border-radius: 4px; font-size: 0.88rem; }
+/* ---- The printed lab report ----
+   Redrawn 2026-12-03 (the owner: results darker, references lighter and smaller, in groups and not "like a list"; after
+   the reports of the large reference labs). The eye goes to the result: it is the darkest and heaviest thing in a row;
+   the unit and the reference interval are smaller and grey; a result outside its interval is bold with ▲ H / ▼ L, and
+   red unless the lab prints black only (.in-red). Each department is a band, each test a tinted bar with its results
+   under it, a faint rule under every row to read across. */
+.lab-report { --lab-ink: #14121a; --lab-mute: #6b6678; --lab-line: #cfcbd9; --lab-soft: #f3f1f8; --lab-red: #b3140c; color: var(--lab-ink); }
+/* Whose report it is: a tinted band with a rule over and under it, two columns of label and value. */
+.lab-report .lab-patient { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 28px; margin: 0 0 10px; padding: 8px 12px; background: var(--lab-soft); border-top: 1.5px solid var(--lab-ink); border-bottom: 1px solid var(--lab-line); font-size: 0.86rem; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .lab-report .lab-patient div { display: flex; gap: 8px; min-width: 0; }
-.lab-report .lab-patient dt { flex: none; width: 86px; color: var(--muted); }
+.lab-report .lab-patient dt { flex: none; width: 82px; color: var(--lab-mute); font-size: 0.8rem; padding-top: 1px; }
 .lab-report .lab-patient dt:not(:empty)::after { content: ':'; }
 .lab-report .lab-patient dd { margin: 0; min-width: 0; }
-.lab-report h2.lab-title { text-align: center; font-size: 1rem; text-transform: uppercase; letter-spacing: 0.08em; margin: 0 0 12px; }
-/* The department a set of tests belongs to: a band across the page. */
-.lab-report .lab-dept { margin: 16px 0 2px; padding: 5px 0; border-top: 1.5px solid var(--text); border-bottom: 1.5px solid var(--text); text-align: center; text-transform: uppercase; letter-spacing: 0.16em; font-size: 0.9rem; font-weight: 700; color: var(--text); }
+.lab-report .lab-patient div:first-child dd strong { font-size: 1rem; }
+.lab-report > header { margin-bottom: 0; }
+.lab-report > header + .lab-patient, .lab-report > header + section > .lab-patient { border-top: 0; }
+.lab-report h2.lab-title { text-align: center; font-size: 1rem; text-transform: uppercase; letter-spacing: 0.08em; margin: 0 0 10px; }
+/* The department a set of tests belongs to: a dark band across the page. */
+.lab-report .lab-dept, .lab-report .lab-values tr.lab-dept-row td { margin: 12px 0 0; padding: 4px 8px; background: var(--lab-ink); color: #fff; text-align: center; text-transform: uppercase; letter-spacing: 0.18em; font-size: 0.8rem; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .lab-report section:first-of-type .lab-dept { margin-top: 4px; }
-/* The results: one table per department, with no boxes, only a rule under the column names and under each test's name. */
-.lab-report table.lab-values { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
-.lab-report .lab-values thead th { background: none; color: var(--muted); text-align: left; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; padding: 6px 8px 4px; border: 0; border-bottom: 1px solid var(--text); }
-.lab-report .lab-values td { padding: 3px 8px; border: 0; vertical-align: top; }
-.lab-report .lab-values th:nth-child(1), .lab-report .lab-values td:nth-child(1) { width: 42%; }
-.lab-report .lab-values th:nth-child(2), .lab-report .lab-values td:nth-child(2) { width: 18%; }
-.lab-report .lab-values th:nth-child(3), .lab-report .lab-values td:nth-child(3) { width: 14%; }
-.lab-report .lab-values tr.lab-test-name td { width: auto; padding-top: 12px; padding-bottom: 3px; font-weight: 700; font-size: 0.93rem; border-bottom: 1px solid var(--border); }
-.lab-report .lab-values tr.lab-test-name small { float: right; font-weight: 400; font-size: 0.75rem; color: var(--muted); }
-.lab-report .lab-values tr.lab-test-dates td { width: auto; padding-top: 2px; font-size: 0.74rem; color: var(--muted); }
+.lab-report .lab-values tr.lab-dept-row td { width: auto; }
+/* The results: no boxes, the column names once under the band, a faint rule under each row. */
+.lab-report table.lab-values { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 0.9rem; }
+.lab-report .lab-values thead th { background: none; color: var(--lab-mute); text-align: left; font-size: 0.66rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; padding: 5px 8px 3px; border: 0; border-bottom: 1px solid var(--lab-ink); }
+.lab-report .lab-values td { padding: 2.5px 8px; border: 0; border-bottom: 1px solid #ebe8f1; vertical-align: baseline; }
+.lab-report .lab-values th:nth-child(1) { width: 38%; }
+.lab-report .lab-values th:nth-child(2) { width: 22%; }
+.lab-report .lab-values th:nth-child(3) { width: 15%; }
+/* A test: its name in a tinted bar, what it was done on at the right. */
+.lab-report .lab-values tr.lab-test-name td { width: auto; padding: 4px 8px; font-weight: 700; font-size: 0.92rem; background: var(--lab-soft); background-clip: padding-box; border-top: 7px solid transparent; border-bottom: 1px solid var(--lab-line); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.lab-report .lab-values tr.lab-test-name small { float: right; font-weight: 400; font-size: 0.72rem; color: var(--lab-mute); padding-top: 2px; }
+.lab-report .lab-values tr.lab-test-dates td { width: auto; padding-top: 2px; font-size: 0.72rem; color: var(--lab-mute); border-bottom: 0; }
 .lab-report .lab-values tr.lab-test-dates span + span::before { content: ' · '; }
-.lab-report .lab-values td.result { font-variant-numeric: tabular-nums; }
-.lab-report .lab-values td.abnormal { font-weight: 700; }
-.lab-report .lab-values .flag { display: inline-block; margin-left: 6px; padding: 0 4px; border: 1px solid currentColor; border-radius: 3px; font-size: 0.68rem; line-height: 1.35; vertical-align: 1px; }
-.lab-report .lab-values small.method { display: block; font-size: 0.72rem; font-style: italic; color: var(--muted); }
-.lab-report .lab-values tr.lab-heading td { width: auto; background: none; padding-top: 7px; font-size: 0.74rem; }
-.lab-report .lab-values td.report-text, .lab-report .lab-values td.lab-comment { width: auto; padding-top: 6px; line-height: 1.5; }
-.lab-report .lab-values td.lab-comment { font-size: 0.84rem; }
-.lab-report .lab-values tr.lab-dept-row td { width: auto; padding: 5px 8px; text-align: center; text-transform: uppercase; letter-spacing: 0.16em; font-weight: 700; border-top: 1.5px solid var(--text); border-bottom: 1.5px solid var(--text); }
-.lab-report .lab-values tbody + tbody tr.lab-dept-row td { border-top-width: 1.5px; }
-.lab-report .lab-pending, .lab-report .lab-legend, .lab-report .lab-note { margin: 10px 0 0; font-size: 0.78rem; color: var(--muted); }
+.lab-report .lab-values td.lab-what { color: #2b2833; }
+/* The result is what is read: the darkest and heaviest in its row. */
+.lab-report .lab-values td.result { font-size: 0.98rem; font-weight: 600; color: #000; font-variant-numeric: tabular-nums; }
+.lab-report .lab-values td.abnormal { font-weight: 800; }
+.lab-report .lab-values.in-red td.abnormal { color: var(--lab-red); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.lab-report .lab-values .flag { display: inline-block; margin-left: 7px; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; vertical-align: 1px; }
+/* The unit and the reference interval are there to be looked up, not read first: smaller and grey. */
+.lab-report .lab-values td.lab-unit, .lab-report .lab-values td.lab-ref { font-size: 0.76rem; color: var(--lab-mute); }
+.lab-report .lab-values small.method { display: block; font-size: 0.68rem; font-style: italic; color: var(--lab-mute); line-height: 1.2; }
+/* A heading inside a test (Differential count): small capitals, no rule of its own. */
+.lab-report .lab-values tr.lab-heading td { width: auto; background: none; padding-top: 6px; padding-bottom: 1px; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #2b2833; border-bottom: 1px solid var(--lab-line); }
+.lab-report .lab-values td.report-text, .lab-report .lab-values td.lab-comment { width: auto; padding-top: 5px; line-height: 1.45; border-bottom: 0; }
+.lab-report .lab-values td.lab-comment { font-size: 0.82rem; }
+.lab-report .lab-pending, .lab-report .lab-legend, .lab-report .lab-note { margin: 8px 0 0; font-size: 0.72rem; color: var(--lab-mute); }
 .lab-report .lab-note { text-align: center; font-style: italic; }
-.lab-report .lab-end { margin: 18px 0 0; text-align: center; text-transform: uppercase; letter-spacing: 0.3em; font-size: 0.72rem; color: var(--muted); }
+.lab-report .lab-end { margin: 12px 0 0; text-align: center; text-transform: uppercase; letter-spacing: 0.3em; font-size: 0.68rem; color: var(--lab-mute); }
 .lab-report .lab-end::before, .lab-report .lab-end::after { content: ' — '; }
-.lab-report .lab-signatures { margin-top: 40px; }
-.lab-report .lab-signatures small { color: var(--muted); }
+.lab-report .lab-signatures { margin-top: 28px; }
+.lab-report .lab-signatures small { color: var(--lab-mute); }
 @media print {
   /* A test is not split across two pages, the column names repeat at the top of each page, and the signatures stay together. */
   .lab-report .lab-values tbody.lab-test { break-inside: avoid; }

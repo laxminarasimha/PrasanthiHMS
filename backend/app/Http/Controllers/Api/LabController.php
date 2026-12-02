@@ -331,6 +331,7 @@ class LabController extends Controller
             'department_on_new_page' => ['sometimes', 'boolean'],
             'print_method' => ['sometimes', 'boolean'],
             'print_end_mark' => ['sometimes', 'boolean'],
+            'abnormal_in_red' => ['sometimes', 'boolean'],
             'print_template_version' => ['sometimes', 'boolean'],
             'print_outside_lab' => ['sometimes', 'boolean'],
             'label_width_mm' => ['sometimes', 'integer', 'between:20,120'],

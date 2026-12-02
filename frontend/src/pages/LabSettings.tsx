@@ -22,6 +22,7 @@ const LAYOUT: Toggle[] = [
   ['print_sample_date', 'Print the sample collection date', ''],
   ['print_approved_date', 'Print the approval date', ''],
   ['print_end_mark', 'Print "End of report" after the last result', ''],
+  ['abnormal_in_red', 'Print abnormal results in red', 'A result outside its reference interval is always bold, with ▲ H or ▼ L beside it. On: it is red as well. Off: bold black, for a black-and-white printer.'],
   ['print_outside_lab', 'Print where a test was done, when it was an outside lab', 'A small “Processed at …” with the outside lab’s name after the test name.'],
   ['print_template_version', 'Print the template version beside each test', 'A small “Template v2” after the test name, so a printed report says which version of its template it was made with.'],
 ]

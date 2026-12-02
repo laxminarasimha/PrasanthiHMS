@@ -34,6 +34,7 @@ class Setting extends Model
         'department_on_new_page' => false, // each section starts on a fresh page
         'print_method' => true, // the method under each parameter, where one is set
         'print_end_mark' => true, // "End of report" after the last result
+        'abnormal_in_red' => true, // a result outside its range is bold and red; off: bold black, for a black-only printer
         'print_template_version' => true, // which version of its template each test was reported on
         'print_outside_lab' => true, // "Processed at …" under a test that was done at an outside lab
         // The sticker put on a sample tube: its size, and whether the order number is also printed as a barcode.
