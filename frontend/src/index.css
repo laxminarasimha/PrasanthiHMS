@@ -2297,6 +2297,7 @@ small.soon { color: var(--warn); font-weight: 600; }
 .rx-med { min-width: 0; }
 .rx-about { display: block; margin-top: 3px; color: var(--muted); font-size: 0.8rem; line-height: 1.3; }
 .rx-about .in { color: var(--ok); font-weight: 600; }
+.rx-about.rx-qty b { color: var(--text); font-variant-numeric: tabular-nums; }
 .rx-about .out { color: var(--warn); font-weight: 600; }
 .rx-acts { display: flex; gap: 9px; align-items: center; padding-top: 7px; white-space: nowrap; }
 .rx-acts .link { font-size: 1rem; text-decoration: none; }

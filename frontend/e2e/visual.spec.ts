@@ -889,6 +889,7 @@ test.describe('the doctor’s visit pad', () => {
   for (const width of [1280, 380]) {
     test(`shows the last visit of a patient seen before, and each medicine goes on, is changed or is stopped, at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
+      await page.route('**/api/doctor/rx-quantities', (route) => route.fulfill({ json: (route.request().postDataJSON().lines as unknown[]).map(() => ({ quantity: 30, worked_out: '1 tablet 1-0-0 for 30 days = 30' })) }))
       await open(page, '/visits/12', 'Sample Venkata Ramana Murthy')
       const last = page.locator('.last-visit')
       await expect(last.locator('summary strong')).toHaveText('Last visit · 02 Nov')
@@ -898,6 +899,12 @@ test.describe('the doctor’s visit pad', () => {
       await last.getByRole('group', { name: 'Amlodipine 5mg Tablet today' }).getByRole('button', { name: 'Continue' }).click()
       await expect(page.getByLabel('Medicine 1', { exact: true })).toHaveValue('Amlodipine 5mg Tablet')
       await expect(page.getByLabel('Duration of medicine 1')).toHaveValue('30 days')
+      // The line says what it comes to, by the pharmacy counter's own rule.
+      await expect(page.locator('.rx-qty')).toContainText('Comes to 30')
+      // A test done outside has a box for when it is wanted by; the two are one line of the text.
+      await page.getByLabel('Other test 1', { exact: true }).fill('2D echo')
+      await page.getByLabel('By when of other test 1').fill('next visit')
+      await expect(page.getByLabel('Other test 2', { exact: true })).toHaveValue('')
       // Stop keeps it off the list and says so in the advice, for the patient to read.
       await last.getByRole('group', { name: 'Pantoprazole 40mg Tablet today' }).getByRole('button', { name: 'Stop' }).click()
       await expect(page.getByLabel('Advice 1', { exact: true })).toHaveValue('Stop Pantoprazole 40mg Tablet')

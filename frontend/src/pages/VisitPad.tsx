@@ -859,7 +859,7 @@ export function VisitPad() {
           )}
           <div className="field">
             <span className="field-label">Other tests advised (done outside)</span>
-            <LineRows label="Other test" placeholder="A test done outside" value={form.tests_advised} onChange={set('tests_advised')} invalid={Boolean(errors.tests_advised)} />
+            <LineRows label="Other test" placeholder="A test done outside" second={{ label: 'By when', placeholder: 'By when', between: ' — by ' }} value={form.tests_advised} onChange={set('tests_advised')} invalid={Boolean(errors.tests_advised)} />
             {errors.tests_advised && <span className="field-error">{errors.tests_advised}</span>}
           </div>
 
@@ -945,7 +945,7 @@ export function VisitPad() {
               )}
             </div>
           )}
-          <MedicineRows rows={medicines} onChange={setMedicines} names={suggestions} defaults={library?.medicine_defaults} frequencies={library?.rx_settings.frequencies} timings={library?.rx_settings.timings} invalid={(i) => Boolean(errors[`medicines.${i}.medicine`])} />
+          <MedicineRows quantities rows={medicines} onChange={setMedicines} names={suggestions} defaults={library?.medicine_defaults} frequencies={library?.rx_settings.frequencies} timings={library?.rx_settings.timings} invalid={(i) => Boolean(errors[`medicines.${i}.medicine`])} />
           {warnings.length > 0 && (
             <div className="rx-warnings" role="alert">
               {warnings.map((w, i) => (

@@ -361,6 +361,7 @@ Route::middleware(['auth:sanctum', 'actor:staff', 'limits', 'activity', 'money']
     Route::put('/appointments/{appointment}/consultation', [ConsultationController::class, 'save']);
     Route::post('/appointments/{appointment}/consultation/amendments', [ConsultationController::class, 'amend']);
     Route::post('/patients/{patient}/prescription-check', [ConsultationController::class, 'checkPrescription']);
+    Route::post('/doctor/rx-quantities', [ConsultationController::class, 'rxQuantities']);
     Route::get('/patients/{patient}/audit-log', [AuditController::class, 'forPatient']);
     Route::get('/patients/{patient}/consultations', [ConsultationController::class, 'history']);
     Route::get('/medicines/suggest', [ConsultationController::class, 'suggestMedicines']);
