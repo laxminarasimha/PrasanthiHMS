@@ -2045,9 +2045,20 @@ td strong { font-weight: 650; }
 .pad-table-head, .pad-table-row { display: grid; grid-template-columns: 26px minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1fr) 22px; grid-gap: 6px; align-items: center; }
 .pad-table-head { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .pad-table-row input { width: 100%; min-width: 0; }
-.pad-table-row:last-child .pad-line-no { opacity: 0.45; }
+.pad-table-group { display: grid; grid-gap: 4px; }
+/* What can be pressed for the box the cursor is in, under its row. */
+.pad-quick { margin: 0 0 4px 32px; }
+.complaint-list { display: grid; grid-gap: 3px; margin-bottom: 4px; padding: 8px 10px 6px 0; border-radius: 10px; background: var(--surface-2); }
+.complaint-list .pad-quick { margin-bottom: 0; }
+.complaint-list.narrow { display: none; }
+.complaint-list .of-system { padding-top: 6px; border-top: 1px dashed var(--border); }
+.complaint-list .muted { min-width: 108px; font-weight: 600; font-size: 0.78rem; }
+/* The next visit, pressed as "after a week": the day it comes to is written in the date beside it. */
+.next-quick { margin: 6px 0 0; }
+.pad-read .pad-quick, .pad-read .complaint-list, .pad-read .next-quick { display: none; }
+.pad-table-group:last-child .pad-line-no { opacity: 0.45; }
 .pad-table-row .link:disabled, .inv-row .link:disabled { visibility: hidden; }
-.pad-read .pad-table-row:last-child:not(:nth-child(2)) { display: none; }
+.pad-read .pad-table-group:last-child:not(:nth-child(2)) { display: none; }
 /* A diagnosis a row, its ICD-10 code beside it once one is chosen from the list offered while it is typed. */
 .dx-rows { display: grid; grid-gap: 6px; }
 .dx-row { position: relative; display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; grid-gap: 6px; align-items: center; }
@@ -2079,7 +2090,11 @@ td strong { font-weight: 650; }
 .pad-read .system-add, .pad-read .pad-sayings { display: none; }
 @media screen and (max-width: 700px) {
   .pad-table-head { display: none; }
-  .pad-table-row { grid-template-columns: 22px repeat(3, minmax(0, 1fr)) 22px; padding-bottom: 6px; border-bottom: 1px dashed var(--border); }
+  .pad-table-row { grid-template-columns: 22px repeat(3, minmax(0, 1fr)) 22px; }
+  .pad-table-group { padding-bottom: 6px; border-bottom: 1px dashed var(--border); }
+  .pad-quick { margin-left: 0; }
+  .complaint-list.wide { display: none; }
+  .complaint-list.narrow { display: grid; padding: 8px; }
   .pad-table-row > input:first-of-type { grid-column: 2 / span 3; }
   .pad-table-row > input:nth-of-type(2) { grid-column: 2; }
   .pad-table-row > input:not(:first-of-type) { padding-left: 8px; padding-right: 6px; }

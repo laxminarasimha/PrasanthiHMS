@@ -151,7 +151,7 @@ const briefOf = (patientId: number) =>
       }
 
 // A visit open in the doctor's pad: nothing written yet today, and one earlier visit to bring things over from.
-const lastVisit = {
+export const lastVisit = {
   id: 71, weight_kg: 68, height_cm: 162, bp_systolic: 138, bp_diastolic: 86, pulse: 78, temperature_f: 98.4, spo2: 98, resp_rate: 16,
   quick_notes: null, complaints: 'Giddiness on getting up, for one week', history: 'Hypertension for six years', past_medication: 'Amlodipine 5 mg once a day',
   general_exam: { pallor: 'absent', edema: 'absent' }, general_exam_notes: null, findings: 'CVS: S1 S2 heard. RS: clear.', diagnosis: 'Essential hypertension',
@@ -162,7 +162,7 @@ const lastVisit = {
     { id: 82, medicine: 'Pantoprazole 40mg Tablet', dose: '1 tablet', frequency: '1-0-0', timing: 'Before food', duration: '10 days', quantity: 10, instructions: null },
   ],
 }
-const padVisit = {
+export const padVisit = {
   appointment: { id: 12, scheduled_at: `${TODAY} 10:15`, status: 'arrived', notes: null, booked_via: null },
   patient: { ...people[1], allergies: null, blood_group: null }, doctor: { ...doctors[0], department: 'General Medicine', signature_text: null },
   service: { id: 1, name: 'Consultation' }, consultation: null, locked: false,
