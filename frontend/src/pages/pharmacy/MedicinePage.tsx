@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { PageBar } from '../../components/PageBar'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../../api'
 import { useAuth } from '../../auth'
@@ -59,7 +60,7 @@ export function MedicinePage() {
       {page && m && (
         <>
           <section className="card">
-            <div className="toolbar">
+            <PageBar>
               <h1>
                 {m.name} {!m.is_active && <span className="pill off">Not sold now</span>} {m.is_scheduled && <span className="pill status-arrived">Scheduled</span>}
               </h1>
@@ -77,7 +78,7 @@ export function MedicinePage() {
               >
                 {user?.can_run_pharmacy ? 'Edit' : 'All details'}
               </button>
-            </div>
+            </PageBar>
             {notice && <p className="notice">{notice}</p>}
             {editing && (
               <MedicineForm

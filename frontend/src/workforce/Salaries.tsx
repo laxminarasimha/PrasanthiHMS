@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { PageBar } from '../components/PageBar'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { SelectField, TextField } from '../components/Field'
 import { useChoiceInAddress } from '../rangeInAddress'
@@ -26,7 +27,7 @@ export function WorkforceSalaries() {
     <>
       <WorkforceTabs />
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <h1>Salaries</h1>
           <div className="tabs flush" role="group" aria-label="What to show">
             <button className={view === 'salaries' ? 'active' : ''} onClick={() => setView('salaries')}>
@@ -36,7 +37,7 @@ export function WorkforceSalaries() {
               Parts of a salary
             </button>
           </div>
-        </div>
+        </PageBar>
         {failed && <div className="form-error">{failed}</div>}
         {view === 'salaries' ? <SalaryList parts={parts} onOpenParts={() => setView('parts')} /> : <PartList parts={parts} onChanged={setParts} />}
       </section>

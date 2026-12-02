@@ -1,4 +1,5 @@
 import { FrontDeskTabs } from '../components/FrontDeskTabs'
+import { PageBar } from '../components/PageBar'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api'
@@ -31,12 +32,12 @@ export function PastRecords() {
     <FrontDeskTabs />
     <div className="stack">
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <div className="grow">
             <h1>Old paper records</h1>
             <span className="muted">Papers patients bring from before: scanned, read into a draft, checked by a person, then filed in their record.</span>
           </div>
-        </div>
+        </PageBar>
         <div className="scan-for">
           <span className="field-label">To scan papers in, find the patient:</span>
           <PatientPicker patient={null} onChange={(p) => p && navigate(`/patients/${p.id}#old-papers`)} />

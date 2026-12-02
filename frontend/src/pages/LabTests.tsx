@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { PageBar } from '../components/PageBar'
 import { standardNote } from '../labInterpretations'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { useAuth } from '../auth'
@@ -167,7 +168,7 @@ export function LabTests() {
     <LabTabs />
     <div className="split">
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <h1>Report templates</h1>
           <input className="search" type="search" placeholder="Filter tests" value={filter} onChange={(e) => setFilter(e.target.value)} />
           <select className="dept-filter" value={showing} onChange={(e) => setShowing(e.target.value)} aria-label="Department">
@@ -206,7 +207,7 @@ export function LabTests() {
               </button>
             </>
           )}
-        </div>
+        </PageBar>
 
         {notice && <p className="notice">{notice}</p>}
 

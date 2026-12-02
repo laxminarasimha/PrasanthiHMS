@@ -1,4 +1,5 @@
 import { MoneyByMode } from '../../components/MoneyByMode'
+import { PageBar } from '../../components/PageBar'
 import { BillDiscountBox } from '../../components/BillDiscountBox'
 import { discountRupees, type BillDiscount } from '../../components/billDiscount'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
@@ -237,11 +238,11 @@ export function PharmacyBills() {
       <PharmacyTabs />
       <div className="split">
         <section className="card">
-          <div className="toolbar">
+          <PageBar>
             <h1>Pharmacy bills</h1>
             {!searching && <DateRange from={from} to={to} onChange={setRange} />}
             <input className="search" type="search" placeholder="Bill no., customer or phone" title="Finds bills on every date." value={query} onChange={(e) => setQuery(e.target.value)} />
-          </div>
+          </PageBar>
           <div className="tiles small">
             <div className="tile"><span>Bills</span><strong>{live.length}</strong></div>
             <div className="tile" title="After medicines taken back"><span>Billed</span><strong>{rupees(Math.round(billed * 100) / 100)}</strong></div>

@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
+import { PageBar } from '../../components/PageBar'
 import { api, fieldErrors, type FieldErrors } from '../../api'
 import { useAuth } from '../../auth'
 import { TextField } from '../../components/Field'
@@ -86,12 +87,12 @@ export function IpdNursingTimes() {
 
   return (
     <form className="card" onSubmit={save} noValidate>
-      <div className="toolbar">
+      <PageBar>
         <div className="grow">
           <h1>Nursing times</h1>
           <span className="muted">When the nurses hand over, and how often the vitals and the fall-risk score fall due. To do and the Ward view remind the ward by these.</span>
         </div>
-      </div>
+      </PageBar>
       {notice && <p className="notice">{notice}</p>}
 
       <div className="field">

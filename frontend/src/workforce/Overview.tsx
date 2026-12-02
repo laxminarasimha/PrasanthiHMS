@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { PageBar } from '../components/PageBar'
 import { Link } from 'react-router-dom'
 import { api } from '../api'
 import { clock, longDate, today } from '../format'
@@ -83,7 +84,7 @@ export function WorkforceOverview() {
     <>
       <WorkforceTabs />
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <h1>Staff today</h1>
           <input type="date" className="date" value={date} max={today()} onChange={(e) => setDate(e.target.value || today())} aria-label="Day" />
           {date !== today() && (
@@ -91,7 +92,7 @@ export function WorkforceOverview() {
               Today
             </button>
           )}
-        </div>
+        </PageBar>
         {error && <div className="form-error">{error}</div>}
         {!shown && !error && <p className="loading">Loading the day…</p>}
         {shown && (

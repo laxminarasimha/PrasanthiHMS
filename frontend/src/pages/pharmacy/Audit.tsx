@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { PageBar } from '../../components/PageBar'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, fieldErrors } from '../../api'
 import { useAuth } from '../../auth'
@@ -66,12 +67,12 @@ export function PharmacyAudit() {
     <>
       <PharmacyTabs />
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <div className="grow">
             <h1>Stock audit</h1>
             <span className="muted">Count the shelf against the records, approve the differences, and see where stock went.</span>
           </div>
-        </div>
+        </PageBar>
         <div className="tabs sub">
           {auditor && (
             <button className={tab === 'overview' ? 'active' : ''} onClick={() => go('overview')}>

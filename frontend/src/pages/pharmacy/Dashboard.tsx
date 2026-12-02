@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { PageBar } from '../../components/PageBar'
 import { useRangeInAddress } from '../../rangeInAddress'
 import { api } from '../../api'
 import { DateRange } from '../../components/DateRange'
@@ -22,10 +23,10 @@ export function PharmacyDashboard() {
     <>
       <PharmacyTabs />
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <h1>Pharmacy dashboard</h1>
           <DateRange from={from} to={to} onChange={setRange} />
-        </div>
+        </PageBar>
         {data && stats && (
           <>
             <div className="tiles">

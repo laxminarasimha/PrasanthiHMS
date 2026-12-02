@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { PageBar } from '../components/PageBar'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import { DoctorTabs } from '../components/DoctorTabs'
@@ -120,12 +121,12 @@ export function DoctorResults() {
     <>
       <DoctorTabs />
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <h1>Lab results</h1>
           <span className="muted">
             <strong className="loads">{waiting.length}</strong> ready to see
           </span>
-        </div>
+        </PageBar>
         <p className="muted">
           {others
             ? 'Reports that are ready and that the doctor has not looked at yet, for every doctor.'

@@ -1,4 +1,5 @@
 import { Popup } from '../components/Popup'
+import { PageBar } from '../components/PageBar'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { TextField } from '../components/Field'
@@ -102,7 +103,7 @@ export function MyRecord() {
       {shown?.employee && (
         <div className="split">
           <section className="card">
-            <div className="toolbar">
+            <PageBar>
               <div className="grow">
                 <h1>{shown.employee.name}</h1>
                 <span className="muted">
@@ -115,7 +116,7 @@ export function MyRecord() {
               <button className="btn primary" onClick={() => setPanel('leave')}>
                 Ask for leave
               </button>
-            </div>
+            </PageBar>
             {notice && <p className="notice">{notice}</p>}
 
             {month === thisMonth() && todays && (

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { PageBar } from '../components/PageBar'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { useAuth } from '../auth'
 import { DoctorTabs } from '../components/DoctorTabs'
@@ -165,7 +166,7 @@ export function MedicalReps() {
       {isDoctor ? <DoctorTabs /> : canLog ? <FrontDeskTabs /> : user?.can_view_pharmacy ? <PharmacyTabs /> : <DoctorTabs />}
       <div className="split">
         <section className="card">
-          <div className="toolbar">
+          <PageBar>
             <h1>Medical representatives</h1>
             {tab === 'visits' && <input type="date" className="date" value={date} max={today()} onChange={(e) => setDate(e.target.value || today())} aria-label="Day" />}
             {tab === 'visits' && date !== today() && (
@@ -185,7 +186,7 @@ export function MedicalReps() {
                 + New representative
               </button>
             )}
-          </div>
+          </PageBar>
 
           <div className="tabs">
             {seesVisits && (

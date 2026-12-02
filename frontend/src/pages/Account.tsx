@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { PageBar } from '../components/PageBar'
 import { api, fieldErrors } from '../api'
 import { useAuth } from '../auth'
 import { SecretForm } from '../components/SecretForm'
@@ -67,9 +68,9 @@ export function Account() {
 
   return (
     <section className="card narrow">
-      <div className="toolbar">
+      <PageBar>
         <h1>My account</h1>
-      </div>
+      </PageBar>
       <p>
         <strong>{user?.name}</strong>
         <br />

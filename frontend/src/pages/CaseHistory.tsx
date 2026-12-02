@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { PageBar } from '../components/PageBar'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api'
 import { useAuth } from '../auth'
@@ -204,7 +205,7 @@ export function CaseHistory() {
   return (
     <div className="stack">
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <Link className="btn ghost" to={`/patients/${p.id}`}>
             ← Patient
           </Link>
@@ -221,7 +222,7 @@ export function CaseHistory() {
               Start a visit
             </button>
           )}
-        </div>
+        </PageBar>
         {error && <p className="form-error">{error}</p>}
         <div className="tabs flush gap-top">
           <button className={tab === 'summary' ? 'active' : ''} onClick={() => setTab('summary')}>

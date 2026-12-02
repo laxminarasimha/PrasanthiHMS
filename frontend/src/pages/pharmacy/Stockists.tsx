@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { PageBar } from '../../components/PageBar'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, fieldErrors } from '../../api'
 import { useAuth } from '../../auth'
@@ -27,7 +28,7 @@ export function PharmacyStockists() {
     <>
       <PharmacyTabs />
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <h1>Stockists</h1>
           <input className="search" type="search" placeholder="Filter by name, phone or GSTIN" value={query} onChange={(e) => setQuery(e.target.value)} />
           <span className="muted">
@@ -36,7 +37,7 @@ export function PharmacyStockists() {
           <Link className="btn ghost" to="/pharmacy/medicines">
             Add or edit stockists
           </Link>
-        </div>
+        </PageBar>
         <p className="muted small">Choose a stockist to see every bill from them on one page.</p>
         <div className="table-wrap">
           <table>
@@ -312,7 +313,7 @@ export function PharmacyStockist() {
     <>
       <PharmacyTabs />
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <div className="grow">
             <Link className="link small" to="/pharmacy/stockists">
               ← All stockists
@@ -337,7 +338,7 @@ export function PharmacyStockist() {
           <button className="btn ghost" onClick={exportCsv} disabled={rows.length === 0}>
             Export
           </button>
-        </div>
+        </PageBar>
 
         {notice && <p className="notice">{notice}</p>}
         <div className="tiles">

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { PageBar } from '../components/PageBar'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { api } from '../api'
@@ -129,7 +130,7 @@ export function Reports() {
     <>
     {tabs}
     <section className="card">
-      <div className="toolbar">
+      <PageBar>
         <h1>Organisation report</h1>
         <input type="date" className="date" value={from} max={to} onChange={(e) => setRange(e.target.value || today(), to)} aria-label="From" />
         <span className="muted">to</span>
@@ -150,7 +151,7 @@ export function Reports() {
         <button className="btn ghost no-print" onClick={() => window.print()}>
           Print
         </button>
-      </div>
+      </PageBar>
 
       {from > to && <p className="form-error">The "from" date is after the "to" date.</p>}
       {error && <p className="form-error">{error}</p>}

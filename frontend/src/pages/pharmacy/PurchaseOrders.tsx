@@ -1,4 +1,5 @@
 import { MedicineChoose } from '../../components/MedicineChoose'
+import { PageBar } from '../../components/PageBar'
 import { NewMedicine } from '../../components/NewMedicine'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -141,7 +142,7 @@ export function PharmacyPurchaseOrders() {
       <PharmacyTabs />
       {adding ? (
         <form className="card" onSubmit={save}>
-          <div className="toolbar">
+          <PageBar>
             <h1 className="grow">Create purchase order</h1>
             <button type="button" className="btn ghost" onClick={fillLowStock}>
               Fill with low-stock medicines
@@ -149,7 +150,7 @@ export function PharmacyPurchaseOrders() {
             <button type="button" className="btn ghost" onClick={() => setAdding(false)}>
               Cancel
             </button>
-          </div>
+          </PageBar>
           <div className="grid four">
             <label className="field">
               <span className="field-label">Stockist *</span>
@@ -203,14 +204,14 @@ export function PharmacyPurchaseOrders() {
       ) : (
         <div className="split">
           <section className="card no-print">
-            <div className="toolbar">
+            <PageBar>
               <h1 className="grow">Purchase orders</h1>
               {canEdit && (
                 <button className="btn primary" onClick={start}>
                   + Create order
                 </button>
               )}
-            </div>
+            </PageBar>
             {notice && <p className="notice">{notice}</p>}
             <div className="table-wrap">
               <table>

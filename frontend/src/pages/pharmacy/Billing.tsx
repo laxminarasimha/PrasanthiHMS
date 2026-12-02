@@ -1,4 +1,5 @@
 import { BillDiscountBox } from '../../components/BillDiscountBox'
+import { PageBar } from '../../components/PageBar'
 import { discountRupees, noDiscount, type BillDiscount } from '../../components/billDiscount'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -552,7 +553,7 @@ export function PharmacyBilling() {
       <PharmacyTabs />
       <form className="split" onSubmit={save} noValidate>
         <section className="card">
-          <div className="toolbar">
+          <PageBar>
             <h1>Pharmacy billing</h1>
             <div className="tabs flush">
               <button
@@ -593,7 +594,7 @@ export function PharmacyBilling() {
                 )}
               </button>
             </div>
-          </div>
+          </PageBar>
 
           {done && (
             <p className="notice">

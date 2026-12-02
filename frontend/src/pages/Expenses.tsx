@@ -1,4 +1,5 @@
 import { FrontDeskTabs } from '../components/FrontDeskTabs'
+import { PageBar } from '../components/PageBar'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { api, fieldErrors, type FieldErrors } from '../api'
@@ -171,7 +172,7 @@ export function Expenses() {
     <FrontDeskTabs />
     <div className="split">
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <h1>Expenses</h1>
           {(show === 'all' || show === 'summary') && <DateRange from={from} to={to} onChange={setRange} />}
           {show !== 'summary' && show !== 'setup' && <input className="search" type="search" placeholder="Find by who was paid, bill, details or number" value={query} onChange={(e) => setQuery(e.target.value)} />}
@@ -184,7 +185,7 @@ export function Expenses() {
           <button className="btn primary" onClick={() => open(blank(data?.today ?? today()))}>
             + Add expense
           </button>
-        </div>
+        </PageBar>
         <div className="tabs flush wf-expense-tabs" role="group" aria-label="What to show">
           {tab('all', 'Paid and entered')}
           {tab('waiting', 'Waiting for approval', data?.counts.waiting)}

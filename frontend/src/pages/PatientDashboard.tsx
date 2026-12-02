@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
+import { PageBar } from '../components/PageBar'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { api } from '../api'
 import { useAuth } from '../auth'
@@ -120,7 +121,7 @@ export function PatientDashboard() {
   return (
     <div className="stack">
       <section className="card">
-        <div className="toolbar">
+        <PageBar>
           <Link className="btn ghost" to="/patients">
             ← Patients
           </Link>
@@ -151,7 +152,7 @@ export function PatientDashboard() {
               Case history and test trends
             </Link>
           )}
-        </div>
+        </PageBar>
         {notice && <p className="notice">{notice}</p>}
         {desk && (
           <DeskForPatient
