@@ -1250,6 +1250,8 @@ export type DoctorLibrary = {
   doctor_id: number
   /** The doctor's own lists for the visit pad. */
   pad_lists?: PadLists
+  /** What the hospital has changed in the pad's complaint list (Setup → Complaint list). */
+  hospital_complaints?: { complaints: OwnComplaint[]; hidden: string[] }
   // The server sends an empty list instead of an object when nothing is remembered yet.
   phrases: Partial<Record<PhraseKind, RememberedPhrase[]>> | []
   rx_groups: RxGroup[]

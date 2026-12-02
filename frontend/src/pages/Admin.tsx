@@ -11,16 +11,18 @@ import { PAYMENT_MODES, clock, longDate } from '../format'
 import { AdminList } from './AdminLists'
 import { usePartLoading } from '../loading'
 import { FormDesigner } from './FormDesigner'
+import { ComplaintListSetup } from './ComplaintListSetup'
 import { ConsentWordingSetup } from './ConsentWordingSetup'
 import { leaveThen } from '../unsaved'
 import type { BillingPreferences, Clinic, PatientMerge, ReferralDoctor } from '../types'
 import { ask } from '../questions'
 import { useKeptInAddress } from '../rangeInAddress'
 
-type Tab = 'clinic' | 'billing' | 'forms' | 'wording' | 'department' | 'payer' | 'vendor' | 'by' | 'to' | 'merge' | 'reading' | 'backups'
+type Tab = 'clinic' | 'billing' | 'forms' | 'wording' | 'complaints' | 'department' | 'payer' | 'vendor' | 'by' | 'to' | 'merge' | 'reading' | 'backups'
 /** The parts of setup in the groups they are listed under, down the left of the page (a choice box on a phone). */
 const GROUPS: [string, [Tab, string][]][] = [
   ['The hospital', [['clinic', 'Clinic details'], ['billing', 'Billing preferences'], ['department', 'Departments']]],
+  ['Doctor’s visit pad', [['complaints', 'Complaint list']]],
   ['Papers and forms', [['forms', 'Forms'], ['wording', 'Consent wording'], ['reading', 'Reading scanned papers']]],
   ['People and payers', [['by', 'Doctors who refer to us'], ['to', 'Doctors we refer to'], ['payer', 'Insurers and payers'], ['vendor', 'Vendors']]],
   ['Records', [['merge', 'Merge patients'], ['backups', 'Backups']]],
@@ -955,6 +957,7 @@ export function Admin() {
         {tab === 'billing' && <BillingPrefs />}
         {tab === 'forms' && <FormDesigner />}
         {tab === 'wording' && <ConsentWordingSetup />}
+        {tab === 'complaints' && <ComplaintListSetup />}
         {(tab === 'department' || tab === 'payer' || tab === 'vendor') && <AdminList key={tab} kind={tab} />}
         {(tab === 'by' || tab === 'to') && <ReferralDoctors key={tab} direction={tab} />}
         {tab === 'merge' && <MergePatients />}

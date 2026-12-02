@@ -56,7 +56,7 @@ const WAYS: Record<string, Way> = {
 export type Listed = { name: string; system: string; way: keyof typeof WAYS; words?: RegExp }
 
 /** The complaints offered while one is typed, by system. `words` matches the same complaint typed in other words. */
-export const COMPLAINTS: Listed[] = [
+const BUILT_IN: Listed[] = [
   { name: 'Fever', system: 'General', way: 'fever', words: /fever|pyrexia|temperature/i },
   { name: 'Weakness', system: 'General', way: 'weakness', words: /weakness$|^weak\b|generali[sz]ed weakness/i },
   { name: 'Tiredness', system: 'General', way: 'weakness', words: /tired|fatigue|lethargy/i },
@@ -117,19 +117,59 @@ export const COMPLAINTS: Listed[] = [
   { name: 'White discharge', system: 'Women', way: 'discharge', words: /white discharge|vaginal discharge|leucorrh/i },
 ]
 
+/** What the hospital has changed in the list: complaints added or reworded, and built-in ones taken off. */
+export type HospitalComplaints = { complaints: OwnComplaint[]; hidden: string[] }
+const NONE: HospitalComplaints = { complaints: [], hidden: [] }
+let hospital: HospitalComplaints = NONE
+const low = (name: string) => name.trim().toLowerCase()
+
 /**
- * How the history of a complaint is taken: by its name in the list, else by its words (a more particular complaint
- * before a wider one: "chest pain" before any other pain), else the general questions.
+ * Tells the list what the hospital has changed (Setup → Complaint list). Called when the pad's library arrives, before
+ * the pad is drawn with it; an answer without the list (a server a release behind) leaves the built-in list as it is.
+ */
+export function setHospitalComplaints(list: HospitalComplaints | null | undefined) {
+  hospital = list && Array.isArray(list.complaints) && Array.isArray(list.hidden) ? list : NONE
+}
+
+/** How a built-in way of taking a history reads, for the setup screen. */
+export const builtInWay = (name: string): Way | null => {
+  const listed = BUILT_IN.find((c) => low(c.name) === low(name))
+  return listed ? WAYS[listed.way] : null
+}
+/** The list as built in, before the hospital's changes: for the setup screen. */
+export const builtInComplaints = (): { name: string; system: string }[] => BUILT_IN.map(({ name, system }) => ({ name, system }))
+
+/** The hospital's list: the built-in complaints it has not taken off (under the system it has moved them to), then those it added. */
+function hospitalList(): { name: string; system: string }[] {
+  const off = new Set(hospital.hidden.map(low))
+  const changed = new Map(hospital.complaints.map((c) => [low(c.name), c] as [string, OwnComplaint]))
+  const builtIn = new Set(BUILT_IN.map((c) => low(c.name)))
+  return [
+    ...BUILT_IN.filter((c) => !off.has(low(c.name))).map((c) => ({ name: c.name, system: changed.get(low(c.name))?.system || c.system })),
+    ...hospital.complaints.filter((c) => !builtIn.has(low(c.name)) && !off.has(low(c.name))).map((c) => ({ name: c.name, system: c.system || 'Other' })),
+  ]
+}
+
+/**
+ * How the history of a complaint is taken: the doctor's own way first, then the hospital's, then the built-in one by
+ * its name in the list, else by its words (a more particular complaint before a wider one: "chest pain" before any
+ * other pain), else the general questions. A question or the answers left empty fall back to the next.
  */
 export function promptFor(complaint: string, own: OwnComplaint[] = []): Way {
-  const said = complaint.trim().toLowerCase()
-  // The doctor's own way with this complaint comes first: their question, their answers.
-  const mine = own.find((c) => c.name.trim().toLowerCase() === said)
+  const said = low(complaint)
+  const mine = own.find((c) => low(c.name) === said)
   if (mine) {
     const usual = promptFor(complaint)
     return { ask: mine.ask || usual.ask, say: mine.say.length ? mine.say : usual.say }
   }
-  const listed = COMPLAINTS.find((c) => c.name.toLowerCase() === said) ?? COMPLAINTS.find((c) => c.words?.test(complaint))
+  const ours = hospital.complaints.find((c) => low(c.name) === said)
+  const usual = builtInPrompt(complaint)
+  return ours ? { ask: ours.ask || usual.ask, say: ours.say.length ? ours.say : usual.say } : usual
+}
+
+function builtInPrompt(complaint: string): Way {
+  const said = low(complaint)
+  const listed = BUILT_IN.find((c) => low(c.name) === said) ?? BUILT_IN.find((c) => c.words?.test(complaint))
   if (listed) return WAYS[listed.way]
   // A pain somewhere not listed: where, what kind, what makes it worse and better.
   if (/pain|ache/i.test(complaint)) return { ask: 'Where? What kind? Does it go anywhere? What brings it on? What relieves it?', say: ['dull', 'sharp', 'burning', 'throbbing', 'radiates', 'does not radiate', 'after injury', 'worse on movement', 'worse on exertion', 'relieved by rest', 'relieved by medicine'] }
@@ -138,8 +178,9 @@ export function promptFor(complaint: string, own: OwnComplaint[] = []): Way {
 
 /** The hospital's list with a doctor's own complaints added, each under its system; one of the hospital's is not repeated. */
 export function complaintsWith(own: OwnComplaint[] = []): { name: string; system: string }[] {
-  const listed = new Set(COMPLAINTS.map((c) => c.name.toLowerCase()))
-  return [...COMPLAINTS, ...own.filter((c) => !listed.has(c.name.trim().toLowerCase())).map((c) => ({ name: c.name, system: c.system || 'My complaints' }))]
+  const ours = hospitalList()
+  const listed = new Set(ours.map((c) => low(c.name)))
+  return [...ours, ...own.filter((c) => !listed.has(low(c.name))).map((c) => ({ name: c.name, system: c.system || 'My complaints' }))]
 }
 /** The system a complaint is under: the hospital's for one in its list, else the doctor's own. */
-export const systemOf = (complaint: string, own: OwnComplaint[] = []) => complaintsWith(own).find((c) => c.name.toLowerCase() === complaint.trim().toLowerCase())?.system ?? 'My complaints'
+export const systemOf = (complaint: string, own: OwnComplaint[] = []) => complaintsWith(own).find((c) => low(c.name) === low(complaint))?.system ?? 'My complaints'

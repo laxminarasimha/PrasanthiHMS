@@ -54,6 +54,38 @@ class DoctorPadExtrasTest extends TestCase
         $this->putJson('/api/doctor/pad-lists', ['complaints' => [], 'diagnosis_sets' => []])->assertForbidden();
     }
 
+    public function test_the_hospital_changes_the_pads_complaint_list_and_every_doctor_gets_it(): void
+    {
+        Sanctum::actingAs(User::factory()->create(['role' => 'doctor']));
+        $this->getJson('/api/doctor/library')->assertOk()->assertJsonPath('hospital_complaints', ['complaints' => [], 'hidden' => []]);
+        // Only someone who manages setup changes the hospital's list.
+        Sanctum::actingAs(User::factory()->create(['role' => 'frontdesk']));
+        $this->putJson('/api/complaint-list', ['complaints' => [], 'hidden' => []])->assertForbidden();
+
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+        $sent = [
+            'complaints' => [
+                ['name' => 'Heel pain', 'system' => 'Bones and joints', 'ask' => ' Morning or evening? ', 'say' => ['worse in the morning', 'worse in the morning', ' after long standing ']],
+                ['name' => 'heel pain', 'system' => 'Bones and joints', 'ask' => null, 'say' => ['first steps']],
+                ['name' => 'Fever', 'system' => 'General', 'ask' => 'How many days?', 'say' => []],
+                ['name' => 'Snake bite', 'system' => 'General', 'ask' => null, 'say' => []],
+            ],
+            'hidden' => ['Snake bite', 'Hiccups', 'hiccups '],
+        ];
+        $kept = $this->putJson('/api/complaint-list', $sent)->assertOk()->json();
+        // Named twice, kept once (the later); one both changed and taken off is taken off.
+        $this->assertSame([
+            ['name' => 'heel pain', 'system' => 'Bones and joints', 'ask' => null, 'say' => ['first steps']],
+            ['name' => 'Fever', 'system' => 'General', 'ask' => 'How many days?', 'say' => []],
+        ], $kept['complaints']);
+        $this->assertSame(['Snake bite', 'Hiccups'], $kept['hidden']);
+        $this->putJson('/api/complaint-list', ['complaints' => [['name' => 'x', 'system' => '', 'say' => []]], 'hidden' => []])->assertStatus(422);
+
+        Sanctum::actingAs(User::factory()->create(['role' => 'doctor']));
+        $this->getJson('/api/doctor/library')->assertJsonPath('hospital_complaints.complaints.1.ask', 'How many days?')->assertJsonPath('hospital_complaints.hidden.1', 'Hiccups');
+        $this->getJson('/api/complaint-list')->assertOk()->assertJsonCount(2, 'complaints');
+    }
+
     public function test_the_pad_is_told_what_each_line_of_a_prescription_comes_to(): void
     {
         Sanctum::actingAs(User::factory()->create(['role' => 'doctor']));

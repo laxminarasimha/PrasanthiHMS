@@ -10,6 +10,7 @@ use App\Models\PrescriptionTemplate;
 use App\Models\RememberedPhrase;
 use App\Models\RxGroup;
 use App\Models\User;
+use App\Support\ComplaintList;
 use App\Models\Patient;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -86,6 +87,8 @@ class DoctorLibraryController extends Controller
             'pad_sections' => self::PAD_SECTIONS,
             'pad_section_order' => self::padOrder(User::find($doctorId)?->pad_section_order),
             'pad_lists' => self::padLists(User::find($doctorId)?->pad_lists),
+            // The hospital's changes to the pad's complaint list; the doctor's own lists come on top of them.
+            'hospital_complaints' => ComplaintList::get(),
         ]);
     }
 

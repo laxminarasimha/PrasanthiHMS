@@ -22,6 +22,7 @@ import { ComplaintRows } from '../components/pad/ComplaintRows'
 import { LineRows } from '../components/LineRows'
 import { EarlierDays, LabOfDay, PharmacyOfDay } from '../components/pad/DayRecords'
 import { PartTools } from '../components/pad/PartTools'
+import { setHospitalComplaints } from '../complaintList'
 import { DiagnosisRows } from '../components/pad/DiagnosisRows'
 import { HistoryParts } from '../components/pad/HistoryParts'
 import { SystemicExam } from '../components/pad/SystemicExam'
@@ -190,7 +191,7 @@ export function VisitPad() {
       api.get<Consultation[]>(`/patients/${res.data.patient.id}/consultations`).then((h) => setHistory(h.data))
       api.get<LabOrder[]>('/lab/orders', { params: { patient_id: res.data.patient.id } }).then((l) => setLabOrders(l.data))
       // The shortcuts belong to the doctor seeing the patient, whoever is typing.
-      api.get<DoctorLibrary>('/doctor/library', { params: { doctor_id: res.data.doctor.id } }).then((l) => setLibrary(l.data)).catch(() => setLibrary(null))
+      api.get<DoctorLibrary>('/doctor/library', { params: { doctor_id: res.data.doctor.id } }).then((l) => (setHospitalComplaints(l.data.hospital_complaints), setLibrary(l.data))).catch(() => setLibrary(null))
     })
     api.get<LabCatalogueTest[]>('/lab/tests', { params: { brief: 1 } }).then((res) => setLabTests(res.data))
     api.get<string[]>('/medicines/suggest').then((res) => setSuggestions(res.data))
@@ -320,7 +321,7 @@ export function VisitPad() {
   // The pad takes typing: an open visit, or a finished one the doctor chose to correct today. Otherwise it is read.
   const writing = canWrite && (!completed || correcting)
   const set = (key: string) => (value: string) => setForm((f) => ({ ...f, [key]: value }))
-  const reloadLibrary = () => api.get<DoctorLibrary>('/doctor/library', { params: { doctor_id: visit.doctor.id } }).then((l) => setLibrary(l.data))
+  const reloadLibrary = () => api.get<DoctorLibrary>('/doctor/library', { params: { doctor_id: visit.doctor.id } }).then((l) => (setHospitalComplaints(l.data.hospital_complaints), setLibrary(l.data)))
   const phrases = (kind: PhraseKind) => (library && !Array.isArray(library.phrases) ? (library.phrases[kind] ?? []) : [])
   /** A part of the pad the doctor has switched off, unless this visit already has something in it. */
   const hidden = (section: string, ...keys: string[]) => Boolean(library?.pad_hidden_sections.includes(section)) && keys.every((key) => !form[key])

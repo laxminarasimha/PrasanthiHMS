@@ -2239,6 +2239,27 @@ td strong { font-weight: 650; }
   .pad-section { scroll-margin-top: calc(var(--bar-h) + 56px); }
 }
 
+/* ---- Setup → Complaint list: the pad's complaints by system, each with what to ask ---- */
+.cl { width: 100%; max-width: 920px; }
+.cl > p.muted { max-width: 70ch; }
+.cl-tools { align-items: center; gap: 10px; margin: 10px 0; }
+.cl-tools input[type='search'] { flex: 1 1 220px; max-width: 360px; }
+.cl-system h3 { margin: 18px 0 4px; font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.cl-system ul { list-style: none; margin: 0; padding: 0; }
+.cl-system li { padding: 8px 0; border-top: 1px solid var(--border); }
+.cl-system li.off .cl-name b { color: var(--muted); text-decoration: line-through; }
+.cl-row { display: flex; align-items: flex-start; gap: 12px; }
+.cl-name { flex: 1; min-width: 0; }
+.cl-name .pill { margin-left: 8px; }
+.cl-name small { margin-top: 2px; line-height: 1.35; }
+.cl-acts { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.cl-acts .link { font-size: 0.86rem; }
+.cl-form { margin: 10px 0; padding: 12px 14px; background: var(--brand-soft); border: 1px solid var(--brand-line); border-radius: 10px; }
+.cl-form .field { margin-bottom: 10px; }
+@media screen and (max-width: 700px) {
+  .cl-row { flex-direction: column; gap: 6px; }
+}
+
 /* ---- Hospital setup: its parts in groups down the left, the open part beside them; a choice box on a phone ---- */
 .setup-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); grid-gap: 0 24px; align-items: start; }
 .setup-nav { grid-row: 1 / span 2; position: sticky; top: calc(var(--bar-h) + 16px); padding-right: 12px; border-right: 1px solid var(--border); }
