@@ -1247,6 +1247,8 @@ h2.gap-top { margin-top: 20px; }
 /* A menu with groups: each group opens as a short list, so the whole menu stays on one line. */
 .subnav.grouped { overflow: visible; }
 .subnav-menu { position: relative; display: flex; }
+/* The gap between a group's name and its list is bridged, so the pointer is still "over the menu" while it crosses. */
+.subnav-drop::before { content: ''; position: absolute; left: 0; right: 0; top: -12px; height: 12px; }
 .subnav-menu > button small { font-size: inherit; font-weight: 500; color: var(--muted); }
 .subnav-menu .caret { margin-left: 6px; font-size: 0.8em; opacity: 0.7; }
 .subnav-drop { position: absolute; left: 0; top: 100%; z-index: 20; min-width: 210px; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 0 0 12px 12px; box-shadow: 0 12px 28px var(--shadow); display: flex; flex-direction: column; animation: rise 0.12s ease-out; }

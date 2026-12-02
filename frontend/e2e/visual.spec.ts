@@ -1306,6 +1306,46 @@ test.describe('the lab report on its A4 sheet', () => {
   })
 })
 
+test.describe('the pharmacy’s menus in the top bar', () => {
+  test('a press on a group goes to its main page, and its list stays open while the pointer moves down into it', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto('/pharmacy/bills')
+    const menu = page.getByRole('navigation', { name: 'Pharmacy pages' })
+    await expect(menu.getByRole('button', { name: /^Billing/ })).toBeVisible()
+    // Each group's name is a way to its main page.
+    for (const [group, address] of [['Inventory', '/pharmacy/inventory'], ['Purchases', '/pharmacy/purchases'], ['Billing', '/pharmacy'], ['Manager', '/pharmacy/manager']] as const) {
+      await menu.getByRole('button', { name: new RegExp(`^${group}`) }).click()
+      await expect(page).toHaveURL(new RegExp(`${address}$`))
+      await expect(page.getByRole('menu')).toHaveCount(0)
+    }
+    // (The sample server has nothing for the manager's own page; the menus are tried from a page it can draw.)
+    await page.goto('/pharmacy/bills')
+    await page.mouse.move(640, 600)
+
+    // The list opens as the pointer comes over the name, and is still there after a slow move across the gap under it.
+    const name = menu.getByRole('button', { name: /^Purchases/ })
+    const at = (await name.boundingBox())!
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
+    const list = page.getByRole('menu')
+    await expect(list.getByRole('menuitem', { name: 'Stockists' })).toBeVisible()
+    const first = (await list.getByRole('menuitem', { name: 'Stockists' }).boundingBox())!
+    // Step by step down the gap, then sideways along the list: it never closes on the way.
+    for (let y = at.y + at.height / 2; y < first.y + first.height / 2; y += 3) {
+      await page.mouse.move(at.x + at.width / 2, y)
+      await page.waitForTimeout(25)
+    }
+    await expect(list.getByRole('menuitem', { name: 'Stockists' })).toBeVisible()
+    await expect(menu).toHaveScreenshot('pharmacy-menu-open-1280.png')
+    await list.getByRole('menuitem', { name: 'Stockists' }).click()
+    await expect(page).toHaveURL(/\/pharmacy\/stockists$/)
+    // Left alone, it closes a moment after the pointer has gone.
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
+    await expect(page.getByRole('menu')).toBeVisible()
+    await page.mouse.move(640, 600)
+    await expect(page.getByRole('menu')).toHaveCount(0)
+  })
+})
+
 test.describe('the page’s own bar under the top bar', () => {
   const SCREENS = ['/front-desk', '/front-desk/bills', '/front-desk/calendar', '/doctor', '/doctor/consults', '/doctor/results', '/doctor/library', '/lab', '/lab/packages', '/lab/settings', '/pharmacy', '/pharmacy/bills', '/pharmacy/purchases', '/ipd', '/patients', '/services', '/admin']
   for (const width of [1256, 1440]) {
