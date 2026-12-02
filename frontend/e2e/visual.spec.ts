@@ -802,3 +802,19 @@ test.describe('a person’s own attendance', () => {
     await expect(page).toHaveScreenshot('attendance-not-in-1280.png')
   })
 })
+
+test.describe('the top search on the doctor’s screens', () => {
+  for (const width of [1280, 380]) {
+    test(`asks what to open for a found patient: the visit pad or the patient card, at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      await open(page, '/doctor', 'Sample Lakshmi Devi')
+      await page.getByRole('searchbox', { name: /^Find a patient by name, mobile or ID; or a bill/ }).fill('Sample Child')
+      await page.locator('.patient-search .picker').getByRole('button', { name: /Sample Child Tester/ }).click()
+      const asked = page.getByRole('dialog')
+      await expect(asked.getByRole('button', { name: /^See now: open the visit pad/ })).toBeVisible()
+      await expect(asked.getByRole('button', { name: /^Patient card/ })).toBeVisible()
+      await page.evaluate(() => window.scrollTo(0, 0))
+      await expect(page).toHaveScreenshot(`doctor-search-choice-${width}.png`)
+    })
+  }
+})
