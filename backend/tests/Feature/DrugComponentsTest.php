@@ -118,6 +118,9 @@ class DrugComponentsTest extends TestCase
         $this->assertSame([true, 'Paracetamol 650 mg', 40, false], [$about['calpol 650 tab']['listed'], $about['calpol 650 tab']['composition'], $about['calpol 650 tab']['in_stock'], $about['calpol 650 tab']['combination']]);
         $this->assertSame([true, 20, true], [$about['zerodol-p tab']['listed'], $about['zerodol-p tab']['in_stock'], $about['zerodol-p tab']['combination']]);
         $this->assertSame([false, null], [$about['something from outside']['listed'], $about['something from outside']['composition']]);
+        // The form the pharmacy keeps for a medicine comes too, for the prescription table's Type column.
+        $this->assertSame(Medicine::where('name', 'CALPOL 650 TAB')->value('type'), $about['calpol 650 tab']['type']);
+        $this->assertNull($about['something from outside']['type']);
 
         // By brand name it is found as before, and a single letter finds nothing.
         $this->getJson('/api/medicines/find?q=cetz')->assertOk()->assertJsonCount(1)->assertJsonPath('0.by_drug', false)->assertJsonPath('0.composition', null);

@@ -897,6 +897,36 @@ test.describe('the doctor’s visit pad', () => {
   })
 
   for (const width of [1280, 380]) {
+    test(`lists each medicine with its form and what it comes to, and offers the doses of that form, at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await page.route('**/api/doctor/rx-quantities', (route) => route.fulfill({ json: (route.request().postDataJSON().lines as unknown[]).map(() => ({ quantity: 10, worked_out: '1 × 2 a day × 5 days' })) }))
+      await open(page, '/visits/12', 'Sample Venkata Ramana Murthy')
+      await page.getByLabel('Medicine 1', { exact: true }).fill('Sample 5mg Tablet')
+      await page.getByLabel('Dose of medicine 1').fill('1 tablet')
+      await page.getByLabel('Frequency of medicine 1').fill('1-0-1')
+      await page.getByLabel('Duration of medicine 1').fill('5 days')
+      await page.getByLabel('Medicine 2', { exact: true }).fill('Syp. Sample Cough')
+      await page.getByLabel('Dose of medicine 2').focus()
+      // A syrup is given in ml: its doses are offered, not tablets.
+      const doses = page.getByRole('group', { name: 'Dose for medicine 2' })
+      await expect(doses.getByRole('button', { name: '5 ml', exact: true })).toBeVisible()
+      await expect(doses.getByRole('button', { name: '1 tablet' })).toHaveCount(0)
+      const table = page.locator('#pad-prescription .rx')
+      if (width > 860) {
+        await expect(table.locator('.rx-line').nth(0).locator('.rx-type')).toHaveText('Tab')
+        await expect(table.locator('.rx-line').nth(1).locator('.rx-type')).toHaveText('Syr')
+        await expect(table.getByLabel('Medicine 1 comes to 10')).toBeVisible()
+      } else {
+        await expect(table.getByText('Tab · Comes to 10 · 1 × 2 a day × 5 days')).toBeVisible()
+      }
+      // The table stays inside the screen: on a phone each medicine is a small block.
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true)
+      expect(await table.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+      await expect(table).toHaveScreenshot(`visit-pad-rx-table-${width}.png`)
+    })
+  }
+
+  for (const width of [1280, 380]) {
     test(`shows the last visit of a patient seen before, and each medicine goes on, is changed or is stopped, at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
       await page.route('**/api/doctor/rx-quantities', (route) => route.fulfill({ json: (route.request().postDataJSON().lines as unknown[]).map(() => ({ quantity: 30, worked_out: '1 tablet 1-0-0 for 30 days = 30' })) }))

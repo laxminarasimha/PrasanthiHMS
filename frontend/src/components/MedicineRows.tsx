@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { api } from '../api'
+import { medicineKind } from '../medicineKind'
 import type { PrescribedMedicine as Medicine } from '../types'
 
 /** A medicine the pharmacy lists, as offered while prescribing. */
 type Found = { name: string; composition: string | null; type: string | null; in_stock: number; combination: boolean; by_drug: boolean; before?: boolean; /** A brand from a company's catalogue that the pharmacy does not list: the company's name. */ catalogue?: string | null }
 /** What the pharmacy knows about a medicine named on the prescription. */
-type About = { name: string; listed: boolean; composition: string | null; in_stock: number; combination: boolean }
+type About = { name: string; listed: boolean; composition: string | null; in_stock: number; combination: boolean; type?: string | null }
 type FieldKey = 'dose' | 'frequency' | 'timing' | 'duration'
 
 /** The amounts and lengths written most often, offered as one-click choices. */
@@ -195,19 +196,24 @@ export function MedicineRows({ rows: given, onChange, names = [], defaults = [],
           <option key={t} value={t} />
         ))}
       </datalist>
-      <div className="rx">
+      <div className={`rx${quantities ? ' with-qty' : ''}`}>
         <div className="rx-row rx-head">
           <span>#</span>
+          <span className="rx-type">Type</span>
           <span>Medicine</span>
           <span>Dose</span>
           <span>Frequency</span>
           <span>When</span>
           <span>Duration</span>
           <span>Instructions</span>
+          {quantities && <span className="rx-count">Qty</span>}
           <span />
         </div>
         {rows.map((m, i) => {
           const known = about[m.medicine.trim().toLowerCase().replace(/\s+/g, ' ')]
+          // Tablet, syrup, injection…: from the pharmacy's list, or from the name where the pharmacy does not list it.
+          const kind = m.medicine.trim() ? medicineKind(known?.type, m.medicine) : null
+          const count = quantities && m.medicine.trim() ? counts[lineKey(m)] : null
           const box = (field: FieldKey | 'instructions', placeholder: string, label: string, list?: string) => (
             <input
               className={`f-${field}`}
@@ -233,6 +239,9 @@ export function MedicineRows({ rows: given, onChange, names = [], defaults = [],
                 <span className="rx-no" aria-hidden="true">
                   {i + 1}.
                 </span>
+                <span className="rx-type" title={kind ? 'The form of the medicine, from the pharmacy’s list or its name' : undefined}>
+                  {kind?.short ?? ''}
+                </span>
                 <div className="rx-med">
                   <input
                     data-rx={`${i}-medicine`}
@@ -252,9 +261,10 @@ export function MedicineRows({ rows: given, onChange, names = [], defaults = [],
                     aria-expanded={offer?.row === i && found.length > 0}
                     aria-controls="rx-pick"
                   />
-                  {quantities && m.medicine.trim() && counts[lineKey(m)] && (
-                    <small className="rx-about rx-qty" title={counts[lineKey(m)]?.worked_out}>
-                      Comes to <b>{counts[lineKey(m)]?.quantity}</b> · {counts[lineKey(m)]?.worked_out}
+                  {/* On a narrow screen, where the table has no Qty column. */}
+                  {count && (
+                    <small className="rx-about rx-qty" title={count.worked_out}>
+                      {kind ? `${kind.short} · ` : ''}Comes to <b>{count.quantity}</b> · {count.worked_out}
                     </small>
                   )}
                   {known?.listed && (
@@ -264,11 +274,16 @@ export function MedicineRows({ rows: given, onChange, names = [], defaults = [],
                     </small>
                   )}
                 </div>
-                {box('dose', '1 tablet', 'Dose')}
+                {box('dose', kind?.doses[0] ?? '1 tablet', 'Dose')}
                 {box('frequency', '1-0-1', 'Frequency', 'frequencies')}
                 {box('timing', 'After food', 'When to take', 'timings')}
                 {box('duration', '5 days', 'Duration')}
                 {box('instructions', 'Instructions', 'Instructions')}
+                {quantities && (
+                  <span className="rx-count" title={count ? `${count.worked_out}: worked out as the pharmacy counter does` : 'Worked out from the dose, the frequency and the duration'} aria-label={count ? `Medicine ${i + 1} comes to ${count.quantity}` : undefined}>
+                    {count ? count.quantity : ''}
+                  </span>
+                )}
                 <span className="rx-acts">
                   <button type="button" className="link" onClick={() => move(i, -1)} disabled={i === 0} aria-label={`Move medicine ${i + 1} up`} title="Move up">
                     ↑
@@ -284,7 +299,7 @@ export function MedicineRows({ rows: given, onChange, names = [], defaults = [],
               {focus?.row === i && (
                 <div className="rx-quick" role="group" aria-label={`${QUICK_LABEL[focus.field]} for medicine ${i + 1}`}>
                   <span className="muted">{QUICK_LABEL[focus.field]}:</span>
-                  {quick[focus.field].map((choice) => (
+                  {(focus.field === 'dose' && kind && kind.doses.length ? kind.doses : quick[focus.field]).map((choice) => (
                     // Chosen on mouse-down, so the box keeps the cursor until the next box takes it.
                     <button
                       key={choice}

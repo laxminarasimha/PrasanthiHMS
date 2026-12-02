@@ -797,7 +797,16 @@ fieldset .grid .field, fieldset .vitals .field { margin-top: 0; }
 /* Narrower than a laptop, and on a phone: two rows of four, the BP pair taking two places. */
 @media screen and (max-width: 700px) { .vitals.two-rows { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .rx { display: flex; flex-direction: column; gap: 6px; overflow-x: auto; }
-.rx-row { display: grid; grid-template-columns: 24px minmax(180px, 2.2fr) 0.9fr 0.9fr 1fr 0.9fr 1.2fr auto; gap: 6px; align-items: start; min-width: 740px; }
+.rx-row { display: grid; grid-template-columns: 24px 44px minmax(180px, 2.2fr) 0.9fr 0.9fr 1fr 0.9fr 1.2fr auto; gap: 6px; align-items: start; min-width: 780px; }
+/* Where the prescription is written for a patient, what each line comes to has a column of its own. */
+.rx-type { padding-top: 9px; font-size: 0.8rem; font-weight: 600; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rx-head .rx-type, .rx-head .rx-count { padding-top: 0; }
+.rx-count { padding-top: 8px; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.rx-head .rx-count { font-weight: 600; }
+@media screen and (min-width: 861px) {
+  .rx.with-qty .rx-row { grid-template-columns: 24px 44px minmax(180px, 2.2fr) 0.9fr 0.9fr 1fr 0.9fr 1.2fr 44px auto; min-width: 820px; }
+  .rx.with-qty .rx-about.rx-qty { display: none; }
+}
 .rx-head { font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
 .add-medicine { margin-top: 8px; }
 .pill.status-booked { background: var(--neutral-soft); color: var(--muted); }
@@ -1850,6 +1859,7 @@ tr.visit-day-row > td { padding-top: 0; }
   .rx-row > .f-frequency, .rx-row > .f-duration { grid-column: 3; }
   .rx-row > .f-instructions, .rx-row > .rx-acts { grid-column: 2 / -1; }
   .rx-row.rx-head { display: none; }
+  .rx-row > .rx-type, .rx-row > .rx-count { display: none; }
   .rx-row > button, .rx-row > .link { justify-self: start; }
 }
 
