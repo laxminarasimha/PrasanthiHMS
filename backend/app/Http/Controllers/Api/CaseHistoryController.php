@@ -16,6 +16,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /** The doctor's view of one patient across time: start a visit, read the whole story, follow test results. */
 class CaseHistoryController extends Controller
@@ -29,9 +30,19 @@ class CaseHistoryController extends Controller
         $user = $request->user();
         $data = $request->validate([
             'patient_id' => ['required', 'exists:patients,id'],
-            'doctor_id' => [Rule::requiredIf($user->role !== Role::Doctor), 'nullable', Rule::exists('users', 'id')->where('role', Role::Doctor->value)],
-        ], ['doctor_id.required' => 'Choose the doctor for this visit.']);
-        $doctorId = $user->role === Role::Doctor ? $user->id : (int) $data['doctor_id'];
+            'doctor_id' => ['nullable', Rule::exists('users', 'id')->where('role', Role::Doctor->value)],
+        ]);
+        $doctorId = $user->role === Role::Doctor ? $user->id : (int) ($data['doctor_id'] ?? 0);
+        if (! $doctorId) {
+            // Someone who is not the doctor (the owner, say) and names none: the patient's visit of today is the one
+            // meant, when they are here for one doctor only. Otherwise the doctor has to be chosen.
+            $here = Appointment::where('patient_id', $data['patient_id'])->whereDate('scheduled_at', today())
+                ->whereIn('status', ['booked', 'arrived', 'ongoing'])->distinct()->pluck('doctor_id');
+            if ($here->count() !== 1) {
+                throw ValidationException::withMessages(['doctor_id' => 'Choose the doctor for this visit.']);
+            }
+            $doctorId = (int) $here->first();
+        }
 
         [$appointment, $created] = DB::transaction(function () use ($data, $doctorId, $user) {
             $open = Appointment::where('patient_id', $data['patient_id'])->where('doctor_id', $doctorId)

@@ -1972,6 +1972,9 @@ td strong { font-weight: 650; }
 .pad-back { grid-area: back; align-self: start; }
 .pad-who { grid-area: who; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
 .pad-who h1 { margin: 0; }
+/* Which doctor, asked of someone who is not the doctor: one button a doctor, the whole width, easy to press. */
+.doctor-choices { list-style: none; margin: 0; padding: 0; display: grid; grid-gap: 8px; }
+.doctor-choices .btn { width: 100%; justify-content: flex-start; text-align: left; }
 .pad-acts, .pad-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .pad-acts { grid-area: acts; }
 .pad-end { grid-area: end; align-self: start; }

@@ -9,6 +9,7 @@ import { leaveThen } from '../unsaved'
 import { useFittingPrompt } from '../fittingWords'
 import { useAuth } from '../auth'
 import { deskAsk } from '../deskAsk'
+import { Popup } from './Popup'
 
 /** Something other than a patient that the top search found: a bill, order or IPD number, a medicine, a doctor, staff or a rep. */
 type Found = { kind: string; label: string; detail: string | null; to?: string; new_tab?: boolean; doctor_id?: number }
@@ -39,15 +40,42 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
   const onDesk = !onPick && !billing && (pathname === '/front-desk' || pathname.startsWith('/front-desk/'))
   const atDesk = onDesk && Boolean(user?.can_front_desk)
   const desk = pathname === '/front-desk' ? { pathname, search } : '/front-desk'
-  // On the doctor's own screens a doctor looks a patient up to see them: the visit pad opens, with or without a booking.
-  const inChamber = !onPick && !billing && user?.role === 'doctor' && (pathname === '/doctor' || pathname.startsWith('/doctor/') || pathname.startsWith('/visits/'))
+  // On the doctor's screens a patient is looked up to be seen: the visit pad opens, with or without a booking. That
+  // holds for anyone who may write in the pad (the owner signed in as admin too), and for a doctor on the patients'
+  // pages as well, which sit in the Doctor module. The whole patient page is one press away, at the top of the pad.
+  const isDoctor = user?.role === 'doctor'
+  const onDoctorPages = pathname === '/doctor' || pathname.startsWith('/doctor/') || pathname.startsWith('/visits/')
+  const onPatientPages = pathname === '/patients' || pathname.startsWith('/patients/')
+  const inChamber = !onPick && !billing && Boolean(user?.can_consult) && (onDoctorPages || (isDoctor && onPatientPages))
   const [trouble, setTrouble] = useState('')
-  /** Opens today's visit for this patient with this doctor, starting one if the front desk has not booked it. */
-  const see = (patientId: number) =>
-    api
-      .post<{ id: number }>('/doctor/visits', { patient_id: patientId })
-      .then((res) => leaveThen(() => navigate(`/visits/${res.data.id}`)))
-      .catch((e) => setTrouble((e as { response?: { data?: { message?: string } } }).response?.data?.message ?? 'The visit could not be started. Try again.'))
+  // Someone who is not the doctor, and a patient not here for one doctor today: which doctor is asked.
+  const [whichDoctor, setWhichDoctor] = useState<{ patientId: number; name: string; doctors: { id: number; name: string }[] | null } | null>(null)
+  /** Opens today's visit for this patient, starting one if the front desk has not booked it. */
+  const see = (patientId: number, name: string, doctorId?: number) => {
+    // The queue of one doctor, open in the address: the visit is with that doctor.
+    const asked = doctorId ?? (!isDoctor && pathname === '/doctor' ? Number(new URLSearchParams(search).get('doctor')) || undefined : undefined)
+    return api
+      .post<{ id: number }>('/doctor/visits', { patient_id: patientId, ...(asked ? { doctor_id: asked } : {}) })
+      .then((res) => {
+        setWhichDoctor(null)
+        leaveThen(() => navigate(`/visits/${res.data.id}`))
+      })
+      .catch((e) => {
+        const answer = (e as { response?: { status?: number; data?: { message?: string; errors?: Record<string, string[]> } } }).response
+        if (!isDoctor && !asked && answer?.status === 422 && answer.data?.errors?.doctor_id) {
+          setWhichDoctor({ patientId, name, doctors: null })
+          return api
+            .get<{ id: number; name: string }[]>('/doctors')
+            .then((res) => setWhichDoctor((w) => (w && w.patientId === patientId ? { ...w, doctors: res.data } : w)))
+            .catch(() => {
+              setWhichDoctor(null)
+              setTrouble('The doctors could not be listed. Try again.')
+            })
+        }
+        setWhichDoctor(null)
+        setTrouble(answer?.data?.message ?? 'The visit could not be started. Try again.')
+      })
+  }
   /** Someone not on file, seen by name alone: the front desk completes their details when it bills them. */
   const seeUnregistered = () => {
     const name = term
@@ -56,7 +84,7 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
     setTrouble('')
     void api
       .post<Patient>('/patients/temporary', { name })
-      .then((res) => see(res.data.id))
+      .then((res) => see(res.data.id, name))
       .catch(() => setTrouble('This person could not be added. Try again, or ask the front desk to register them.'))
   }
   // Anyone who works the desk can add the person from the top bar's search, on any screen.
@@ -130,7 +158,7 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
     else if (atDesk) leaveThen(() => navigate(desk, deskAsk({ found: p })))
     else if (inChamber) {
       setTrouble('')
-      void see(p.id)
+      void see(p.id, fullName(p))
     }
     else leaveThen(() => navigate(`/patients/${p.id}`))
   }
@@ -230,6 +258,25 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
         <p className="form-error search-trouble" role="alert">
           {trouble}
         </p>
+      )}
+      {whichDoctor && (
+        <Popup size="slim" kind="which-doctor" title="Which doctor is seeing them?" sub={whichDoctor.name} onClose={() => setWhichDoctor(null)}>
+          {whichDoctor.doctors === null ? (
+            <p className="muted">Listing the doctors…</p>
+          ) : whichDoctor.doctors.length === 0 ? (
+            <p className="muted">No doctor is set up yet. Add one in Setup → Staff.</p>
+          ) : (
+            <ul className="doctor-choices">
+              {whichDoctor.doctors.map((d) => (
+                <li key={d.id}>
+                  <button type="button" className="btn ghost" onClick={() => void see(whichDoctor.patientId, whichDoctor.name, d.id)}>
+                    {d.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Popup>
       )}
       {doctor && <DoctorCard id={doctor} onClose={() => setDoctor(null)} />}
     </div>
