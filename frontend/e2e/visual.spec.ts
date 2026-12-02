@@ -617,8 +617,20 @@ test.describe('the top bar on a computer', () => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await open(page, '/front-desk', 'Sample Lakshmi Devi')
     const bar = page.locator('.page-bar')
-    // Each tool has a drawing and its name, not a drawing alone.
+    // The search and the statuses are in this bar, each status a sign with its count and its name for a tip, so the
+    // card under it is all patients. The bar is one row on a laptop.
+    await expect(bar.getByRole('searchbox', { name: /^Find in the day.s list by name, mobile or ID$/ })).toBeVisible()
+    for (const status of ['All: 3', 'Booked: 1', 'Arrived: 1', 'Ongoing: 1', 'Reviewed: 0', 'Cancelled: 0']) await expect(bar.getByRole('button', { name: status, exact: true })).toHaveAttribute('title', status)
+    expect((await bar.boundingBox())!.height).toBeLessThan(60)
+    await expect(page.locator('.card .desk-bar')).toHaveCount(0)
+    await bar.getByRole('button', { name: 'Arrived: 1' }).click()
+    await expect(bar.getByRole('button', { name: 'Arrived: 1' })).toHaveAttribute('aria-pressed', 'true')
+    await bar.getByRole('button', { name: 'All: 3' }).click()
+    // Each tool is its sign with its name for a tip on a laptop, and has its name beside it on a wide screen.
+    for (const tool of ['Refresh', 'Summary', 'Follow-ups', 'Patient queue']) await expect(bar.getByLabel(tool, { exact: true })).toBeVisible()
+    await page.setViewportSize({ width: 1600, height: 800 })
     for (const tool of ['Refresh', 'Summary', 'Follow-ups', 'Patient queue']) await expect(bar.getByText(tool, { exact: true })).toBeVisible()
+    await page.setViewportSize({ width: 1280, height: 800 })
     const day = bar.getByLabel('Day', { exact: true })
     await expect(day).toHaveValue('2026-11-30')
     await expect(bar.getByRole('button', { name: 'Today' })).toHaveCount(0)
