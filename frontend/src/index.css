@@ -2864,6 +2864,12 @@ tr.cancelled td { color: var(--muted); }
 
 /* The booking form saying a visit is a free follow-up, and its mark on the day list. */
 .no-fee-note { margin: -6px 0 0; }
+/* The lab's results as a sheet in the visit pad: a column a day, a value outside its range shaded. */
+.lab-sheet { margin: 0 0 14px; }
+.lab-sheet-note { margin: 0 0 6px; }
+.lab-sheet-table th, .lab-sheet-table td { padding: 5px 8px; }
+.lab-sheet-table td.out { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
+.lab-sheet-table td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* A consultant's visit on the ward: whether its charge is on the patient's IPD bill, and the step that puts it there. */
 .visit-charge .btn { display: block; margin-top: 4px; }
 /* Consultations billed with no visit: what the list is, above it; and what one of them is, in its small window. */

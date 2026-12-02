@@ -3,6 +3,7 @@ import { setUnsaved } from '../unsaved'
 import { PatientDocuments } from '../components/PatientDocuments'
 import { IcdPicker, type IcdCode } from '../components/IcdPicker'
 import { HealthSummary } from '../components/HealthSummary'
+import { LabResultsTable } from '../components/LabResultsTable'
 import { Link, useParams } from 'react-router-dom'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { useAuth } from '../auth'
@@ -598,10 +599,17 @@ export function VisitPad() {
     ),
     results: (
           <>
+          {/* What our own lab has reported, as a sheet by day: there by itself, whatever the doctor has hidden. */}
+          {labOrders.some((o) => o.items.some((item) => item.reported_at)) && (
+            <>
+              <h3>Lab results</h3>
+              <LabResultsTable orders={labOrders} />
+            </>
+          )}
           {!(library?.pad_hidden_sections.includes('results') && investigations.every((row) => !row.name.trim())) && (
           <>
-          <h3>Test results</h3>
-          <p className="muted small">Type in results from reports the patient has brought. Results from our own lab show in the panel beside the pad.</p>
+          <h3>{labOrders.some((o) => o.items.some((item) => item.reported_at)) ? 'Results from outside' : 'Test results'}</h3>
+          <p className="muted small">Type in results from reports the patient has brought. Results from our own lab are in the table above as soon as the lab reports them, and in the panel beside the pad.</p>
           {investigations.map((row, i) => (
             <div className="inv-row" key={i}>
               <input list="inv-tests" placeholder="Test" value={row.name} onChange={(e) => setInvestigation(i, 'name', e.target.value)} aria-label={`Test ${i + 1}`} aria-invalid={Boolean(errors[`investigations.${i}.name`])} />
