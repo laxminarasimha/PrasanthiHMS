@@ -72,6 +72,42 @@ const labOrders = [
   },
 ]
 
+/** A lab order with every test reported, as the results window and the printed report show it. Made-up. */
+const val = (id: number, parameter: string, value: string, unit: string, range: string, flag: 'high' | 'low' | null = null, method: string | null = null) => ({ id, parameter, is_heading: false, unit, reference_range: range, method, value, flag, previous: null })
+const head = (id: number, parameter: string) => ({ id, parameter, is_heading: true, unit: null, reference_range: null, method: null, value: null, flag: null })
+const reported = (id: number, name: string, department: string, sample: string, results: unknown[], more: Record<string, unknown> = {}) => ({
+  id, test_name: name, department, sample_type: sample, price: 300, remarks: null, kind: 'values', package_name: null, report_text: null, template_version: 1,
+  stage: 'reported', collected_at: `${TODAY} 08:40`, reported_at: `${TODAY} 10:55`, approved_at: null, reporter: { id: 9, name: 'Sample Technician', signature_text: null }, approver: null, results, ...more,
+})
+export const reportedOrder = {
+  id: 43, order_no: 'L000043', status: 'reported', ordered_at: `${TODAY} 08:30`, referred_by: 'Dr Sample Rao', patient: people[1],
+  bill: { id: 35, bill_no: 'B000035', total: 1500, paid: 1500, due: 0 },
+  items: [
+    reported(61, 'Complete Blood Picture', 'Haematology', 'EDTA blood', [
+      val(601, 'Haemoglobin', '10.9', 'g/dL', '13.0 - 17.0', 'low', 'Photometry'), val(602, 'Total WBC count', '7,330', 'cells/cu mm', '4,000 - 11,000'),
+      head(603, 'Differential count'), val(604, 'Neutrophils', '60', '%', '40 - 75'), val(605, 'Lymphocytes', '23', '%', '20 - 40'), val(606, 'Eosinophils', '16', '%', '1 - 6', 'high'), val(607, 'Monocytes', '1', '%', '2 - 10', 'low'),
+      head(608, 'Red cell indices'), val(609, 'RBC count', '4.9', 'million/cu mm', '4.5 - 5.5'), val(610, 'PCV', '33', '%', '40 - 50', 'low'), val(611, 'MCV', '67', 'fL', '83 - 101', 'low'),
+      val(612, 'Platelet count', '2.4', 'lakhs/cu mm', '1.5 - 4.1'),
+    ], { remarks: 'Microcytic hypochromic picture. Suggest iron studies.' }),
+    reported(62, 'Fasting Blood Sugar', 'Biochemistry', 'Fluoride plasma', [val(621, 'Fasting blood sugar', '142', 'mg/dL', '70 - 100', 'high', 'GOD-POD')]),
+    reported(63, 'Liver Function Test', 'Biochemistry', 'Serum', [
+      val(631, 'Total bilirubin', '0.8', 'mg/dL', '0.2 - 1.2'), val(632, 'Direct bilirubin', '0.2', 'mg/dL', '0.0 - 0.3'), val(633, 'SGOT (AST)', '34', 'U/L', 'Up to 40'), val(634, 'SGPT (ALT)', '58', 'U/L', 'Up to 41', 'high'),
+      val(635, 'Alkaline phosphatase', '96', 'U/L', '40 - 129'), val(636, 'Total protein', '7.1', 'g/dL', '6.4 - 8.3'), val(637, 'Albumin', '4.2', 'g/dL', '3.5 - 5.2'),
+    ]),
+    reported(64, 'Complete Urine Examination', 'Clinical Pathology', 'Urine', [
+      head(641, 'Physical'), val(642, 'Colour', 'Pale yellow', '', 'Pale yellow'), val(643, 'Appearance', 'Clear', '', 'Clear'),
+      head(644, 'Chemical'), val(645, 'Albumin', 'Nil', '', 'Nil'), val(646, 'Sugar', 'Present (+)', '', 'Nil', 'high'),
+      head(647, 'Microscopy'), val(648, 'Pus cells', '2 - 3', '/HPF', '0 - 5'), val(649, 'Epithelial cells', '1 - 2', '/HPF', '0 - 5'),
+    ]),
+  ],
+}
+export const labSettings = {
+  lab_name: '', lab_address: '', technician_1: 'Sample Technician', technician_2: '', letterhead_top_mm: 40, letterhead_bottom_mm: 20, each_test_on_new_page: false, allow_print_without_payment: true,
+  print_sample_date: true, print_approved_date: true, approval_required: false, tabular_print: false, departments: ['Haematology', 'Biochemistry', 'Clinical Pathology', 'Serology'], group_by_department: true,
+  department_on_new_page: false, print_method: true, print_end_mark: true, print_template_version: false, print_outside_lab: true, label_width_mm: 50, label_height_mm: 25, label_barcode: true, report_note: '',
+  technician_1_signature: null, technician_2_signature: null,
+}
+
 const medicines = ['Paracetamol 650mg Tablet', 'Amoxicillin and Potassium Clavulanate 625mg Tablet', 'Pantoprazole 40mg Tablet', 'Cetirizine 10mg Tablet', 'Ondansetron 4mg Injection', 'Metformin 500mg Sustained Release Tablet', 'Normal Saline 500ml IV Fluid', 'Azithromycin 500mg Tablet']
 const stock = Array.from({ length: 24 }, (_, i) => {
   const name = medicines[i % medicines.length]
