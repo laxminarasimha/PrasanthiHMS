@@ -39,6 +39,7 @@ describe('the top bar’s search on the doctor’s screens', () => {
     post.mockResolvedValue({ data: { id: 31 } })
     fireEvent.change(show(), { target: { value: 'Sample' } })
     fireEvent.click(await screen.findByText('Sample Mother'))
+    fireEvent.click(await screen.findByRole('button', { name: /^See now: open the visit pad/ }))
     await waitFor(() => expect(post).toHaveBeenCalledWith('/doctor/visits', { patient_id: 7 }))
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/visits/31'))
   })
@@ -52,10 +53,21 @@ describe('the top bar’s search on the doctor’s screens', () => {
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/visits/32'))
   })
 
+  it('asks first, and makes no visit for someone who only wants the patient card', async () => {
+    fireEvent.change(show(), { target: { value: 'Sample' } })
+    fireEvent.click(await screen.findByText('Sample Mother'))
+    expect(post).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('button', { name: /^Patient card/ }))
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/patients/7'))
+    expect(post).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('opens the pad for a doctor on the patients’ pages too', async () => {
     post.mockResolvedValue({ data: { id: 33 } })
     fireEvent.change(show('/patients/3'), { target: { value: 'Sample' } })
     fireEvent.click(await screen.findByText('Sample Mother'))
+    fireEvent.click(await screen.findByRole('button', { name: /^See now: open the visit pad/ }))
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/visits/33'))
   })
 
@@ -64,6 +76,7 @@ describe('the top bar’s search on the doctor’s screens', () => {
     post.mockResolvedValue({ data: { id: 34 } })
     fireEvent.change(show('/doctor'), { target: { value: 'Sample' } })
     fireEvent.click(await screen.findByText('Sample Mother'))
+    fireEvent.click(await screen.findByRole('button', { name: /^See now: open the visit pad/ }))
     await waitFor(() => expect(post).toHaveBeenCalledWith('/doctor/visits', { patient_id: 7 }))
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/visits/34'))
   })
@@ -81,6 +94,7 @@ describe('the top bar’s search on the doctor’s screens', () => {
     fireEvent.focus(box)
     fireEvent.change(box, { target: { value: 'Sample' } })
     fireEvent.click(await screen.findByText('Sample Mother'))
+    fireEvent.click(await screen.findByRole('button', { name: /^See now: open the visit pad/ }))
     await waitFor(() => expect(post).toHaveBeenCalledWith('/doctor/visits', { patient_id: 7, doctor_id: 5 }))
   })
 
@@ -93,6 +107,7 @@ describe('the top bar’s search on the doctor’s screens', () => {
     get.mockImplementation((url: string) => Promise.resolve({ data: url === '/patients' ? { data: [patient] } : url === '/doctors' ? [{ id: 5, name: 'Dr Sample One' }, { id: 6, name: 'Dr Sample Two' }] : [] }))
     fireEvent.change(box, { target: { value: 'Sample' } })
     fireEvent.click(await screen.findByText('Sample Mother'))
+    fireEvent.click(await screen.findByRole('button', { name: /^See now: open the visit pad/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Dr Sample Two' }))
     await waitFor(() => expect(post).toHaveBeenCalledWith('/doctor/visits', { patient_id: 7, doctor_id: 6 }))
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/visits/36'))

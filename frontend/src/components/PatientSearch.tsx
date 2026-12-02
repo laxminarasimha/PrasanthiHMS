@@ -40,13 +40,16 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
   const onDesk = !onPick && !billing && (pathname === '/front-desk' || pathname.startsWith('/front-desk/'))
   const atDesk = onDesk && Boolean(user?.can_front_desk)
   const desk = pathname === '/front-desk' ? { pathname, search } : '/front-desk'
-  // On the doctor's screens a patient is looked up to be seen: the visit pad opens, with or without a booking. That
-  // holds for anyone who may write in the pad (the owner signed in as admin too), and for a doctor on the patients'
-  // pages as well, which sit in the Doctor module. The whole patient page is one press away, at the top of the pad.
+  // On the doctor's screens (the patients' pages are among them) a found patient is not opened at once: a small window
+  // asks whether to see them now, in the visit pad, or to read their patient card. Looking people up must never make
+  // visits by itself (the owner, 2026-12-02). That holds for anyone who may write in the pad, the owner as admin too.
   const isDoctor = user?.role === 'doctor'
   const onDoctorPages = pathname === '/doctor' || pathname.startsWith('/doctor/') || pathname.startsWith('/visits/')
   const onPatientPages = pathname === '/patients' || pathname.startsWith('/patients/')
-  const inChamber = !onPick && !billing && Boolean(user?.can_consult) && (onDoctorPages || (isDoctor && onPatientPages))
+  const inChamber = !onPick && !billing && Boolean(user?.can_consult) && (onDoctorPages || onPatientPages)
+  // The patient found, while it is asked what to open for them; `starting` while their visit is on its way.
+  const [chosen, setChosen] = useState<Patient | null>(null)
+  const [starting, setStarting] = useState(false)
   const [trouble, setTrouble] = useState('')
   // Someone who is not the doctor, and a patient not here for one doctor today: which doctor is asked.
   const [whichDoctor, setWhichDoctor] = useState<{ patientId: number; name: string; doctors: { id: number; name: string }[] | null } | null>(null)
@@ -158,7 +161,7 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
     else if (atDesk) leaveThen(() => navigate(desk, deskAsk({ found: p })))
     else if (inChamber) {
       setTrouble('')
-      void see(p.id, fullName(p))
+      setChosen(p)
     }
     else leaveThen(() => navigate(`/patients/${p.id}`))
   }
@@ -258,6 +261,48 @@ export function PatientSearch({ onPick, placeholder, className = 'patient-search
         <p className="form-error search-trouble" role="alert">
           {trouble}
         </p>
+      )}
+      {chosen && (
+        <Popup
+          size="slim"
+          kind="found-patient"
+          title={fullName(chosen)}
+          sub={`${chosen.uhid} · ${chosen.age_label} / ${chosen.gender.charAt(0).toUpperCase()}${chosen.mobile ? ` · ${chosen.mobile}` : ''}`}
+          onClose={() => setChosen(null)}
+          busy={starting}
+        >
+          <div className="found-choices">
+            <button
+              type="button"
+              className="btn primary"
+              disabled={starting}
+              onClick={() => {
+                const p = chosen
+                setStarting(true)
+                void see(p.id, fullName(p)).then(() => {
+                  setStarting(false)
+                  setChosen(null)
+                })
+              }}
+            >
+              <strong>{starting ? 'Opening…' : 'See now: open the visit pad'}</strong>
+              <small>Opens today’s visit. If they have none, a visit is started and shows on the day’s list.</small>
+            </button>
+            <button
+              type="button"
+              className="btn ghost"
+              disabled={starting}
+              onClick={() => {
+                const id = chosen.id
+                setChosen(null)
+                leaveThen(() => navigate(`/patients/${id}`))
+              }}
+            >
+              <strong>Patient card</strong>
+              <small>Only look: visits, bills, lab reports and admissions. Nothing is started.</small>
+            </button>
+          </div>
+        </Popup>
       )}
       {whichDoctor && (
         <Popup size="slim" kind="which-doctor" title="Which doctor is seeing them?" sub={whichDoctor.name} onClose={() => setWhichDoctor(null)}>
