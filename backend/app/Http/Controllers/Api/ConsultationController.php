@@ -401,8 +401,8 @@ class ConsultationController extends Controller
             ->keyBy(fn (Medicine $m) => $key($m->name));
 
         return response()->json($asked->map(fn (string $name) => ($m = $known->get($name))
-            ? ['name' => $name, 'listed' => true, 'composition' => $m->composition, 'in_stock' => (int) $m->in_stock, 'combination' => $m->ingredients_count > 1]
-            : ['name' => $name, 'listed' => false, 'composition' => null, 'in_stock' => 0, 'combination' => false])->values());
+            ? ['name' => $name, 'listed' => true, 'composition' => $m->composition, 'in_stock' => (int) $m->in_stock, 'combination' => $m->ingredients_count > 1, 'type' => $m->type]
+            : ['name' => $name, 'listed' => false, 'composition' => null, 'in_stock' => 0, 'combination' => false, 'type' => null])->values());
     }
 
     /**
