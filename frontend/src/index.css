@@ -1496,6 +1496,11 @@ tbody tr.not-here { color: var(--muted); }
 .timeline .kind-visit .what { border-left-color: var(--brand); }
 .timeline .kind-admission .what { border-left-color: var(--danger); }
 .timeline .kind-lab .what { border-left-color: var(--ok); }
+.timeline .kind-pharmacy .what { border-left-color: var(--brand-line); }
+.visit-day-line { color: var(--text); font-weight: 400; }
+tr.has-day > td { border-bottom: 0; padding-bottom: 2px; }
+tr.visit-day-row > td { padding-top: 0; }
+.visit-day-line b { color: var(--muted); font-weight: 600; }
 .timeline .head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .timeline .head .push { margin-left: auto; }
 .value.high { color: var(--danger); font-weight: 700; }

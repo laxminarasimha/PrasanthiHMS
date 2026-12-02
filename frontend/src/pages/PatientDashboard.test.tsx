@@ -165,4 +165,27 @@ describe('the patient page', () => {
     expect(tags[0].closest('.tile')?.textContent).toContain('Next appointment')
     expect(within(card('Visits')).getAllByTitle('Booked from the patient app')).toHaveLength(1)
   })
+
+  it('shows beside a visit the tests and the pharmacy medicines of its day, though nothing was written on the pad', async () => {
+    user = { can_front_desk: true }
+    show(
+      page({
+        visits: [{ id: 30, scheduled_at: '2026-11-12 10:00', status: 'arrived', booked_via: null, doctor, service: null, consultation: null }],
+        pharmacy_bills: [{ id: 5, bill_no: 'P00005', sold_at: '2026-11-12 11:30', total: 240, due: 0, ipd_transfer: 0 }],
+        day_records: {
+          lab: [{ id: 3, order_no: 'L00003', at: '2026-11-12 09:30', from_pad: false, tests: [{ name: 'CBP', stage: 'reported', outside: false, abnormal: 0 }] }],
+          pharmacy: [
+            { id: 5, bill_no: 'P00005', at: '2026-11-12 11:30', from_prescription: false, medicines: [{ name: 'Sample Tablet 500mg', quantity: 10 }] },
+            { id: 6, bill_no: 'P00006', at: '2026-11-20 11:30', from_prescription: false, medicines: [{ name: 'Sample Another Day', quantity: 1 }] },
+          ],
+        },
+      }),
+    )
+    await waitFor(() => expect(screen.getByText('Sample Patient')).toBeTruthy())
+    const visits = within(card('Visits'))
+    expect(visits.getByText('Tests:').parentElement?.textContent).toBe('Tests: CBP')
+    expect(visits.getByText('Pharmacy:').parentElement?.textContent).toBe('Pharmacy: Sample Tablet 500mg × 10')
+    // The pharmacy bill itself lists what was on it.
+    expect(within(card('Pharmacy bills')).getByText('Sample Tablet 500mg × 10')).toBeTruthy()
+  })
 })

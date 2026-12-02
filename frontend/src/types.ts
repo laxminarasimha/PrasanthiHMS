@@ -1186,6 +1186,8 @@ export type PatientOverview = {
   bills: { id: number; bill_no: string; kind: BillKind; total: number; paid: number; due: number; moved_to_ipd: number | null; created_at: string; cancelled_at?: string | null; lab_order: { order_no: string } | null }[]
   lab_orders: { id: number; order_no: string; status: string; ordered_at: string; items: { id: number; test_name: string; repeat_no?: number | null }[] }[]
   pharmacy_bills: { id: number; bill_no: string; sold_at: string; total: number; due: number; ipd_transfer: number }[]
+  /** The outpatient tests and the pharmacy medicines by day, shown beside the visit of that day. */
+  day_records?: { lab: import('./dayRecords').DayLab[]; pharmacy: import('./dayRecords').DaySale[] }
   admissions: { id: number; ipd_no: string; status: string; admitted_at: string; discharged_at: string | null; due: number; doctor: { id: number; name: string }; bed: { ward: string; room?: string | null; bed_no: string } | null }[]
   attachments: Attachment[]
   /**

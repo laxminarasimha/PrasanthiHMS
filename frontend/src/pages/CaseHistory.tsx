@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api'
 import { useAuth } from '../auth'
 import { HealthSummary } from '../components/HealthSummary'
+import type { DaySale } from '../dayRecords'
 import { ADMISSION_STATUS, clock, fullName, longDate } from '../format'
 import type { Consultation, Patient } from '../types'
 import { DoctorLink } from '../components/DoctorLink'
@@ -30,13 +31,13 @@ type PastEvent = {
   checked_by: string | null
   checked_at: string | null
 }
-type HistoryEvent = { key: string; at: string; kind: 'visit' | 'admission' | 'lab' | 'past'; appointment_id?: number; visit?: Consultation; admission?: AdmissionEvent; lab?: LabEvent; past?: PastEvent }
+type HistoryEvent = { key: string; at: string; kind: 'visit' | 'admission' | 'lab' | 'pharmacy' | 'past'; pharmacy?: DaySale; appointment_id?: number; visit?: Consultation; admission?: AdmissionEvent; lab?: LabEvent; past?: PastEvent }
 type Point = { date: string; value: string; number: number | null; flag: string | null; order_id: number | null; order_no: string; past_record_id: number | null }
 type TestTrend = { test: string; parameter: string; unit: string | null; reference_range: string | null; points: Point[] }
 type Vitals = { date: string; weight_kg: number | null; height_cm: number | null; bp_systolic: number | null; bp_diastolic: number | null; pulse: number | null; temperature_f: number | null; spo2: number | null; resp_rate: number | null }
 type Trends = { tests: TestTrend[]; vitals: Vitals[] }
 
-const KINDS = { all: 'Everything', visit: 'Visits', admission: 'Admissions', lab: 'Lab', past: 'Old papers' } as const
+const KINDS = { all: 'Everything', visit: 'Visits', admission: 'Admissions', lab: 'Lab', pharmacy: 'Pharmacy', past: 'Old papers' } as const
 
 /** A scan is private, so it is fetched with the signed-in session and opened from memory. */
 const openScan = async (pageId: number) => {
@@ -194,7 +195,7 @@ export function CaseHistory() {
   if (error && !data) return <p className="form-error">{error}</p>
   if (!data) return <p className="loading">Loading history…</p>
   const p = data.patient
-  const counts = { all: data.events.length, visit: 0, admission: 0, lab: 0, past: 0 }
+  const counts = { all: data.events.length, visit: 0, admission: 0, lab: 0, pharmacy: 0, past: 0 }
   data.events.forEach((e) => counts[e.kind]++)
   const events = data.events.filter((e) => kind === 'all' || e.kind === kind)
   const term = filter.trim().toLowerCase()
@@ -354,6 +355,26 @@ export function CaseHistory() {
                         Typed from a paper the patient brought, not written in this hospital.
                         {e.past.checked_by ? ` Checked against the scan by ${e.past.checked_by}${e.past.checked_at ? ` on ${longDate(e.past.checked_at)}` : ''}.` : ''}
                       </p>
+                    </>
+                  )}
+                  {e.pharmacy && (
+                    <>
+                      <div className="head">
+                        <span className="pill status-arrived">Pharmacy</span>
+                        <strong>Medicines bought at our pharmacy</strong>
+                        <a className="link push" href={`/pharmacy/bills/${e.pharmacy.id}/print`} target="_blank" rel="noreferrer">
+                          {e.pharmacy.bill_no}
+                        </a>
+                      </div>
+                      <p>
+                        {e.pharmacy.medicines.map((m, i) => (
+                          <span key={m.name}>
+                            {m.name} <span className="muted">× {m.quantity}</span>
+                            {i < e.pharmacy!.medicines.length - 1 ? '; ' : ''}
+                          </span>
+                        ))}
+                      </p>
+                      {e.pharmacy.from_prescription && <p className="muted small">Billed from a prescription written on the visit pad.</p>}
                     </>
                   )}
                   {e.lab && (

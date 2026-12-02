@@ -66,6 +66,19 @@ class DayRecords
         ];
     }
 
+    /**
+     * The outpatient lab orders and the pharmacy bills of a patient from a day on, oldest first: for the patient card
+     * and the case history, which lay them beside the visits themselves.
+     *
+     * @return array{lab: Collection<int, array<string, mixed>>, pharmacy: Collection<int, array<string, mixed>>}
+     */
+    public static function forPatient(int $patientId, ?Carbon $from = null): array
+    {
+        $from ??= Carbon::create(2000);
+
+        return ['lab' => self::orders($patientId, $from, now()->endOfDay()), 'pharmacy' => self::sales($patientId, $from, now()->endOfDay())];
+    }
+
     /** The lab orders of the outpatient, each with its tests and how far each has got. */
     private static function orders(int $patientId, Carbon $from, Carbon $to): Collection
     {

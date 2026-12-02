@@ -12,6 +12,7 @@ use App\Models\Consultation;
 use App\Models\LabOrder;
 use App\Models\PastRecord;
 use App\Models\Patient;
+use App\Support\DayRecords;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -122,6 +123,11 @@ class CaseHistoryController extends Controller
                 ],
             ]);
 
+        // What the pharmacy billed in the patient's name: with a visit written on paper, this is what the HMS knows
+        // of the medicines given that day.
+        $pharmacy = DayRecords::forPatient($patient->id)['pharmacy']->sortByDesc('at')->take(100)
+            ->map(fn (array $sale) => ['kind' => 'pharmacy', 'key' => "s{$sale['id']}", 'at' => $sale['at'], 'pharmacy' => $sale]);
+
         // Old papers the patient brought, once a person has checked them. They are marked as such wherever they show.
         $papers = PastRecord::where('patient_id', $patient->id)->where('status', 'filed')
             ->with(['results', 'pages:id,past_record_id,original_name,mime', 'checker:id,name'])
@@ -141,7 +147,7 @@ class CaseHistoryController extends Controller
 
         return response()->json([
             'patient' => $patient,
-            'events' => $visits->concat($admissions)->concat($labs)->concat($papers)->sortByDesc('at')->values(),
+            'events' => $visits->concat($admissions)->concat($labs)->concat($pharmacy)->concat($papers)->sortByDesc('at')->values(),
             'papers_waiting' => PastRecord::where('patient_id', $patient->id)->where('status', 'to_check')->count(),
         ]);
     }

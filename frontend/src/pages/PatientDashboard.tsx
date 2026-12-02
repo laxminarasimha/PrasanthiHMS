@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { api } from '../api'
 import { useAuth } from '../auth'
@@ -9,6 +9,7 @@ import { PastRecordsPanel } from '../components/PastRecords'
 import { PatientDocuments } from '../components/PatientDocuments'
 import { PatientDetailsForm } from '../components/PatientDetailsForm'
 import { AttachmentsPanel } from '../components/FrontDeskPanels'
+import { boughtOn } from '../dayRecords'
 import { ADMISSION_STATUS, STATUS_LABELS, bedName, careOf, clock, fullName, longDate, nowLocal, rupees, settlement, stampDate, today } from '../format'
 import type { PatientOverview } from '../types'
 import { testLabel } from '../labName'
@@ -88,6 +89,11 @@ export function PatientDashboard() {
   const seen = data.visits.filter((v) => v.status === 'arrived' || v.status === 'ongoing' || v.status === 'reviewed')
   const coming = data.visits.filter((v) => v.status === 'booked' && v.scheduled_at.slice(0, 16) > now).slice(-1)[0]
   const admitted = data.admissions.find((a) => a.status === 'admitted')
+  const sameDay = (at: string, day: string) => at.slice(0, 10) === day.slice(0, 10)
+  const listed = (medicines: { name: string; quantity: number }[]) => medicines.map((m) => `${m.name} × ${m.quantity}`).join(', ')
+  const testsOn = (day: string) => (data.day_records?.lab ?? []).filter((o) => sameDay(o.at, day)).flatMap((o) => o.tests.map((t) => t.name)).join(', ')
+  const boughtOnDay = (day: string) => listed(boughtOn((data.day_records?.pharmacy ?? []).filter((s) => sameDay(s.at, day))))
+  const medicinesOf = (saleId: number) => listed(data.day_records?.pharmacy.find((s) => s.id === saleId)?.medicines ?? [])
   const pendingLab = data.lab_orders.filter((o) => o.status !== 'completed').length
   // The C/O person named by how they are related: Father, Husband, or plain Care of.
   const kin = careOf(p)
@@ -259,8 +265,12 @@ export function PatientDashboard() {
 
       <div className="two-up">
         <History title="Visits" rows={data.visits} empty="No visits yet.">
-          {(v) => (
-            <tr key={v.id} className="static">
+          {(v) => {
+            const tests = v.status !== 'cancelled' && testsOn(v.scheduled_at)
+            const bought = v.status !== 'cancelled' && boughtOnDay(v.scheduled_at)
+            return (
+            <Fragment key={v.id}>
+            <tr className={`static${tests || bought ? ' has-day' : ''}`}>
               <td>
                 {longDate(v.scheduled_at)} <small className="muted">{clock(v.scheduled_at)}</small> <FromApp via={v.booked_via} />
               </td>
@@ -279,7 +289,26 @@ export function PatientDashboard() {
                 )}
               </td>
             </tr>
-          )}
+            {/* What the lab and the pharmacy did that day: all the card knows of a visit written on paper. */}
+            {(tests || bought) && (
+              <tr className="static visit-day-row">
+                <td colSpan={4}>
+                  {tests && (
+                    <small className="block visit-day-line">
+                      <b>Tests:</b> {tests}
+                    </small>
+                  )}
+                  {bought && (
+                    <small className="block visit-day-line">
+                      <b>Pharmacy:</b> {bought}
+                    </small>
+                  )}
+                </td>
+              </tr>
+            )}
+            </Fragment>
+            )
+          }}
         </History>
 
         <History title="Lab orders" rows={data.lab_orders} empty="No lab orders yet.">
@@ -430,7 +459,10 @@ export function PatientDashboard() {
                   sale.bill_no
                 )}
               </td>
-              <td>{longDate(sale.sold_at)}</td>
+              <td>
+                {longDate(sale.sold_at)}
+                <small className="muted block">{medicinesOf(sale.id)}</small>
+              </td>
               <td className="num">{rupees(sale.total)}</td>
               <td className={`num ${sale.due > 0 ? 'due' : 'settled'}`}>{settlement(sale.due, sale.ipd_transfer, sale.total)}</td>
               <td className="num">
