@@ -34,7 +34,7 @@ const cardsOf = async (answer: ReturnType<typeof screenWith>) => {
       <Todo />
     </MemoryRouter>,
   )
-  const group = (await screen.findByRole('heading', { name: 'Inpatients' })).parentElement as HTMLElement
+  const group = (await screen.findByRole('heading', { name: /^Inpatients/ })).parentElement as HTMLElement
   return Array.from(group.querySelectorAll<HTMLAnchorElement>('li.todo-card > a'))
 }
 const said = (card: HTMLAnchorElement) => card.querySelector('strong')?.textContent

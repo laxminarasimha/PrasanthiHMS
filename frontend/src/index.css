@@ -3360,6 +3360,33 @@ p.patient-brief { display: block; }
 .todo-card.urgent .todo-card-kind { color: var(--danger); }
 .todo-card strong { font-weight: 600; overflow-wrap: anywhere; }
 .todo-card-go { margin-top: auto; padding-top: 4px; color: var(--brand); font-size: 0.88rem; font-weight: 700; }
+/* The waiting work as short rows (the usual for a long list): what kind, which record, a detail, and the way in. */
+.todo-cards.as-rows { display: block; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.todo .todo-cards.as-rows .todo-card { border-radius: 0; }
+.todo .todo-cards.as-rows .todo-card + .todo-card { border-top: 1px solid var(--border); }
+.todo .todo-cards.as-rows .todo-card > a, .todo .todo-cards.as-rows .todo-card > div { display: grid; grid-template-columns: minmax(150px, 230px) minmax(0, 1.2fr) minmax(0, 1fr) auto; grid-gap: 0 14px; align-items: baseline; height: auto; padding: 7px 12px; border: 0; border-radius: 0; box-shadow: none; }
+.todo .todo-cards.as-rows .todo-card.urgent > a, .todo .todo-cards.as-rows .todo-card.urgent > div { border-left: 3px solid var(--danger); padding-left: 9px; }
+.todo .todo-cards.as-rows .todo-card > a:hover, .todo .todo-cards.as-rows .todo-card > a:focus-visible { background: var(--brand-soft); box-shadow: none; }
+.todo-cards.as-rows .todo-card-go { margin-top: 0; white-space: nowrap; }
+.todo-group h3 .todo-n, .todo-section h3 .todo-n { font-weight: 600; }
+.todo-all { display: inline-block; margin-top: 8px; }
+/* A person's own tasks as lines in one box, in the list view: the tick, the task, and its Change / Remove at the right. */
+.todo-list.todo-lines { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.todo-list.todo-lines > li { display: flex; align-items: flex-start; gap: 10px; padding: 8px 12px; background: var(--surface); }
+.todo-list.todo-lines > li + li { border-top: 1px solid var(--border); }
+.todo-list.todo-lines > li.important { border-left: 3px solid var(--danger); padding-left: 9px; }
+.todo-list.todo-lines .todo-what { flex: 1; min-width: 0; }
+.todo-list.todo-lines .todo-acts { flex: none; white-space: nowrap; }
+.todo-day { font-size: 0.86rem; }
+/* The parts of the list in the bar: a count beside each, red where something in it is urgent or late. */
+.todo-parts button span.hot, .page-bar .todo-parts button span.hot { background: var(--danger); color: #fff; }
+.todo-look button { padding-left: 10px; padding-right: 10px; }
+.page-bar.in-bar .todo-parts button, .page-bar.in-bar .todo-look button { padding: 5px 9px; white-space: nowrap; }
+@media screen and (max-width: 700px) {
+  .todo .todo-cards.as-rows .todo-card > a, .todo .todo-cards.as-rows .todo-card > div { grid-template-columns: minmax(0, 1fr) auto; }
+  .todo-cards.as-rows .todo-card-kind { grid-column: 1 / -1; }
+  .todo-cards.as-rows .todo-card small { grid-column: 1 / -1; }
+}
 .todo-cards.todo-list > li { flex-wrap: wrap; padding: 11px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
 .todo-cards.todo-list > li.important { border-left: 4px solid var(--danger); }
 .todo-cards.todo-list .todo-acts { flex-basis: 100%; padding-left: 32px; }

@@ -7,6 +7,7 @@ import { useNotice } from '../notices'
 import { todoChanged } from '../todoCount'
 import { ask } from '../questions'
 import { Popup } from '../components/Popup'
+import { PageBar } from '../components/PageBar'
 
 type Person = { id: number; name: string }
 type Task = {
@@ -40,6 +41,10 @@ const REPEATS = [
   { value: 'monthly', label: 'Every month' },
 ] as const
 const REPEAT_WORD = { none: '', daily: 'every day', weekly: 'every week', monthly: 'every month' } as const
+/** Where the choice between rows and cards is kept. */
+const LOOK_KEY = 'hms_todo_look'
+/** How many cards of a section are shown before "Show all". Rows are short, so all of them are shown. */
+const CARDS_FIRST = 8
 const blank = { title: '', notes: '', due_on: '', important: false, repeats: 'none' as Task['repeats'] }
 
 /** Whole days from one day to another, both as YYYY-MM-DD. */
@@ -77,6 +82,26 @@ export function Todo() {
   const [busy, setBusy] = useState(false)
   // The task being written or changed, in a window over the lists.
   const [writing, setWriting] = useState(false)
+  // Which part of the list is shown: everything, the person's own tasks, or one section of the waiting work.
+  const [part, setPart] = useState('')
+  // The waiting work as short rows (the usual, for a long list) or as cards; remembered on this computer.
+  const [look, setLook] = useState<'rows' | 'cards'>(() => {
+    try {
+      return localStorage.getItem(LOOK_KEY) === 'cards' ? 'cards' : 'rows'
+    } catch {
+      return 'rows'
+    }
+  })
+  const chooseLook = (next: 'rows' | 'cards') => {
+    setLook(next)
+    try {
+      localStorage.setItem(LOOK_KEY, next)
+    } catch {
+      // A blocked store only means the choice is not remembered.
+    }
+  }
+  // Sections whose cards are all shown, where only the first few are to begin with.
+  const [whole, setWhole] = useState<string[]>([])
 
   const load = useCallback(
     () =>
@@ -172,7 +197,11 @@ export function Todo() {
   const coming = data.tasks.filter((t) => t.due_on && t.due_on > data.today)
   const someday = data.tasks.filter((t) => !t.due_on)
   const waiting = data.waiting.reduce((sum, s) => sum + s.items.length, 0)
-  const urgent = data.waiting.reduce((sum, s) => sum + s.items.filter((i) => i.urgent).length, 0)
+  /** How many cards a kind of waiting work makes: one for each record, one for the rest, or one for its screen. */
+  const cardsIn = (item: Item) => (item.rows.length === 0 ? 1 : item.rows.length + ((item.more ?? 0) > 0 ? 1 : 0))
+  const records = data.waiting.reduce((sum, s) => sum + s.items.reduce((n, item) => n + cardsIn(item), 0), 0)
+  // A part that has since emptied (its work was done) shows everything again.
+  const shownPart = part === 'tasks' ? (data.tasks.length > 0 ? part : '') : data.waiting.some((s) => s.key === part) ? part : ''
 
   const taskLine = (t: Task) => {
     const when = due(t, data.today)
@@ -208,7 +237,7 @@ export function Todo() {
         <h3 className={tone}>
           {label} <span className="todo-n">{tasks.length}</span>
         </h3>
-        <ul className="todo-cards todo-list">{tasks.map(taskLine)}</ul>
+        <ul className={look === 'rows' ? 'todo-list todo-lines' : 'todo-cards todo-list'}>{tasks.map(taskLine)}</ul>
       </>
     )
 
@@ -244,52 +273,61 @@ export function Todo() {
 
   return (
     <div className="todo">
-      <div className="todo-head">
-        <div>
-          <h1>To do</h1>
-          <span className="muted">
-            {longDate(data.today)} · {user?.name}
-          </span>
-        </div>
-        <div className="todo-figures">
-          <div className={late.length + todays.length > 0 ? 'tile hot' : 'tile'}>
-            <span>Tasks due today or late</span>
-            <strong>{late.length + todays.length}</strong>
+      {/* The page's own bar, as on every screen: whose list, which part of it, rows or cards, and the one way to add. */}
+      <PageBar>
+        <h1>To do</h1>
+        <span className="muted todo-day">{longDate(data.today)}</span>
+        {data.can_give && (
+          <div className="tabs flush">
+            <button type="button" className={view === 'mine' ? 'active' : ''} onClick={() => setView('mine')}>
+              My list <span>{data.tasks.length + waiting}</span>
+            </button>
+            <button type="button" className={view === 'given' ? 'active' : ''} onClick={() => setView('given')}>
+              Given to others
+            </button>
           </div>
-          <div className={urgent > 0 ? 'tile hot' : 'tile'}>
-            <span>Kinds of work waiting</span>
-            <strong>{waiting}</strong>
-          </div>
-          <div className="tile">
-            <span>Tasks done this week</span>
-            <strong>{data.done.length}</strong>
-          </div>
-        </div>
-      </div>
+        )}
+        {view === 'mine' && (
+          <>
+            <div className="tabs flush todo-parts" role="group" aria-label="Part of the list">
+              <button type="button" className={shownPart === '' ? 'active' : ''} onClick={() => setPart('')}>
+                All <span>{data.tasks.length + records}</span>
+              </button>
+              {data.tasks.length > 0 && (
+                <button type="button" className={shownPart === 'tasks' ? 'active' : ''} onClick={() => setPart('tasks')}>
+                  My tasks{' '}
+                  <span className={late.length + todays.length > 0 ? 'hot' : ''} title={late.length + todays.length > 0 ? `${late.length + todays.length} due today or late` : undefined}>
+                    {data.tasks.length}
+                  </span>
+                </button>
+              )}
+              {data.waiting.map((section) => (
+                <button key={section.key} type="button" className={shownPart === section.key ? 'active' : ''} onClick={() => setPart(section.key)}>
+                  {section.label} <span className={section.items.some((item) => item.urgent) ? 'hot' : ''}>{section.items.reduce((sum, item) => sum + cardsIn(item), 0)}</span>
+                </button>
+              ))}
+            </div>
+            <div className="tabs flush todo-look" role="group" aria-label="Show the waiting work as">
+              <button type="button" className={look === 'rows' ? 'active' : ''} aria-pressed={look === 'rows'} onClick={() => chooseLook('rows')}>
+                List
+              </button>
+              <button type="button" className={look === 'cards' ? 'active' : ''} aria-pressed={look === 'cards'} onClick={() => chooseLook('cards')}>
+                Cards
+              </button>
+            </div>
+          </>
+        )}
+        <span className="grow" />
+        <button type="button" className="btn ghost small-btn" onClick={() => void load()} aria-label="Refresh" title="Refresh: look at the records again now (the list also looks again by itself every two minutes)">
+          ↻
+        </button>
+        <button type="button" className="btn primary" onClick={write}>
+          + Add task
+        </button>
+      </PageBar>
       {failed && <p className="form-error">{failed}</p>}
 
       <section className="card">
-        {/* The one way to add, at the top, as on the front desk; below it, everything waiting, each card opening its record. */}
-        <div className="toolbar todo-bar">
-          {data.can_give && (
-            <div className="tabs flush">
-              <button type="button" className={view === 'mine' ? 'active' : ''} onClick={() => setView('mine')}>
-                My list <span>{data.tasks.length + waiting}</span>
-              </button>
-              <button type="button" className={view === 'given' ? 'active' : ''} onClick={() => setView('given')}>
-                Given to others
-              </button>
-            </div>
-          )}
-          <span className="grow" />
-          <button type="button" className="btn ghost small-btn" onClick={() => void load()}>
-            Refresh
-          </button>
-          <button type="button" className="btn primary" onClick={write}>
-            + Add task
-          </button>
-        </div>
-
           {writing && (
             <Popup
               title={editing !== null ? 'Change the task' : 'New task'}
@@ -361,7 +399,7 @@ export function Todo() {
 
           {view === 'mine' && (
             <>
-              {data.tasks.length > 0 && (
+              {data.tasks.length > 0 && (shownPart === '' || shownPart === 'tasks') && (
                 <div className="todo-section">
                   <h2 className="todo-part">Your tasks</h2>
                   {group('Late', late, 'late')}
@@ -371,19 +409,35 @@ export function Todo() {
                 </div>
               )}
 
-              <div className="todo-section">
-                <h2 className="todo-part">Waiting for you</h2>
-                <p className="muted small">Read from the hospital’s records. Each card opens the record it is about, and goes away by itself once the work is done.</p>
-                {data.waiting.length === 0 && <p className="todo-clear">Nothing is waiting for you right now.</p>}
-                {data.waiting.map((section) => (
-                  <div key={section.key} className="todo-group">
-                    <h3>{section.label}</h3>
-                    <ul className="todo-cards">{section.items.flatMap(cards)}</ul>
-                  </div>
-                ))}
-              </div>
+              {shownPart !== 'tasks' && (
+                <div className="todo-section">
+                  <h2 className="todo-part">Waiting for you</h2>
+                  <p className="muted small">Read from the hospital’s records. Each line opens the record it is about, and goes away by itself once the work is done.</p>
+                  {data.waiting.length === 0 && <p className="todo-clear">Nothing is waiting for you right now.</p>}
+                  {data.waiting
+                    .filter((section) => shownPart === '' || shownPart === section.key)
+                    .map((section) => {
+                      const all = section.items.flatMap(cards)
+                      // Cards are tall: a long section starts with its first few. Rows are short and are all shown.
+                      const cut = look === 'cards' && all.length > CARDS_FIRST && !whole.includes(section.key)
+                      return (
+                        <div key={section.key} className="todo-group">
+                          <h3>
+                            {section.label} <span className="todo-n">{all.length}</span>
+                          </h3>
+                          <ul className={look === 'rows' ? 'todo-cards as-rows' : 'todo-cards'}>{cut ? all.slice(0, CARDS_FIRST) : all}</ul>
+                          {cut && (
+                            <button type="button" className="link todo-all" onClick={() => setWhole([...whole, section.key])}>
+                              Show all {all.length} in {section.label}
+                            </button>
+                          )}
+                        </div>
+                      )
+                    })}
+                </div>
+              )}
 
-              {data.done.length > 0 && (
+              {data.done.length > 0 && (shownPart === '' || shownPart === 'tasks') && (
                 <details className="todo-done">
                   <summary>Tasks done in the last 7 days ({data.done.length})</summary>
                   <ul className="todo-list done">

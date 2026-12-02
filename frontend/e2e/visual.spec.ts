@@ -1306,6 +1306,48 @@ test.describe('the lab report on its A4 sheet', () => {
   })
 })
 
+test.describe('the To do screen', () => {
+  for (const width of [1256, 380]) {
+    test(`has its parts and its list or cards choice in the bar, and shows one part at a time when asked, at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await open(page, '/todo', 'Ring the oxygen supplier')
+      await installStripShown(page, width)
+      const parts = page.getByRole('group', { name: 'Part of the list' })
+      // The waiting work is short rows to begin with: every row is there, each a way to its record.
+      await expect(page.locator('.todo-cards.as-rows').first()).toBeVisible()
+      await expect(page.locator('.todo-group').filter({ hasText: 'Lab' }).locator('li.todo-card')).toHaveCount(15)
+      if (width > 768) {
+        // One bar, one row, nothing off the screen.
+        const bar = page.locator('.page-bar')
+        await expect(bar).toHaveCount(1)
+        const tops = await bar.locator('> *').evaluateAll((all) => all.filter((el) => el.getBoundingClientRect().width > 0).map((el) => Math.round(el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2)))
+        expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(10)
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true)
+      await expect(page).toHaveScreenshot(`todo-list-${width}.png`)
+
+      // One part at a time: the lab's work alone, then the person's own tasks alone.
+      await parts.getByRole('button', { name: /^Lab/ }).click()
+      await expect(page.getByRole('heading', { name: 'Your tasks' })).toHaveCount(0)
+      await expect(page.locator('.todo-group')).toHaveCount(1)
+      await parts.getByRole('button', { name: /^My tasks/ }).click()
+      await expect(page.getByRole('heading', { name: 'Your tasks' })).toBeVisible()
+      await expect(page.getByRole('heading', { name: 'Waiting for you' })).toHaveCount(0)
+      await parts.getByRole('button', { name: /^All/ }).click()
+
+      // As cards a long part starts with its first eight, and is kept that way when the screen is opened again.
+      await page.getByRole('group', { name: 'Show the waiting work as' }).getByRole('button', { name: 'Cards' }).click()
+      const lab = page.locator('.todo-group').filter({ hasText: 'Lab' })
+      await expect(lab.locator('li.todo-card')).toHaveCount(8)
+      await lab.getByRole('button', { name: 'Show all 15 in Lab' }).click()
+      await expect(lab.locator('li.todo-card')).toHaveCount(15)
+      await page.reload()
+      await expect(page.locator('.todo-cards').first()).toBeVisible()
+      await expect(page.locator('.todo-cards.as-rows')).toHaveCount(0)
+    })
+  }
+})
+
 test.describe('the pharmacy’s menus in the top bar', () => {
   test('a press on a group goes to its main page, and its list stays open while the pointer moves down into it', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
