@@ -18,6 +18,7 @@ import { dayIn, useKeptInAddress } from '../rangeInAddress'
 import { PatientLink } from '../components/PatientLink'
 import { useListCards } from '../listCards'
 import { useFreshness } from '../freshness'
+import { usePhone } from '../phone'
 import { FreshnessNote } from '../components/FreshnessNote'
 
 /** `day` is the window with all of one patient's orders of a day; its key names the patient and the day. */
@@ -68,6 +69,7 @@ export function Lab() {
   // The time the list was last fetched: waiting times are counted up to it.
   const [asOf, setAsOf] = useState(0)
   const searchBox = useRef<HTMLInputElement>(null)
+  const phone = usePhone()
 
   const searching = !patientId && query.trim().length >= 2
   // How current the list is, for the patient, search or day chosen: a failed load says so over the list.
@@ -147,11 +149,57 @@ export function Lab() {
     }
   }
 
+  // The pieces of the page's own bar. On a computer they stand in the second bar under the top bar (the owner,
+  // 2026-12-03: as on the front desk and the doctor's queue), and the card under it is all orders; on a phone they stay
+  // at the head of the card.
+  const dayPicker = !patientId && <DayStepper value={date} onChange={setDate} disabled={searching} />
+  const searchInput = !patientId && (
+    <input ref={searchBox} className={phone ? 'search' : 'bar-search'} type="search" placeholder={phone ? 'Patient, mobile, ID or order no.' : 'Patient or order no.'} aria-label="Find a lab order" title="Patient, mobile, ID or order number: finds lab orders on every date. Press / to come back to this box." value={query} onChange={(e) => setQuery(e.target.value)} />
+  )
+  const stepTabs = (
+    <div className="tabs flush" role="group" aria-label="What the order is waiting for">
+      <button className={step === '' ? 'active' : ''} onClick={() => setStep('')}>
+        All <span>{rows.length}</span>
+      </button>
+      {steps.map((s) => (
+        <button key={s} className={step === s ? 'active' : ''} onClick={() => setStep(s)}>
+          {STEP_LABEL[s]} <span>{counts[s]}</span>
+        </button>
+      ))}
+    </div>
+  )
+  const tally = workload && (
+    <span className="muted small workload" title="Each row is one patient; a patient can have several orders, and an order several tests">
+      {workload}
+    </span>
+  )
+  const newOrder = (
+    <button
+      className="btn primary"
+      onClick={() => {
+        setNotice('')
+        setPanel({ kind: 'new' })
+      }}
+    >
+      + New lab order
+    </button>
+  )
+
   return (
     <>
     <LabTabs />
+    {!phone && !patientMissing && (
+      <div className="page-bar lab-bar no-print">
+        {dayPicker}
+        {searchInput}
+        {stepTabs}
+        {tally}
+        <span className="page-tools">{newOrder}</span>
+      </div>
+    )}
     <div className="split">
-      <section className={`card lab-list ${panel && panel.kind !== 'day' ? 'beside-panel' : ''}`}>
+      {/* The results and a patient's day open as windows over the list; only a bill or a new order stands beside it. */}
+      <section className={`card lab-list ${panel && panel.kind !== 'day' && panel.kind !== 'results' ? 'beside-panel' : ''}`}>
         {patientId ? (
           <div className="context-banner" role="region" aria-label="The patient this list is for">
             <div>
@@ -189,43 +237,22 @@ export function Lab() {
           </div>
         ) : (
         <>
-        <div className="toolbar">
-          <h1>Lab</h1>
-          {!patientId && (
-            <>
-              <DayStepper value={date} onChange={setDate} disabled={searching} />
-              <input ref={searchBox} className="search" type="search" placeholder="Patient, mobile, ID or order no." title="Finds lab orders on every date. Press / to come back to this box." value={query} onChange={(e) => setQuery(e.target.value)} />
-            </>
-          )}
-          {patientId && <span className="grow" />}
-          <button
-            className="btn primary"
-            onClick={() => {
-              setNotice('')
-              setPanel({ kind: 'new' })
-            }}
-          >
-            + New lab order
-          </button>
-        </div>
-
-        <div className="desk-filters">
-          <div className="tabs flush" role="group" aria-label="What the order is waiting for">
-            <button className={step === '' ? 'active' : ''} onClick={() => setStep('')}>
-              All <span>{rows.length}</span>
-            </button>
-            {steps.map((s) => (
-              <button key={s} className={step === s ? 'active' : ''} onClick={() => setStep(s)}>
-                {STEP_LABEL[s]} <span>{counts[s]}</span>
-              </button>
-            ))}
-          </div>
-          {workload && (
-            <span className="muted small workload" title="Each row is one patient; a patient can have several orders, and an order several tests">
-              {workload}
-            </span>
-          )}
-        </div>
+        {!phone && <h1 className="sr-only">Lab</h1>}
+        {phone && (
+          <>
+            <div className="toolbar">
+              <h1>Lab</h1>
+              {dayPicker}
+              {searchInput}
+              {patientId && <span className="grow" />}
+              {newOrder}
+            </div>
+            <div className="desk-filters">
+              {stepTabs}
+              {tally}
+            </div>
+          </>
+        )}
 
         {notice && <p className="notice">{notice}</p>}
 
@@ -353,7 +380,8 @@ export function Lab() {
           }}
         />
       )}
-      {panel?.kind === 'results' && <LabResults key={panel.orderId} orderId={panel.orderId} onClose={() => leaveThen(() => setPanel(null))} onChange={load} />}
+      {/* The window asks by itself before results typed and not saved are lost. */}
+      {panel?.kind === 'results' && <LabResults key={panel.orderId} orderId={panel.orderId} onClose={() => setPanel(null)} onChange={load} />}
       {panel?.kind === 'bill' && <BillPanel key={panel.billId} billId={panel.billId} services={services} onClose={() => setPanel(null)} onChange={load} />}
       {dayOrders && (
         <LabDay

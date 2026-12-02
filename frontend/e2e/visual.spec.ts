@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
-import { TODAY, lastVisit, openWithFakeServer, overview, padLibrary, padVisit, user, writtenVisit } from './fakeServer'
+import { TODAY, labSettings, lastVisit, openWithFakeServer, overview, padLibrary, padVisit, reportedOrder, user, writtenVisit } from './fakeServer'
 
 /**
  * The screens as the hospital's staff see them, at the widths of the live tests (2026-11-30): 660px (a narrow laptop
@@ -1177,6 +1177,38 @@ test.describe('the doctor’s visit pad', () => {
       // Bringing the last visit over fills only what is empty: the history and findings written here stay as they are.
       await expect(page.getByLabel('About Headache')).toHaveValue('throbbing, relieved by sleep')
       await expect(page.getByLabel('Respiratory examination')).toHaveValue('Bilateral wheeze')
+    })
+  }
+})
+
+test.describe('the lab’s list and its results window', () => {
+  for (const width of [1280, 380]) {
+    test(`has its tools in the bar under the top bar, and results open in a window over the list, at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await page.route('**/api/lab/orders/42', (route) => route.fulfill({ json: { ...reportedOrder, id: 42, order_no: 'L000042' } }))
+      await page.route('**/api/lab/settings', (route) => route.fulfill({ json: labSettings }))
+      await open(page, '/lab', 'Sample Lakshmi Devi')
+      await installStripShown(page, width)
+      if (width > 768) {
+        // Day, search, what the orders wait for and the new order are one row in the page's own bar.
+        const bar = page.locator('.page-bar.lab-bar')
+        await expect(bar.getByRole('button', { name: '+ New lab order' })).toBeVisible()
+        await expect(bar.getByRole('group', { name: 'What the order is waiting for' })).toBeVisible()
+        const tops = await bar.locator('> *').evaluateAll((parts) => parts.filter((part) => getComputedStyle(part).display !== 'none').map((part) => Math.round(part.getBoundingClientRect().top + part.getBoundingClientRect().height / 2)))
+        expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(8)
+        await expect(page).toHaveScreenshot(`lab-list-${width}.png`)
+      }
+      await page.getByRole('button', { name: 'Enter results' }).click()
+      const results = page.getByRole('dialog')
+      await expect(results.getByRole('heading', { name: 'Results · L000042' })).toBeVisible()
+      await expect(results.getByText('Complete Blood Picture').first()).toBeVisible()
+      // The list behind is not squeezed into cards beside a panel any more.
+      await expect(page.locator('.lab-list.beside-panel')).toHaveCount(0)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true)
+      await expect(results).toHaveScreenshot(`lab-results-window-${width}.png`)
+      // Nothing typed: Close closes at once.
+      await results.getByRole('button', { name: 'Close' }).click()
+      await expect(page.getByRole('dialog')).toHaveCount(0)
     })
   }
 })

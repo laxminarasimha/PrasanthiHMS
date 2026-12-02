@@ -8,7 +8,8 @@ import { flagFor } from './labFlag'
 import { PatientLink } from './PatientLink'
 import { testLabel } from '../labName'
 import { ask } from '../questions'
-import { PanelClose, SidePanel } from './SidePanel'
+import { saved } from '../layers'
+import { Popup } from './Popup'
 
 type Props = {
   orderId: number
@@ -65,6 +66,8 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
   /** Shows the saved order. Only the test that was just saved has its typed values replaced, so work on the others is kept. */
   const apply = (next: LabOrder, reset: number | 'all' | null) => {
     setOrder(next)
+    // The window is told what was typed is kept, so closing it after a save asks nothing; work on other tests still does.
+    if (reset !== null) saved(panel.current)
     setDrafts((current) => Object.fromEntries(next.items.map((item) => [item.id, reset === 'all' || reset === item.id || !current[item.id] ? draftOf(item) : current[item.id]])))
   }
 
@@ -72,7 +75,7 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
   const typed = Boolean(order?.items.some((item) => drafts[item.id] && JSON.stringify(drafts[item.id]) !== JSON.stringify(draftOf(item))))
   useUnsaved(typed, 'Results typed for this order are not saved yet. Leave without saving them?')
 
-  const panel = useRef<HTMLElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     api.get<LabOrder>(`/lab/orders/${orderId}`).then((res) => {
@@ -85,9 +88,9 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
 
   if (!order)
     return (
-      <SidePanel className="card panel wide" panelRef={panel} onClose={onClose}>
-        Loading results…
-      </SidePanel>
+      <Popup kind="lab-results" focus="window" title="Results" onClose={onClose}>
+        <p className="muted">Loading results…</p>
+      </Popup>
     )
 
   const toCollect = order.items.filter((item) => item.stage === 'booked').length
@@ -193,22 +196,27 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
   const printUrl = `/lab/orders/${order.id}/print${printQuery ? `?${printQuery}` : ''}`
 
   return (
-    <SidePanel className="card panel wide" panelRef={panel} onClose={onClose}>
-      <div className="panel-head">
-        <div>
-          <h2>Results · {order.order_no}</h2>
-          <span className="muted">
-            <PatientLink id={order.patient.id}>{order.patient.name}</PatientLink> · {order.patient.uhid} · {order.patient.age_label} / {order.patient.gender.charAt(0).toUpperCase()}
-          </span>
-        </div>
-        <span className="row">
-          <a className="btn ghost" href={`/lab/orders/${order.id}/labels`} target="_blank" rel="noreferrer" title="A sticker for each sample tube: the patient, the order number and the tests">
-            Sample labels
-          </a>
-          <PanelClose />
-        </span>
-      </div>
-
+    // A window over the lab's list (the owner, 2026-12-03, as in HealthPlix): the whole width for the sheet of results,
+    // and the list behind stays as it was. It opens at its top; the first empty result box takes the cursor by itself.
+    <Popup
+      kind="lab-results"
+      focus="window"
+      onClose={onClose}
+      unsaved={typed}
+      title={<>Results · {order.order_no}</>}
+      sub={
+        <>
+          <PatientLink id={order.patient.id}>{order.patient.name}</PatientLink> · {order.patient.uhid} · {order.patient.age_label} / {order.patient.gender.charAt(0).toUpperCase()}
+          {order.referred_by ? ` · Ref. ${order.referred_by}` : ''}
+        </>
+      }
+      actions={
+        <a className="btn ghost" href={`/lab/orders/${order.id}/labels`} target="_blank" rel="noreferrer" title="A sticker for each sample tube: the patient, the order number and the tests">
+          Sample labels
+        </a>
+      }
+    >
+      <div ref={panel} className="lab-results-body">
       <div className="print-bar">
         <label className="check flush">
           <input type="checkbox" checked={letterhead} onChange={(e) => setLetterhead(e.target.checked)} />
@@ -516,6 +524,7 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
         {fileError && <p className="form-error">{fileError}</p>}
         <p className="muted small">PDF or image, up to 10 MB. Files are kept with the order and are not part of the printed report.</p>
       </section>
-    </SidePanel>
+      </div>
+    </Popup>
   )
 }
