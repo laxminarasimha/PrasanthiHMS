@@ -1983,11 +1983,15 @@ td strong { font-weight: 650; }
 ::selection { background: var(--brand-soft); }
 
 /* ---- The doctor's visit pad: a header that stays put, and a bar to jump between its parts ---- */
-.pad-head { position: sticky; top: var(--bar-h); z-index: 6; margin: -20px -20px 14px; padding: 14px 20px 0; background: var(--surface); border-bottom: 1px solid var(--border); border-radius: 14px 14px 0 0; box-shadow: 0 6px 12px -8px var(--shadow); }
-.pad-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'back who acts' 'back info end'; grid-gap: 4px 12px; align-items: center; margin-bottom: 8px; }
-.pad-back { grid-area: back; align-self: start; }
-.pad-who { grid-area: who; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
-.pad-who h1 { margin: 0; }
+/* The visit pad's own bar: under the top bar, across the whole screen like every page's bar, and in sight while the
+   pad scrolls. One row on a laptop: back, who, their card and summary, then the saving and the ways out. */
+.pad-head { position: sticky; top: var(--bar-h); z-index: 6; margin: -22px -22px 16px; padding: 6px 20px 0; background: var(--surface); border-bottom: 1px solid var(--border); box-shadow: 0 2px 6px var(--shadow-soft); }
+.pad-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 2px; }
+.pad-back { flex: none; }
+.pad-who { flex: 0 1 auto; min-width: 0; }
+.pad-who h1 { margin: 0; font-size: 1.12rem; line-height: 1.25; }
+.pad-links { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pad-links .btn .icon { margin-right: 5px; }
 /* A patient found from the doctor's screens: see them now, or only read their card. Two large choices, each saying what it does. */
 .found-choices { display: grid; grid-gap: 10px; }
 .found-choices .btn { display: grid; grid-gap: 3px; justify-items: start; width: 100%; padding: 12px 16px; text-align: left; white-space: normal; }
@@ -1995,10 +1999,8 @@ td strong { font-weight: 650; }
 /* Which doctor, asked of someone who is not the doctor: one button a doctor, the whole width, easy to press. */
 .doctor-choices { list-style: none; margin: 0; padding: 0; display: grid; grid-gap: 8px; }
 .doctor-choices .btn { width: 100%; justify-content: flex-start; text-align: left; }
-.pad-acts, .pad-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-.pad-acts { grid-area: acts; }
-.pad-end { grid-area: end; align-self: start; }
-.pad-info { grid-area: info; margin: 0; font-size: 0.9rem; line-height: 1.5; }
+.pad-acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-left: auto; }
+.pad-info { margin: 0; font-size: 0.8rem; line-height: 1.35; }
 .pad-info span { white-space: nowrap; }
 .nowrap { white-space: nowrap; }
 .pad-head h1 small { font-size: 0.95rem; font-weight: 500; }
@@ -2016,6 +2018,7 @@ td strong { font-weight: 650; }
 .btn.wait { background: var(--accent-soft); border-color: var(--accent-line); color: var(--text); }
 .btn.wait:hover:not(:disabled) { border-color: var(--accent); }
 .btn.end-visit { margin-left: 12px; }
+.pad-acts .btn.end-visit { margin-left: 4px; }
 .ready-check p { margin: 0 0 8px; }
 .ready-check p:last-child { margin-bottom: 0; }
 .pad-jump { position: relative; display: flex; gap: 1px; overflow-x: auto; scrollbar-width: none; padding-bottom: 0; }
@@ -2036,9 +2039,9 @@ td strong { font-weight: 650; }
   .pad-head { display: contents; }
   /* The saving and the ways out each take a whole row: sharing columns with Queue and the name, they pushed Queue
      wide, squeezed the name and ran over each other. */
-  .pad-top { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'back who' 'info info' 'acts acts' 'end end'; margin-bottom: 12px; }
-  .pad-back { align-self: center; }
-  .pad-acts { justify-content: flex-start; align-self: start; }
+  .pad-top { margin: 0 0 10px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+  .pad-who { flex: 1 1 60%; }
+  .pad-acts { justify-content: flex-start; margin-left: 0; flex-basis: 100%; }
   .pad-info span { white-space: normal; }
   .pad-jump { position: sticky; top: var(--bar-h); z-index: 6; background: var(--surface); margin: 0 -12px 10px; padding: 0 8px; border-bottom: 1px solid var(--border); box-shadow: 0 6px 10px -8px var(--shadow); }
   .pad-section { scroll-margin-top: calc(var(--bar-h) + 56px); }

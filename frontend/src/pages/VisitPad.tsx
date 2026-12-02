@@ -17,6 +17,8 @@ import type { Consultation, DoctorLibrary, LabCatalogueTest, LabOrder, PhraseKin
 import { testLabel } from '../labName'
 import { LabOrderLink } from '../components/RecordLinks'
 import { ask } from '../questions'
+import { Popup } from '../components/Popup'
+import { Icon } from '../components/Icon'
 
 /** The vitals, each with a name short enough for all of them to sit in one row, and its full name for a screen reader. */
 const VITALS = [
@@ -101,6 +103,8 @@ export function VisitPad() {
   const [investigations, setInvestigations] = useState<{ name: string; result: string; date: string }[]>([])
   const [suggestions, setSuggestions] = useState<string[]>([])
   const [history, setHistory] = useState<Consultation[]>([])
+  // The health summary, lab results and past visits: a window opened from the pad's bar, so the pad has the whole width.
+  const [summaryOpen, setSummaryOpen] = useState(false)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
@@ -444,11 +448,11 @@ export function VisitPad() {
   const padEnd = !completed && (
     <>
       {!(visit.appointment.status === 'ongoing' && visit.appointment.awaiting_reports) && (
-        <button type="button" className="btn wait" disabled={saving} onClick={() => save('waiting')} title="Save, and show the patient as gone for lab reports: the visit stays open">
+        <button type="button" className="btn wait small-btn" disabled={saving} onClick={() => save('waiting')} title="Save, and show the patient as gone for lab reports: the visit stays open">
           Waiting for lab reports
         </button>
       )}
-      <button type="button" className="btn primary end-visit" disabled={saving} onClick={() => void endVisit()} title="Finish the visit: a last look at what is written comes first">
+      <button type="button" className="btn primary end-visit small-btn" disabled={saving} onClick={() => void endVisit()} title="Finish the visit: a last look at what is written comes first">
         End consultation
       </button>
     </>
@@ -847,13 +851,13 @@ export function VisitPad() {
   }
 
   return (
-    <div className="split main-first">
-      <section className="card">
-        {/* Stays at the top while the pad scrolls: who the patient is, saving, and a way to jump to any part. */}
-        <div className="pad-head">
-          {/* Two rows: who the patient is and the saving, then the visit's details and the two ways out of it. */}
+    <>
+      {/* The pad's own bar under the top bar, across the whole screen (the owner, 2026-12-02): the way back to the queue,
+          who the patient is, their card and their health summary, and the saving and the ways out of the visit. It stays
+          in sight while the pad scrolls, with the bar of parts under it. The pad itself is all boxes to write in. */}
+      <div className="pad-head">
           <div className="pad-top">
-            <Link className="btn ghost pad-back" to="/doctor">
+            <Link className="btn ghost small-btn pad-back" to="/doctor">
               ← Queue
             </Link>
             <div className="pad-who">
@@ -863,47 +867,55 @@ export function VisitPad() {
                   {visit.patient.age_label} / {visit.patient.gender.charAt(0).toUpperCase()}
                 </small>
               </h1>
+              {/* Each piece keeps its words together, so a narrow screen breaks the line between pieces, not inside one. */}
+              <p className="pad-info muted">
+                <span>{visit.patient.uhid}</span> · <span>{visit.patient.mobile}</span>
+                {visit.patient.blood_group ? (
+                  <>
+                    {' '}
+                    · <span>{visit.patient.blood_group}</span>
+                  </>
+                ) : null}{' '}
+                {/* Short, so the bar is one row: the doctor and the time; the day too when it is not today. */}
+                · <span title={`${visit.service?.name ?? 'Visit'} with ${visit.doctor.name}, ${longDate(visit.appointment.scheduled_at)} ${clock(visit.appointment.scheduled_at)}`}>{visit.doctor.name},</span>{' '}
+                <span>
+                  {visit.appointment.scheduled_at.slice(0, 10) === today() ? '' : `${longDate(visit.appointment.scheduled_at)} `}
+                  {clock(visit.appointment.scheduled_at)}
+                </span>
+              </p>
+            </div>
+            {visit.patient.allergies && <span className="pill off">Allergic to {visit.patient.allergies}</span>}
+            {completed && <span className="pill ok">Completed</span>}
+            {!completed && visit.appointment.status === 'ongoing' && visit.appointment.awaiting_reports && <span className="pill status-arrived">Waiting for lab reports</span>}
+            <div className="pad-links">
               {/* The whole patient page (bills, visits, reports, admissions) is one press from any visit. */}
               <Link className="btn ghost small-btn pad-card" to={`/patients/${visit.patient.id}`} title="Everything about this patient: visits, bills, lab reports and admissions">
                 Patient card →
               </Link>
-              {visit.patient.allergies && <span className="pill off">Allergic to {visit.patient.allergies}</span>}
-              {completed && <span className="pill ok">Completed</span>}
-              {!completed && visit.appointment.status === 'ongoing' && visit.appointment.awaiting_reports && <span className="pill status-arrived">Waiting for lab reports</span>}
+              {/* What stood in a panel beside the pad: the health summary, the lab results and the past visits, in one window. */}
+              <button type="button" className="btn ghost small-btn" onClick={() => setSummaryOpen(true)} title="Long-term conditions, medicines, surgeries, lab results and past visits">
+                <Icon name="pulse" size={16} /> Health summary
+              </button>
             </div>
             <div className="pad-acts">
               {writing && <span className={`save-state ${unsaved ? 'unsaved' : ''}`}>{saving ? 'Saving…' : unsaved ? 'Not saved yet' : visit.consultation ? 'All saved' : ''}</span>}
               {visit.consultation && (
-                <a className="btn ghost" href={`/visits/${visit.appointment.id}/print`} target="_blank" rel="noreferrer">
+                <a className="btn ghost small-btn" href={`/visits/${visit.appointment.id}/print`} target="_blank" rel="noreferrer">
                   Print
                 </a>
               )}
               {writing && (
-                <button type="button" className="btn ghost" disabled={saving} onClick={() => save('draft')} title="Ctrl + S">
+                <button type="button" className="btn ghost small-btn" disabled={saving} onClick={() => save('draft')} title="Ctrl + S">
                   {completed ? 'Save changes' : 'Save draft'}
                 </button>
               )}
               {completed && canWrite && !correcting && (
-                <button type="button" className="btn ghost" onClick={() => setCorrecting(true)} title="Finished today: it can be corrected until midnight, then only amendments are added">
+                <button type="button" className="btn ghost small-btn" onClick={() => setCorrecting(true)} title="Finished today: it can be corrected until midnight, then only amendments are added">
                   Correct this visit
                 </button>
               )}
+              {canWrite && padEnd}
             </div>
-            {/* Each piece keeps its words together, so a narrow screen breaks the line between pieces, not inside one. */}
-            <p className="pad-info muted">
-              <span>{visit.patient.uhid}</span> · <span>{visit.patient.mobile}</span>
-              {visit.patient.blood_group ? (
-                <>
-                  {' '}
-                  · <span>{visit.patient.blood_group}</span>
-                </>
-              ) : null}{' '}
-              · <span>{visit.service?.name ?? 'Visit'} with {visit.doctor.name},</span>{' '}
-              <span>
-                {longDate(visit.appointment.scheduled_at)} {clock(visit.appointment.scheduled_at)}
-              </span>
-            </p>
-            {canWrite && padEnd && <div className="pad-end">{padEnd}</div>}
           </div>
           <nav className="pad-jump" aria-label="Parts of the visit pad">
             {jump.map((key) => (
@@ -912,7 +924,8 @@ export function VisitPad() {
               </button>
             ))}
           </nav>
-        </div>
+      </div>
+      <section className="card">
 
         {notice && <p className="notice">{notice}</p>}
         {errorList.length > 0 && (
@@ -1042,8 +1055,8 @@ export function VisitPad() {
         <FormsPanel url={`/appointments/${visit.appointment.id}/forms`} use="doctor" canEdit={canEdit} />
       </section>
 
-      <aside className="card panel">
-        <h2>Health summary</h2>
+      {summaryOpen && (
+      <Popup size="wide" kind="health-summary" title="Health summary" sub={`${visit.patient.name} · ${visit.patient.uhid}`} onClose={() => setSummaryOpen(false)}>
         <HealthSummary
           patientId={visit.patient.id}
           canEdit={canEdit}
@@ -1131,7 +1144,8 @@ export function VisitPad() {
             )}
           </details>
         ))}
-      </aside>
-    </div>
+      </Popup>
+      )}
+    </>
   )
 }
