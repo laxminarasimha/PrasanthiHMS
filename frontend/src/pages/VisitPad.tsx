@@ -12,7 +12,7 @@ import { FormsPanel } from '../components/FormsPanel'
 import { MedicineRows, emptyMedicine, filledMedicines } from '../components/MedicineRows'
 import { PhraseChips } from '../components/PhraseChips'
 import { ReferralList } from '../components/ReferralList'
-import { clock, longDate, rupees, stampDate, stampTime, today } from '../format'
+import { clock, longDate, rupees, stampDate, stampDay, stampTime, today } from '../format'
 import type { Consultation, DoctorLibrary, LabCatalogueTest, LabOrder, PhraseKind, PrescribedMedicine as Medicine, PrescriptionTemplate, RxGroup, Visit } from '../types'
 import { testLabel } from '../labName'
 import { LabOrderLink } from '../components/RecordLinks'
@@ -555,6 +555,29 @@ export function VisitPad() {
     if (filled().length === 0 && lastVisit.medicines.length) setMedicines(lastVisit.medicines.map(({ id: _id, ...rest }) => rest))
     setNotice(`The last visit (${lastDay}) was brought into the empty parts. Check each before completing the visit.`)
   }
+  // The review of a patient seen before: how long ago, and what becomes of each medicine given then.
+  const daysSince = lastVisit?.completed_at ? Math.round((Date.parse(`${visit.appointment.scheduled_at.slice(0, 10)}T00:00:00`) - Date.parse(`${stampDay(lastVisit.completed_at)}T00:00:00`)) / 86400000) : null
+  const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+  const onToday = (name: string) => medicines.some((mine) => sameName(mine.medicine, name))
+  const stopLine = (name: string) => `Stop ${name}`
+  const stopped = (name: string) => form.advice.split('\n').some((line) => sameName(line, stopLine(name)))
+  const keepOne = (rows: Medicine[]) => (rows.length ? rows : [emptyMedicine()])
+  const continueMedicine = ({ id: _id, ...m }: Medicine) => {
+    if (stopped(m.medicine)) setForm((f) => ({ ...f, advice: f.advice.split('\n').filter((line) => !sameName(line, stopLine(m.medicine))).join('\n') }))
+    if (!onToday(m.medicine)) addMedicines([m as Medicine])
+  }
+  /** Given again, with the cursor in its dose: what is usually changed. */
+  const changeMedicine = (m: Medicine) => {
+    const row = onToday(m.medicine) ? medicines.findIndex((mine) => sameName(mine.medicine, m.medicine)) : filled().length
+    continueMedicine(m)
+    window.setTimeout(() => document.querySelector<HTMLInputElement>(`[data-rx="${row}-dose"]`)?.focus(), 60)
+  }
+  /** Stopped: off today's list, and said in the advice so the patient reads it. Pressed again, it is taken back. */
+  const stopMedicine = (name: string) => {
+    const was = stopped(name)
+    setForm((f) => ({ ...f, advice: was ? f.advice.split('\n').filter((line) => !sameName(line, stopLine(name))).join('\n') : f.advice.trim() ? `${f.advice.trimEnd()}\n${stopLine(name)}` : stopLine(name) }))
+    if (!was && onToday(name)) setMedicines(keepOne(medicines.filter((mine) => !sameName(mine.medicine, name))))
+  }
   const lastHasSomething = Boolean(lastVisit) && (CARRIED.some(({ key }) => (lastVisit?.[key] ?? '').trim()) || (lastVisit?.medicines.length ?? 0) > 0)
   // The last visit's vitals in one line, to read today's against.
   const lastVitals = lastVisit
@@ -566,6 +589,13 @@ export function VisitPad() {
         lastVisit.spo2 ? `SpO₂ ${lastVisit.spo2}%` : '',
         lastVisit.resp_rate ? `RR ${lastVisit.resp_rate}` : '',
       ].filter(Boolean)
+    : []
+  // Today's vitals against the last visit's: only those that have moved.
+  const vitalMoves = lastVisit
+    ? VITALS.filter((v) => v.key !== 'height_cm')
+        .map((v) => ({ label: v.key === 'bp_systolic' ? 'BP sys' : v.key === 'bp_diastolic' ? 'BP dia' : v.label, unit: v.key.startsWith('bp_') ? '' : ` ${v.unit}`, was: Number(lastVisit[v.key]), now: Number(form[v.key]) }))
+        .filter((move) => move.was > 0 && move.now > 0 && move.now !== move.was)
+        .map((move) => ({ ...move, by: Math.round((move.now - move.was) * 10) / 10 }))
     : []
   const vitalBox = (key: (typeof VITALS)[number]['key'], placeholder?: string) => {
     const v = VITALS.find((one) => one.key === key)!
@@ -624,6 +654,17 @@ export function VisitPad() {
               {v.full}: {errors[v.key]}
             </span>
           ))}
+          {vitalMoves.length > 0 && (
+            <p className="small vital-moves" aria-label="Change since the last visit">
+              Since the last visit:{' '}
+              {vitalMoves.map((move) => (
+                <span key={move.label} className={move.by > 0 ? 'up' : 'down'}>
+                  {move.label} {move.by > 0 ? '↑' : '↓'} {Math.abs(move.by)}
+                  {move.unit}
+                </span>
+              ))}
+            </p>
+          )}
           {lastVitals.length > 0 && (
             <p className="muted small last-vitals">
               Last visit, {lastDay}: {lastVitals.join(' · ')}
@@ -1025,12 +1066,80 @@ export function VisitPad() {
           <div className={`allergy ${form.allergies.trim() ? 'has' : ''}`}>
             <TextField label="Allergies (kept on the patient's record)" placeholder="None known" value={form.allergies} onChange={set('allergies')} error={errors.allergies} />
           </div>
-          {writing && lastHasSomething && (
-            <div className="pad-tools">
-              <button type="button" className="btn ghost small-btn" onClick={carryAll} title="Fills only the parts of this visit that are still empty, the medicines too. Nothing you have written is changed.">
-                ↺ Fill the empty parts from the last visit · {lastDay}
-              </button>
-            </div>
+          {/* A patient seen before: the last visit beside today's (the owner's plan, stage 3). What was found and
+              given then, and for each medicine whether it goes on, is changed or is stopped. */}
+          {writing && !completed && lastVisit && lastHasSomething && (
+            <details className="last-visit" open>
+              <summary>
+                <strong>Last visit · {lastDay}</strong>
+                <span className="muted">
+                  {lastVisit.doctor ? ` · ${lastVisit.doctor.name}` : ''}
+                  {daysSince !== null && daysSince >= 0 ? ` · ${daysSince === 0 ? 'earlier today' : daysSince === 1 ? 'yesterday' : `${daysSince} days ago`}` : ''}
+                </span>
+              </summary>
+              <dl className="last-facts">
+                {lastVisit.diagnosis && (
+                  <div>
+                    <dt>Diagnosis</dt>
+                    <dd>{lastVisit.diagnosis.split('\n').join('; ')}</dd>
+                  </div>
+                )}
+                {lastVisit.complaints && (
+                  <div>
+                    <dt>Complaints</dt>
+                    <dd>{lastVisit.complaints.split('\n').join('; ')}</dd>
+                  </div>
+                )}
+                {lastVisit.assessment_plan && (
+                  <div>
+                    <dt>Plan</dt>
+                    <dd>{lastVisit.assessment_plan}</dd>
+                  </div>
+                )}
+                {lastVisit.advice && (
+                  <div>
+                    <dt>Advice</dt>
+                    <dd>{lastVisit.advice.split('\n').join('; ')}</dd>
+                  </div>
+                )}
+              </dl>
+              {lastVisit.medicines.length > 0 && (
+                <ul className="last-meds" aria-label="Medicines given at the last visit">
+                  {lastVisit.medicines.map((m) => {
+                    const on = onToday(m.medicine)
+                    const off = stopped(m.medicine)
+                    return (
+                      <li key={m.id ?? m.medicine} className={off ? 'stopped' : on ? 'on' : ''}>
+                        <span className="last-med">
+                          <b>{m.medicine}</b> <span className="muted">{[m.dose, m.frequency, m.timing, m.duration].filter(Boolean).join(' · ')}</span>
+                        </span>
+                        <span className="last-med-acts" role="group" aria-label={`${m.medicine} today`}>
+                          <button type="button" className={on ? 'on' : ''} aria-pressed={on} onClick={() => (on ? setMedicines(keepOne(medicines.filter((mine) => !sameName(mine.medicine, m.medicine)))) : continueMedicine(m))} title="Give it again as it was">
+                            {on ? '✓ Continued' : 'Continue'}
+                          </button>
+                          <button type="button" onClick={() => changeMedicine(m)} title="Give it again, and go to its dose to change it">
+                            Change
+                          </button>
+                          <button type="button" className={off ? 'off' : ''} aria-pressed={off} onClick={() => stopMedicine(m.medicine)} title="Not given today, and “Stop …” is written in the advice">
+                            {off ? '✓ Stopped' : 'Stop'}
+                          </button>
+                        </span>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+              <div className="last-acts">
+                {lastVisit.medicines.some((m) => !onToday(m.medicine) && !stopped(m.medicine)) && (
+                  <button type="button" className="btn ghost small-btn" onClick={() => lastVisit.medicines.filter((m) => !onToday(m.medicine) && !stopped(m.medicine)).length && addMedicines(lastVisit.medicines.filter((m) => !onToday(m.medicine) && !stopped(m.medicine)).map(({ id: _id, ...rest }) => rest as Medicine))}>
+                    Continue all the medicines
+                  </button>
+                )}
+                <button type="button" className="btn ghost small-btn" onClick={carryAll} title="Fills only the parts of this visit that are still empty, the medicines too. Nothing you have written is changed.">
+                  ↺ Fill the empty parts from the last visit · {lastDay}
+                </button>
+              </div>
+            </details>
           )}
           {library && (
             <div className="pad-tools">
