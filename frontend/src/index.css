@@ -2205,10 +2205,25 @@ td strong { font-weight: 650; }
 /* "From last visit" for a part stands with the part's name, not as a line of its own under every box: under the name
    down the left on a computer, at the right of the part's heading on a phone. */
 .pad-section { position: relative; }
-.pad-section > .pad-body > .from-last.side { position: absolute; top: 0; right: 0; margin: 0; padding: 2px 0 2px 8px; font-size: 0.8rem; background: var(--surface); white-space: nowrap; }
+.pad-section > .pad-body > .pad-side { position: absolute; top: 0; right: 0; display: flex; align-items: center; gap: 8px; padding-left: 8px; background: var(--surface); white-space: nowrap; }
+.pad-side .from-last.side { margin: 0; padding: 2px 0; font-size: 0.8rem; }
+.pad-more { padding: 0 6px; font-size: 1.05rem; line-height: 1.2; text-decoration: none; border-radius: 6px; color: var(--muted); }
+.pad-more:hover, .pad-more[aria-expanded='true'] { background: var(--brand-soft); color: var(--brand-dark); text-decoration: none; }
+.pad-more.has { color: var(--brand); }
+.pad-more small { font-size: 0.72rem; font-weight: 600; }
+.pad-menu { position: absolute; z-index: 5; top: 100%; right: 0; min-width: 230px; max-width: 300px; margin-top: 4px; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 10px 24px -10px var(--shadow); white-space: normal; }
+.pad-menu button[role='menuitem'] { display: block; width: 100%; padding: 7px 9px; font: inherit; font-size: 0.88rem; text-align: left; color: var(--text); background: none; border: 0; border-radius: 6px; cursor: pointer; }
+.pad-menu button[role='menuitem']:hover:not(:disabled) { background: var(--brand-soft); }
+.pad-menu button[role='menuitem']:disabled { color: var(--muted); opacity: 0.6; cursor: default; }
+.pad-menu button.danger:not(:disabled) { color: var(--danger); }
+.pad-menu-name { display: block; padding: 4px 9px 2px; }
+.pad-menu-row { display: flex; align-items: center; gap: 4px; }
+.pad-menu-row > button[role='menuitem'] { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 @media screen and (min-width: 901px) {
   .pad-section.labelled { min-height: 66px; }
-  .pad-section.labelled > .pad-body > .from-last.side { top: 34px; left: 0; right: auto; width: 148px; padding: 2px 0; text-align: left; font-weight: 500; }
+  .pad-section.labelled > .pad-body > .pad-side { top: 34px; left: 0; right: auto; width: 162px; padding: 0; justify-content: flex-start; gap: 2px; background: none; }
+  .pad-side .pad-more { padding: 0 4px; }
+  .pad-menu { left: 0; right: auto; }
 }
 @media screen and (max-width: 700px) {
   :root { --bar-h: 52px; }

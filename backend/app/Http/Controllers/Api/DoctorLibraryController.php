@@ -175,10 +175,13 @@ class DoctorLibraryController extends Controller
 
     // ---- The doctor's own lists for the visit pad ----
 
+    /** The parts of the pad that are words, for which a doctor may keep texts of their own. */
+    public const TEXT_PARTS = ['complaints', 'history', 'past_medication', 'general_exam_notes', 'findings', 'diagnosis', 'assessment_plan', 'tests_advised', 'advice'];
+
     /** The lists as the pad reads them: always both, each a list. */
     public static function padLists(?array $kept): array
     {
-        return ['complaints' => array_values($kept['complaints'] ?? []), 'diagnosis_sets' => array_values($kept['diagnosis_sets'] ?? [])];
+        return ['complaints' => array_values($kept['complaints'] ?? []), 'diagnosis_sets' => array_values($kept['diagnosis_sets'] ?? []), 'part_texts' => array_values($kept['part_texts'] ?? [])];
     }
 
     /**
@@ -199,6 +202,12 @@ class DoctorLibraryController extends Controller
             'diagnosis_sets.*.diagnosis' => ['required', 'string', 'max:255'],
             'diagnosis_sets.*.tests_advised' => ['nullable', 'string', 'max:5000'],
             'diagnosis_sets.*.advice' => ['nullable', 'string', 'max:5000'],
+            // A text the doctor keeps for one part of the pad (an advice sheet, a usual plan). Left out by a screen
+            // opened before these existed: what is kept then stays as it is.
+            'part_texts' => ['sometimes', 'array', 'max:300'],
+            'part_texts.*.part' => ['required', 'string', Rule::in(self::TEXT_PARTS)],
+            'part_texts.*.name' => ['required', 'string', 'max:80'],
+            'part_texts.*.text' => ['required', 'string', 'max:5000'],
         ] + $this->medicineRules('diagnosis_sets.*.medicines', 'nullable'));
 
         $once = fn (array $rows, string $key) => collect($rows)->keyBy(fn ($row) => mb_strtolower(trim($row[$key])))->values();
@@ -214,6 +223,11 @@ class DoctorLibraryController extends Controller
         ];
         $ownerId = $this->owner($request);
         $owner = $ownerId === $request->user()->id ? $request->user() : User::findOrFail($ownerId);
+        // One text of a name for a part; the later one is kept.
+        $lists['part_texts'] = array_key_exists('part_texts', $data)
+            ? collect($data['part_texts'])->keyBy(fn ($t) => $t['part'].'|'.mb_strtolower(trim($t['name'])))->values()
+                ->map(fn ($t) => ['part' => $t['part'], 'name' => trim($t['name']), 'text' => trim($t['text'])])->all()
+            : array_values($owner->pad_lists['part_texts'] ?? []);
         $owner->update(['pad_lists' => $lists]);
 
         return response()->json(self::padLists($lists));

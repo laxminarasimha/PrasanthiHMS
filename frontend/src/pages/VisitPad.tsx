@@ -21,6 +21,7 @@ import { ask } from '../questions'
 import { ComplaintRows } from '../components/pad/ComplaintRows'
 import { LineRows } from '../components/LineRows'
 import { EarlierDays, LabOfDay, PharmacyOfDay } from '../components/pad/DayRecords'
+import { PartTools } from '../components/pad/PartTools'
 import { DiagnosisRows } from '../components/pad/DiagnosisRows'
 import { HistoryParts } from '../components/pad/HistoryParts'
 import { SystemicExam } from '../components/pad/SystemicExam'
@@ -252,6 +253,9 @@ export function VisitPad() {
         }
         const first = parts.find((part) => onScreen.has(part.dataset.pad ?? ''))
         if (first) setHere(first.dataset.pad ?? '')
+        // At the very top the first part may still be under the cards over it, with none in the band watched: the
+        // mark then goes back to the first part instead of staying on the one last passed.
+        else if (window.scrollY < 10 && parts[0]) setHere(parts[0].dataset.pad ?? '')
       },
       { rootMargin: `-${landing + 7}px 0px -45% 0px` },
     )
@@ -599,12 +603,35 @@ export function VisitPad() {
     if (was) setForm((f) => ({ ...f, [key]: f[key].trim() ? `${f[key].trimEnd()}\n${was}` : was }))
   }
   /** The small button beside a part's name that brings that part over from the last visit. */
-  const lastButton = (key: (typeof CARRIED)[number]['key']) =>
-    writing && fromLast(key) ? (
+  const lastLink = (key: (typeof CARRIED)[number]['key']) =>
+    fromLast(key) ? (
       <button type="button" className="link from-last side" onClick={() => carry(key)} title={`Last visit, ${lastDay}: ${fromLast(key)}`} aria-label={`From last visit · ${lastDay}`}>
         ↺ Last visit · {lastDay}
       </button>
     ) : null
+  /**
+   * The tools beside a part's name: from the last visit, the doctor's own kept texts for the part, keep, clear.
+   * A part with more than words (the signs of the general examination, the codes of a diagnosis) gives its own
+   * "from last visit" and its own way of clearing.
+   */
+  const partTools = (key: (typeof CARRIED)[number]['key'], name: string, own: { last?: ReactNode; clear?: () => void; filled?: boolean } = {}) => {
+    if (!writing) return null
+    const texts = padLists.part_texts ?? []
+    const others = (called: string) => texts.filter((t) => !(t.part === key && t.name.trim().toLowerCase() === called.trim().toLowerCase()))
+    return (
+      <PartTools
+        name={name}
+        last={own.last !== undefined ? own.last : lastLink(key)}
+        text={form[key].trim() || (own.filled ? ' ' : '')}
+        keepable={Boolean(form[key].trim())}
+        onClear={own.clear ?? (() => set(key)(''))}
+        kept={texts.filter((t) => t.part === key)}
+        onUse={(text) => setForm((f) => ({ ...f, [key]: f[key].trim() ? `${f[key].trimEnd()}\n${text}` : text }))}
+        onKeep={(called) => savePadLists({ ...padLists, part_texts: [...others(called), { part: key, name: called, text: form[key].trim() }] })}
+        onDrop={(called) => savePadLists({ ...padLists, part_texts: others(called) })}
+      />
+    )
+  }
   const lastMedicines = (lastVisit?.medicines ?? []).filter((m) => !medicines.some((mine) => mine.medicine.trim().toLowerCase() === m.medicine.trim().toLowerCase()))
   const lastCodes = (lastVisit?.diagnosis_codes ?? []).filter((d) => !codes.some((c) => c.code === d.code))
   const lastSigns = lastVisit?.general_exam && SIGNS.some((sign) => lastVisit.general_exam?.[sign.key] && !exam[sign.key]) ? lastVisit.general_exam : null
@@ -751,7 +778,7 @@ export function VisitPad() {
           {/* A table, as in HealthPlix; the hospital's list of complaints is offered while one is typed. */}
           <ComplaintRows value={form.complaints} onChange={set('complaints')} own={padLists.complaints} invalid={Boolean(errors.complaints)} />
           {errors.complaints && <span className="field-error block">{errors.complaints}</span>}
-          {lastButton('complaints')}
+          {partTools('complaints', 'Complaints')}
           </>
     ),
     history: (
@@ -763,7 +790,7 @@ export function VisitPad() {
               {errors.history && <span className="field-error block">{errors.history}</span>}
             </>
           )}
-          {!hidden('history', 'history') && lastButton('history')}
+          {!hidden('history', 'history') && partTools('history', 'History')}
           </>
     ),
     past_medication: (
@@ -773,7 +800,7 @@ export function VisitPad() {
               <textarea rows={2} placeholder="Medicines the patient is already taking" value={form.past_medication} onChange={(e) => set('past_medication')(e.target.value)} />
             </Field>
           )}
-          {!hidden('past_medication', 'past_medication') && lastButton('past_medication')}
+          {!hidden('past_medication', 'past_medication') && partTools('past_medication', 'Past medication')}
           </>
     ),
     general_exam: (
@@ -802,7 +829,13 @@ export function VisitPad() {
           <Field label="General examination notes" error={errors.general_exam_notes}>
             <textarea rows={2} placeholder="" value={form.general_exam_notes} onChange={(e) => set('general_exam_notes')(e.target.value)} />
           </Field>
-          {writing && (lastSigns || fromLast('general_exam_notes')) && (
+          {partTools('general_exam_notes', 'General examination', {
+            filled: SIGNS.some((sign) => exam[sign.key]),
+            clear: () => {
+              setExam(toExam(null))
+              set('general_exam_notes')('')
+            },
+            last: lastSigns || fromLast('general_exam_notes') ? (
             <button
               type="button"
               className="link from-last side"
@@ -815,7 +848,8 @@ export function VisitPad() {
             >
               ↺ Last visit · {lastDay}
             </button>
-          )}
+            ) : null,
+          })}
           </>
           )}
           </>
@@ -829,7 +863,7 @@ export function VisitPad() {
               {errors.findings && <span className="field-error block">{errors.findings}</span>}
             </>
           )}
-          {!hidden('systemic_exam', 'findings') && lastButton('findings')}
+          {!hidden('systemic_exam', 'findings') && partTools('findings', 'Systemic examination')}
           </>
     ),
     diagnosis: (
@@ -838,7 +872,13 @@ export function VisitPad() {
           {/* The diagnosis and its ICD-10 code are one box: the list is searched as the diagnosis is typed. */}
           <DiagnosisRows value={form.diagnosis} onChange={set('diagnosis')} codes={codes} onCodes={setCodes} disabled={!writing} invalid={Boolean(errors.diagnosis)} sets={padLists.diagnosis_sets} onApply={applySet} onKeep={filled().length > 0 || form.advice.trim() || form.tests_advised.trim() ? keepSet : undefined} />
           {errors.diagnosis && <span className="field-error block">{errors.diagnosis}</span>}
-          {writing && (fromLast('diagnosis') || lastCodes.length > 0) && (
+          {partTools('diagnosis', 'Diagnosis', {
+            filled: codes.length > 0,
+            clear: () => {
+              setCodes([])
+              set('diagnosis')('')
+            },
+            last: fromLast('diagnosis') || lastCodes.length > 0 ? (
             <button
               type="button"
               className="link from-last side"
@@ -851,7 +891,8 @@ export function VisitPad() {
             >
               ↺ Last visit · {lastDay}
             </button>
-          )}
+            ) : null,
+          })}
           </>
     ),
     assessment_plan: (
@@ -861,7 +902,7 @@ export function VisitPad() {
               <textarea rows={2} placeholder="" value={form.assessment_plan} onChange={(e) => set('assessment_plan')(e.target.value)} />
             </Field>
           )}
-          {!hidden('assessment_plan', 'assessment_plan') && lastButton('assessment_plan')}
+          {!hidden('assessment_plan', 'assessment_plan') && partTools('assessment_plan', 'Assessment / plan')}
           </>
     ),
     tests: (
@@ -1009,7 +1050,7 @@ export function VisitPad() {
           <LineRows label="Advice" placeholder="Diet, rest, warning signs" value={form.advice} onChange={set('advice')} invalid={Boolean(errors.advice)} />
           {errors.advice && <span className="field-error block">{errors.advice}</span>}
           <PhraseChips phrases={phrases('advice')} text={form.advice} onPick={set('advice')} />
-          {lastButton('advice')}
+          {partTools('advice', 'Advice')}
           </>
     ),
     follow_up: (
