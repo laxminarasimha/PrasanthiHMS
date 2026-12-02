@@ -430,6 +430,10 @@ export type LabOrderItem = {
   outside_lab?: string | null
   outside_cost?: number | null
   sent_at?: string | null
+  /** A critical value on this test: the readings and limits, whom the lab told, and when. */
+  critical_note?: string | null
+  critical_informed?: string | null
+  critical_informed_at?: string | null
   /** The lab's note on how to read this test, from its template as it stands now; null when it has none. */
   interpretation?: string | null
   reporter?: { id: number; name: string; signature_text: string | null } | null
@@ -469,6 +473,10 @@ export type LabSettings = {
   abnormal_in_red?: boolean
   /** A test's note on how to read its result is printed small under the results, where the test has one. */
   print_interpretation?: boolean
+  /** "Critical value informed to …" under a test that had one. */
+  print_critical_informed?: boolean
+  /** The lab's critical limits: a result beyond one is not reported until the lab says whom it told. */
+  critical_values?: { name: string; match: string; low: number | null; high: number | null; unit: string }[]
   /** Which version of its template each test was reported on, beside the test's name. */
   print_template_version: boolean
   /** "Processed at …" under a test that was done at an outside lab. */

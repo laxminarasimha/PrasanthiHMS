@@ -15,6 +15,8 @@ use App\Models\LabResult;
 use App\Models\LabTest;
 use App\Models\Patient;
 use App\Models\Setting;
+use App\Support\PhoneNotice;
+use App\Support\CriticalValues;
 use App\Support\BillOnIpd;
 use App\Support\DiscountWhy;
 use App\Support\EarlierDay;
@@ -266,6 +268,8 @@ class LabController extends Controller
     private function labSettings(): array
     {
         $settings = Setting::group('lab', Setting::LAB_DEFAULTS);
+        // The lab's critical limits: its own list once saved, the usual ones until then.
+        $settings[CriticalValues::SETTING] = CriticalValues::list();
         foreach ([1, 2] as $slot) {
             $path = $settings["technician_{$slot}_signature_path"] ?? null;
             unset($settings["technician_{$slot}_signature_path"]);
@@ -337,13 +341,17 @@ class LabController extends Controller
             'print_end_mark' => ['sometimes', 'boolean'],
             'abnormal_in_red' => ['sometimes', 'boolean'],
             'print_interpretation' => ['sometimes', 'boolean'],
+            'print_critical_informed' => ['sometimes', 'boolean'],
             'print_template_version' => ['sometimes', 'boolean'],
             'print_outside_lab' => ['sometimes', 'boolean'],
             'label_width_mm' => ['sometimes', 'integer', 'between:20,120'],
             'label_height_mm' => ['sometimes', 'integer', 'between:10,100'],
             'label_barcode' => ['sometimes', 'boolean'],
             'report_note' => ['sometimes', 'nullable', 'string', 'max:500'],
-        ], ['departments.*.distinct' => 'The same department is in the list twice.']);
+        ] + CriticalValues::rules(), ['departments.*.distinct' => 'The same department is in the list twice.']);
+        if (array_key_exists(CriticalValues::SETTING, $data)) {
+            $data[CriticalValues::SETTING] = CriticalValues::clean($data[CriticalValues::SETTING]);
+        }
         if (array_key_exists('departments', $data)) {
             $data['departments'] = array_values(array_map('trim', $data['departments']));
         }
@@ -684,13 +692,30 @@ class LabController extends Controller
             'results.*.id' => ['required', 'integer'],
             'results.*.value' => ['nullable', 'string', 'max:255'],
             'results.*.flag' => ['nullable', Rule::in(['high', 'low'])],
+            // Whom the lab told of a critical value, in its own words: asked for when a result is one.
+            'informed' => ['sometimes', 'nullable', 'string', 'min:2', 'max:150'],
         ]);
+
+        // A critical value is not reported in silence: the doctor is told, and the lab says whom it told.
+        $names = $item->results()->pluck('parameter', 'id');
+        $units = $item->results()->pluck('unit', 'id');
+        $limits = CriticalValues::list();
+        $critical = collect($data['results'])->map(function (array $entry) use ($names, $units, $limits) {
+            $how = isset($names[$entry['id']]) ? CriticalValues::check($names[$entry['id']], $entry['value'] ?? null, $limits) : null;
+
+            return $how ? trim("{$names[$entry['id']]} {$entry['value']} ".($units[$entry['id']] ?? '')).", {$how}" : null;
+        })->filter()->values();
+        $reporting = (bool) ($data['complete'] ?? false);
+        if ($reporting && $critical->isNotEmpty() && blank($data['informed'] ?? null) && blank($item->critical_informed)) {
+            throw ValidationException::withMessages(['informed' => 'Critical value: '.$critical->implode('; ').'. Tell the doctor now, and say whom you told.']);
+        }
 
         if ($item->approved_at && ($data['complete'] ?? true)) {
             throw ValidationException::withMessages(['results' => 'This result is approved. Reopen it to make changes.']);
         }
 
-        DB::transaction(function () use ($data, $item, $order, $request) {
+        $told = false;
+        DB::transaction(function () use ($data, $item, $order, $request, $critical, $reporting, &$told) {
             $rows = $item->results()->get()->keyBy('id');
             foreach ($data['results'] as $entry) {
                 $rows->get($entry['id'])?->update(['value' => $entry['value'] ?? null, 'flag' => $entry['flag'] ?? null]);
@@ -711,9 +736,27 @@ class LabController extends Controller
                     $item->approved_by = null;
                 }
             }
+            // What was critical, and whom the lab told: kept with the test, and cleared when a corrected value is no longer critical.
+            if ($critical->isEmpty()) {
+                $item->fill(['critical_note' => null, 'critical_informed' => null, 'critical_informed_at' => null, 'critical_informed_by' => null]);
+            } elseif ($reporting) {
+                $told = $item->critical_note !== $critical->implode('; ');
+                $item->critical_note = $critical->implode('; ');
+                if (filled($data['informed'] ?? null)) {
+                    $item->fill(['critical_informed' => trim($data['informed']), 'critical_informed_at' => now(), 'critical_informed_by' => $request->user()->id]);
+                }
+            }
             $item->save();
             $order->refreshStatus();
         });
+        // The doctor who asked for the test is told on their phone, each time the critical values change.
+        if ($told) {
+            AuditLog::record('lab.critical', $order->patient_id, $order, "{$order->order_no} · {$item->test_name} · {$item->critical_note} · informed: {$item->critical_informed}");
+            $doctor = $order->ready_for ?? $order->doctorToTell();
+            if ($doctor && $doctor !== $request->user()->id) {
+                PhoneNotice::criticalValue($order, $item, $doctor);
+            }
+        }
         $order->markReady($request->user()->id);
 
         return response()->json($this->present($order));

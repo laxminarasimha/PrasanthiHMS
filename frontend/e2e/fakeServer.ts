@@ -125,6 +125,7 @@ export const labSettings = {
   print_sample_date: true, print_approved_date: true, approval_required: false, tabular_print: false, departments: ['Haematology', 'Biochemistry', 'Clinical Pathology', 'Serology'], group_by_department: true,
   department_on_new_page: false, print_method: true, print_end_mark: true, print_template_version: false, print_outside_lab: true, label_width_mm: 50, label_height_mm: 25, label_barcode: true, report_note: '',
   technician_1_signature: null, technician_2_signature: null,
+  critical_values: [{ name: 'Haemoglobin', match: 'haemoglobin, hemoglobin', low: 5, high: 20, unit: 'g/dL' }, { name: 'Potassium', match: 'potassium', low: 2.5, high: 6.5, unit: 'mmol/L' }],
 }
 
 const medicines = ['Paracetamol 650mg Tablet', 'Amoxicillin and Potassium Clavulanate 625mg Tablet', 'Pantoprazole 40mg Tablet', 'Cetirizine 10mg Tablet', 'Ondansetron 4mg Injection', 'Metformin 500mg Sustained Release Tablet', 'Normal Saline 500ml IV Fluid', 'Azithromycin 500mg Tablet']

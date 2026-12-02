@@ -93,7 +93,7 @@ class LabOrder extends Model
      * ordered at, else of the bed the patient is in, else the doctor the patient saw that day or the day before
      * (an order made at the lab counter is not tied to a visit).
      */
-    private function doctorToTell(): ?int
+    public function doctorToTell(): ?int
     {
         $doctor = $this->admission_id ? Admission::whereKey($this->admission_id)->value('doctor_id') : null;
         $doctor ??= $this->appointment_id ? Appointment::whereKey($this->appointment_id)->value('doctor_id') : null;

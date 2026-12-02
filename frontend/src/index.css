@@ -542,6 +542,11 @@ html.window-open { overflow: hidden; padding-right: var(--scroll-bar, 0px); }
 .page-bar .queue-tally { margin-left: auto; text-align: right; font-size: 0.9rem; }
 .page-bar select.narrow { min-height: 34px; padding: 4px 8px; width: auto; }
 .lab-list .row-print { margin-right: 6px; }
+/* A critical value: louder than High or Low, in the results window and under the test. */
+.pill.lab-critical { background: var(--danger); color: #fff; font-weight: 700; }
+.lab-critical-note { margin: 4px 0 8px; padding: 6px 10px; color: var(--danger); background: var(--danger-soft); border-left: 4px solid var(--danger); border-radius: 4px; font-size: 0.9rem; }
+.critical-list input { min-height: 32px; padding: 4px 8px; }
+.critical-list input.narrow { width: 90px; text-align: right; }
 /* Two dates take more room than one: on a smaller screen the bar's tools then go on to a second row. */
 .page-bar.lab-bar.ranging { flex-wrap: wrap; }
 .lab-range { display: inline-flex; flex: none; flex-wrap: nowrap; align-items: center; gap: 6px; white-space: nowrap; }
@@ -1425,6 +1430,7 @@ h3.flush { margin-top: 0; }
 .lab-report .lab-values tr.lab-heading td { width: auto; background: none; padding-top: 6px; padding-bottom: 1px; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #2b2833; border-bottom: 1px solid var(--lab-line); }
 .lab-report .lab-values td.report-text, .lab-report .lab-values td.lab-comment { width: auto; padding-top: 5px; line-height: 1.45; border-bottom: 0; }
 .lab-report .lab-values td.lab-comment { font-size: 0.82rem; }
+.lab-report .lab-values td.lab-critical-line { font-size: 0.76rem; color: #2b2833; }
 /* How to read the result, in the lab's words: small, grey, in a ruled box of its own under the test. */
 .lab-report .lab-values td.lab-interp { width: auto; padding: 5px 9px 6px; font-size: 0.72rem; line-height: 1.4; color: #4a4656; white-space: pre-line; border: 1px solid var(--lab-line); border-left: 3px solid var(--lab-line); background-clip: padding-box; }
 .lab-report .lab-values td.lab-interp strong { display: block; font-size: 0.64rem; letter-spacing: 0.07em; text-transform: uppercase; color: var(--lab-mute); }
@@ -1435,6 +1441,14 @@ h3.flush { margin-top: 0; }
 .lab-report .lab-signatures { margin-top: 28px; }
 .lab-report .lab-signatures small { color: var(--lab-mute); }
 @media print {
+  /* Signatures at the foot of the sheet: the report is as tall as the A4 page inside its margins (--sheet-h, set by
+     the page), and what is left over goes above the signatures. A report longer than a sheet is not changed. */
+  .lab-report.to-foot { display: flex; flex-direction: column; min-height: var(--sheet-h, 0); }
+  .lab-report.to-foot > * { flex: none; }
+  .lab-report.to-foot > .lab-signatures { margin-top: auto; padding-top: 28px; }
+  .rxp-sheet { display: flex; flex-direction: column; min-height: var(--sheet-h, 0); }
+  .rxp-sheet > * { flex: none; }
+  .rxp-sheet > .rxp-foot { margin-top: auto; padding-top: 1.4em; }
   /* A test is not split across two pages, the column names repeat at the top of each page, and the signatures stay together. */
   .lab-report .lab-values tbody.lab-test { break-inside: avoid; }
   .lab-report .lab-values thead { display: table-header-group; }
