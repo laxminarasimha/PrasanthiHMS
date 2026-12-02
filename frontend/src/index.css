@@ -541,6 +541,7 @@ html.window-open { overflow: hidden; padding-right: var(--scroll-bar, 0px); }
 .search-trouble { position: absolute; right: 0; top: 100%; z-index: 30; margin: 6px 0 0; white-space: normal; width: 280px; }
 .page-bar .queue-tally { margin-left: auto; text-align: right; font-size: 0.9rem; }
 .page-bar select.narrow { min-height: 34px; padding: 4px 8px; width: auto; }
+.lab-list .row-print { margin-right: 6px; }
 /* The lab's bar: day, search, what the orders are waiting for, the count, and the new order at the right. */
 .page-bar.lab-bar .tabs { margin: 0; }
 .page-bar.lab-bar .workload { margin: 0; }

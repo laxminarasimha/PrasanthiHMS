@@ -344,9 +344,18 @@ export function Lab() {
                           {busy === toCollect[0].id ? 'Saving…' : 'Mark collected'}
                         </button>
                       ) : (
+                        <>
+                        {/* A report that is ready prints from the row, without opening its window first (the owner,
+                            2026-12-03, as in HealthPlix's list). Held back where the lab prints only once the bill is paid. */}
+                        {next === 'ready' && !(settings && !settings.allow_print_without_payment && due > 0) && (
+                          <a className="btn ghost row-print" href={`/lab/orders/${list[0].id}/print${many ? `?with=${list.slice(1).map((order) => order.id).join(',')}` : ''}`} target="_blank" rel="noreferrer" title="Opens the report in a new tab, ready to print or to save as a PDF" aria-label={`Print the report of ${o.patient.name}`}>
+                            Print
+                          </a>
+                        )}
                         <button className={next === 'ready' || !canRun ? 'btn' : 'btn primary'} onClick={open}>
                           {many ? 'Open all' : !canRun ? 'Results' : next === 'report' ? 'Enter results' : next === 'approve' ? 'Approve' : 'View / print'}
                         </button>
+                        </>
                       )}
                     </td>
                   </tr>

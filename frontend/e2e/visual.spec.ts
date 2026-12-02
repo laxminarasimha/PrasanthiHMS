@@ -1252,6 +1252,32 @@ test.describe('the printed lab report', () => {
   })
 })
 
+test.describe('a lab order that is ready', () => {
+  test('prints from its row in the list, and its window says how many values are outside the range', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.route(/\/api\/lab\/orders(\?.*)?$/, (route) => (route.request().method() === 'GET' ? route.fulfill({ json: [reportedOrder] }) : route.fallback()))
+    await page.route('**/api/lab/orders/43', (route) => route.fulfill({ json: reportedOrder }))
+    let settings: Record<string, unknown> = labSettings
+    await page.route('**/api/lab/settings', (route) => route.fulfill({ json: settings }))
+    await open(page, '/lab', 'Sample Venkata Ramana Murthy')
+    const row = page.getByRole('row', { name: /L000043/ })
+    await expect(row.getByRole('link', { name: 'Print the report of Sample Venkata Ramana Murthy' })).toHaveAttribute('href', '/lab/orders/43/print')
+    await expect(row).toHaveScreenshot('lab-ready-row-1280.png')
+    await row.getByRole('button', { name: 'View / print' }).click()
+    const results = page.getByRole('dialog')
+    // The blood picture has five values outside their ranges; the liver test one.
+    await expect(results.locator('.lab-out-count').first()).toHaveText(/5 outside the range/)
+    await results.getByRole('button', { name: 'Close' }).click()
+
+    // Where the lab prints only once the bill is paid, a row with money due has no Print.
+    settings = { ...labSettings, allow_print_without_payment: false }
+    await page.route(/\/api\/lab\/orders(\?.*)?$/, (route) => (route.request().method() === 'GET' ? route.fulfill({ json: [{ ...reportedOrder, bill: { ...reportedOrder.bill, paid: 0, due: 1500 } }] }) : route.fallback()))
+    await open(page, '/lab', 'Sample Venkata Ramana Murthy')
+    await expect(page.getByRole('row', { name: /L000043/ }).getByRole('button', { name: 'View / print' })).toBeVisible()
+    await expect(page.getByRole('link', { name: /^Print the report/ })).toHaveCount(0)
+  })
+})
+
 test.describe('a small lab report with interpretation notes', () => {
   test('prints each test’s note on how to read it under its results, unless left out of this print or of every print', async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 1200 })

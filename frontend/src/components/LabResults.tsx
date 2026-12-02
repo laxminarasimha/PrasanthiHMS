@@ -315,6 +315,16 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
                   · {entered} of {boxes.length} entered
                 </small>
               )}
+              {/* How many of the values typed are outside their range: seen before the sheet is read line by line. */}
+              {item.kind !== 'text' && (() => {
+                const out = (item.results ?? []).filter((r) => !r.is_heading && flagFor(draft.values[r.id] ?? '', r.reference_range, order.patient.gender)).length
+                return out > 0 ? (
+                  <small className="due lab-out-count">
+                    {' '}
+                    · {out} outside the range
+                  </small>
+                ) : null
+              })()}
               <span className={`pill ${STAGE_CLASS[item.stage]}`}>{STAGE_LABEL[item.stage]}</span>
             </header>
 
