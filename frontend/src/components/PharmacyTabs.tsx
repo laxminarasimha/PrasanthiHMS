@@ -23,6 +23,8 @@ export function PharmacyTabs() {
       label="Pharmacy pages"
       groups={groups}
       exact={['/pharmacy']}
+      // A press on Billing opens the billing screen itself, not the first of its list (the dashboard).
+      home={{ Billing: '/pharmacy' }}
       lead={
         looking && (
           <span className="look-only" title="You can open the pharmacy's screens and reports. Selling, receiving stock and editing are for the pharmacy's own staff.">
