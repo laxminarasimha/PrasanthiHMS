@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
-import { TODAY, lastVisit, openWithFakeServer, overview, padLibrary, padVisit, user } from './fakeServer'
+import { TODAY, lastVisit, openWithFakeServer, overview, padLibrary, padVisit, user, writtenVisit } from './fakeServer'
 
 /**
  * The screens as the hospital's staff see them, at the widths of the live tests (2026-11-30): 660px (a narrow laptop
@@ -1177,6 +1177,41 @@ test.describe('the doctor’s visit pad', () => {
       // Bringing the last visit over fills only what is empty: the history and findings written here stay as they are.
       await expect(page.getByLabel('About Headache')).toHaveValue('throbbing, relieved by sleep')
       await expect(page.getByLabel('Respiratory examination')).toHaveValue('Bilateral wheeze')
+    })
+  }
+})
+
+test.describe('the printed prescription', () => {
+  for (const width of [1000, 380]) {
+    test(`sets the visit out as a page to hand over: who, vitals, notes, diagnosis, medicines, what next, at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 1200 })
+      await page.route('**/api/appointments/12/consultation', (route) => route.fulfill({ json: writtenVisit }))
+      await page.route('**/api/medicines/describe*', (route) => route.fulfill({ json: [{ name: 'sample azithromycin 500mg tablet', listed: true, composition: 'Azithromycin 500 mg', in_stock: 5, combination: false, type: 'Tablet' }] }))
+      await page.route('**/api/users/*/s*', (route) => route.fulfill({ status: 404, json: {} }))
+      // Opened to be looked at: the print window does not open by itself.
+      await open(page, '/visits/12/print?view=1', 'Sample Venkata Ramana Murthy')
+      const sheet = page.locator('.rxp-sheet')
+      // A complaint is a line of plain words, not the pad's own way of keeping it.
+      await expect(sheet.getByText('for 5 days, at night, moderate')).toBeVisible()
+      await expect(sheet.getByText('Frequency: At night')).toHaveCount(0)
+      // A frequency written as counts is also said in words; one that is not is left as written.
+      await expect(sheet.getByRole('row', { name: /Sample Cough Syrup/ })).toContainText('Morning · Afternoon · Night (1-1-1)')
+      await expect(sheet.getByRole('row', { name: /Sample Paracetamol/ })).toContainText('SOS')
+      await expect(sheet.getByText('Azithromycin 500 mg', { exact: true })).toBeVisible()
+      await expect(sheet.locator('.rxp-review')).toContainText('Thursday, 10 Dec 2026')
+      await expect(sheet.locator('.rxp-dx')).toContainText('ICD-10 J20.9')
+      // The file saved from the print window is named after the patient and the day.
+      await expect(page).toHaveTitle(/^Prescription - .*Sample Venkata Ramana Murthy - /)
+      await expect(page.getByRole('button', { name: 'Save as PDF' })).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true)
+      await expect(page).toHaveScreenshot(`prescription-print-${width}.png`, { fullPage: true })
+
+      // On paper a prescription a few lines too long for its page is set in slightly smaller letters, to stay on one.
+      await page.emulateMedia({ media: 'print' })
+      await expect(page.locator('.rxp-bar')).toBeHidden()
+      const fit = Number(await sheet.evaluate((el) => (el as HTMLElement).style.getPropertyValue('--fit')))
+      expect(fit).toBeGreaterThanOrEqual(0.8)
+      expect(fit).toBeLessThanOrEqual(1)
     })
   }
 })

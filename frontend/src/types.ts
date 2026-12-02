@@ -328,7 +328,7 @@ export type RxPrint = {
 export type Visit = {
   /** How the visit's doctor wants prescriptions printed. */
   rx_print?: Pick<RxSettings, 'print_language' | 'translations' | 'capitalize_name' | 'print'>
-  appointment: { id: number; scheduled_at: string; status: AppointmentStatus; awaiting_reports?: boolean; notes: string | null; /** 'app' when the patient booked it on the patient app. The visit pad does not send it yet. */ booked_via?: string | null }
+  appointment: { id: number; scheduled_at: string; status: AppointmentStatus; awaiting_reports?: boolean; notes: string | null; /** A free follow-up of an earlier consultation with this doctor. */ is_follow_up?: boolean; /** 'app' when the patient booked it on the patient app. The visit pad does not send it yet. */ booked_via?: string | null }
   patient: VisitPatient
   doctor: { id: number; name: string; department: string | null; signature_text: string | null }
   service: { id: number; name: string } | null

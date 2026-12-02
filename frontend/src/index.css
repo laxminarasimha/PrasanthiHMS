@@ -834,6 +834,78 @@ fieldset .grid .field, fieldset .vitals .field { margin-top: 0; }
 .prescription h3 { margin: 0 0 4px; }
 .prescription p { margin: 0; white-space: pre-wrap; }
 .rx-vitals { color: var(--muted); border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+
+/* ---- The printed prescription (2026-12-03): who and when in one band, vitals as small boxes, the notes as a list with
+   each part's name down the left, the diagnosis set apart, the medicines as a table, what to do next at the foot.
+   Sizes are in em so the doctor's own letter size (My library → print layout) scales the whole page. ---- */
+.rxp { --rxp-line: #c9c4d4; --rxp-ink: #1d1a26; --rxp-soft: #f5f3f9; --rxp-mute: #5d586b; color: var(--rxp-ink); line-height: 1.36; }
+.rxp-sheet > header { margin-bottom: 0; }
+.rxp-sheet > header + .rxp-who { border-top: 0; }
+.rxp-count { white-space: nowrap; }
+.rxp p { margin: 0; white-space: pre-wrap; }
+.rxp h3 { margin: 0 0 0.35em; font-size: 0.78em; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: var(--rxp-mute); }
+.rxp small { font-size: 0.82em; color: var(--rxp-mute); }
+.rxp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 18px; padding: 10px 12px; font-size: 14px; background: var(--brand-soft); border: 1px solid var(--brand-line); border-radius: 10px; }
+.rxp-who { display: flex; justify-content: space-between; gap: 1.6em; padding: 0.55em 0.9em; background: var(--rxp-soft); border-top: 1.5px solid var(--rxp-ink); border-bottom: 1px solid var(--rxp-line); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rxp-who > div { display: flex; flex-direction: column; gap: 0.1em; min-width: 0; }
+.rxp-name { font-size: 1.22em; line-height: 1.25; }
+.rxp-visit { text-align: right; flex: none; max-width: 48%; }
+.rxp-allergy { margin-top: 0.7em !important; padding: 0.4em 0.8em; color: #9b1c12; border: 1px solid #e3a59f; border-left-width: 4px; border-radius: 4px; }
+.rxp-vitals { display: flex; flex-wrap: wrap; gap: 0.4em; list-style: none; margin: 0.6em 0 0; padding: 0; }
+.rxp-vitals li { padding: 0.2em 0.7em 0.25em; border: 1px solid var(--rxp-line); border-radius: 6px; white-space: nowrap; }
+.rxp-vitals small { display: block; font-size: 0.7em; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
+.rxp-vitals span { font-size: 0.82em; color: var(--rxp-mute); }
+.rxp-notes { margin: 0.5em 0 0; }
+.rxp-note { display: grid; grid-template-columns: 8.2em minmax(0, 1fr); grid-gap: 0 1em; padding: 0.3em 0; border-bottom: 1px solid #e6e3ee; }
+.rxp-note:last-child { border-bottom: 0; }
+.rxp-note dt { padding-top: 0.12em; font-size: 0.78em; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: var(--rxp-mute); }
+.rxp-note dd { margin: 0; min-width: 0; }
+.rxp-list { margin: 0; padding: 0 0 0 1.1em; }
+.rxp-list li { margin: 0.08em 0; }
+.capitalise-first::first-letter { text-transform: uppercase; }
+.rxp-dx { display: grid; grid-template-columns: 8.2em minmax(0, 1fr); grid-gap: 0 1em; margin-top: 0.3em; padding: 0.4em 0.9em 0.4em 0; border-top: 1px solid var(--rxp-line); border-bottom: 1px solid var(--rxp-line); break-inside: avoid; }
+.rxp-dx-name { padding-top: 0.2em; font-size: 0.78em; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: var(--rxp-mute); }
+.rxp-dx ul { list-style: none; margin: 0; padding: 0; }
+.rxp-dx li b { font-size: 1.08em; }
+.rxp-rx { margin-top: 0.7em; }
+.rxp-rx h3 { display: flex; align-items: baseline; gap: 0.4em; }
+.rxp-symbol { font-family: Georgia, 'Times New Roman', serif; font-size: 2.3em; font-weight: 400; line-height: 0.9; letter-spacing: 0; text-transform: none; color: var(--rxp-ink); }
+.rxp .rxp-rx table { width: 100%; border-collapse: collapse; font-size: 1em; }
+.rxp .rxp-rx th { padding: 0.4em 0.5em; font-size: 0.74em; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; text-align: left; color: var(--rxp-mute); background: var(--rxp-soft); border-top: 1px solid var(--rxp-line); border-bottom: 1px solid var(--rxp-line); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.rxp .rxp-rx td { padding: 0.36em 0.5em; vertical-align: top; border-bottom: 1px solid #e6e3ee; }
+.rxp .rxp-rx tr { break-inside: avoid; }
+.rxp .rxp-rx td strong { font-size: 1.04em; }
+.rxp .rxp-rx .rxp-no { width: 1.8em; text-align: right; color: var(--rxp-mute); }
+.rxp-how { font-style: italic; }
+.rxp .rxp-rx .rxp-tight { white-space: nowrap; }
+.rxp-next { display: grid; grid-template-columns: minmax(0, 1fr); grid-gap: 0.9em 2em; margin-top: 0.9em; }
+.rxp-next.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.rxp-next section { break-inside: avoid; }
+.rxp-line { margin-top: 0.8em !important; }
+.rxp-amend { margin-top: 1em; }
+.rxp-foot { display: flex; justify-content: space-between; align-items: flex-end; gap: 2em; margin-top: 1.4em; break-inside: avoid; }
+.rxp-review { display: flex; flex-direction: column; padding: 0.5em 1em 0.55em; border: 1.5px solid var(--rxp-ink); border-radius: 8px; }
+.rxp-review small { font-size: 0.7em; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; }
+.rxp-review b { font-size: 1.1em; }
+.rxp-review span { font-size: 0.86em; color: var(--rxp-mute); }
+.rxp .rxp-sign { margin-top: 0; min-width: 12em; text-align: right; }
+@media print {
+  /* A prescription a few lines too long for its page is set in slightly smaller letters (see useOnePage); every size on the sheet is in em, so all of it follows. */
+  .rxp-sheet { font-size: calc(1em * var(--fit, 1)); }
+}
+@media screen {
+  .receipt.rxp { max-width: 794px; padding: 28px 40px 40px; box-shadow: 0 1px 14px -6px rgba(40, 30, 70, 0.35); }
+}
+@media screen and (max-width: 560px) {
+  .receipt.rxp { padding: 16px; }
+  .rxp-note, .rxp-dx { grid-template-columns: minmax(0, 1fr); }
+  .rxp-next.two { grid-template-columns: minmax(0, 1fr); }
+  /* On a phone the medicines keep their columns and slide sideways; on paper the page is always wide enough. */
+  .rxp-rx { overflow-x: auto; }
+  .rxp-who { flex-direction: column; gap: 0.5em; }
+  .rxp-visit { text-align: left; max-width: none; }
+  .rxp-foot { flex-direction: column; align-items: stretch; }
+}
 .signature { margin-top: 64px; text-align: right; }
 .signature img.seal { max-height: 80px; max-width: 220px; }
 .tick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 14px; }
