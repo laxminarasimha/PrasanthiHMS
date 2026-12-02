@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { setUnsaved } from '../unsaved'
 import { PatientDocuments } from '../components/PatientDocuments'
 import { IcdPicker, type IcdCode } from '../components/IcdPicker'
@@ -18,6 +18,10 @@ import { testLabel } from '../labName'
 import { LabOrderLink } from '../components/RecordLinks'
 import { ask } from '../questions'
 import { LineRows } from '../components/LineRows'
+import { ComplaintRows } from '../components/pad/ComplaintRows'
+import { HistoryParts } from '../components/pad/HistoryParts'
+import { SystemicExam } from '../components/pad/SystemicExam'
+import { complaintNames } from '../padText'
 import { Popup } from '../components/Popup'
 import { Icon } from '../components/Icon'
 
@@ -537,8 +541,8 @@ export function VisitPad() {
     vitals: (
           <>
           <h3>Vitals</h3>
-          {/* One row on a computer: each vital a small box under its short name, the two BP numbers side by side. */}
-          <div className="vitals one-row">
+          {/* Two short rows of four (the owner, 2026-12-02): small boxes under short names, the two BP numbers side by side. */}
+          <div className="vitals two-rows">
             {VITALS.filter((v) => v.key !== 'bp_diastolic').map((v) =>
               v.key === 'bp_systolic' ? (
                 <div key="bp" className="field vital bp">
@@ -552,18 +556,23 @@ export function VisitPad() {
                   </span>
                 </div>
               ) : (
-                <label key={v.key} className="field vital">
-                  <span className="field-label">
-                    {v.label} <small>{v.unit}</small>
-                  </span>
-                  {vitalBox(v.key)}
-                </label>
+                <Fragment key={v.key}>
+                  <label className="field vital">
+                    <span className="field-label">
+                      {v.label} <small>{v.unit}</small>
+                    </span>
+                    {vitalBox(v.key)}
+                  </label>
+                  {/* Worked out from the two before it, so it stands beside them. */}
+                  {v.key === 'height_cm' && (
+                    <label className="field vital">
+                      <span className="field-label">BMI</span>
+                      <output className="bmi">{bmi ?? '—'}</output>
+                    </label>
+                  )}
+                </Fragment>
               ),
             )}
-            <label className="field vital">
-              <span className="field-label">BMI</span>
-              <output className="bmi">{bmi ?? '—'}</output>
-            </label>
           </div>
           {VITALS.filter((v) => errors[v.key]).map((v) => (
             <span key={v.key} className="field-error block">
@@ -580,18 +589,20 @@ export function VisitPad() {
     complaints: (
           <>
           <h3>Complaints</h3>
-          <LineRows label="Complaint" placeholder="What the patient reports" second={{ label: 'How long', placeholder: 'For how long' }} value={form.complaints} onChange={set('complaints')} invalid={Boolean(errors.complaints)} />
+          {/* A table, as in HealthPlix; complaints written before are offered while one is typed, not as chips under it. */}
+          <ComplaintRows value={form.complaints} onChange={set('complaints')} known={phrases('complaint').map((p) => p.text)} invalid={Boolean(errors.complaints)} />
           {errors.complaints && <span className="field-error block">{errors.complaints}</span>}
-          <PhraseChips phrases={phrases('complaint')} text={form.complaints} onPick={set('complaints')} />
           {lastButton('complaints')}
           </>
     ),
     history: (
           <>
           {!hidden('history', 'history') && (
-            <Field label="History" error={errors.history}>
-              <textarea rows={2} placeholder="Past illnesses, surgeries, family and personal history" value={form.history} onChange={(e) => set('history')(e.target.value)} />
-            </Field>
+            <>
+              <h3>History</h3>
+              <HistoryParts value={form.history} onChange={set('history')} complaints={complaintNames(form.complaints)} />
+              {errors.history && <span className="field-error block">{errors.history}</span>}
+            </>
           )}
           {!hidden('history', 'history') && lastButton('history')}
           </>
@@ -652,9 +663,11 @@ export function VisitPad() {
     systemic_exam: (
           <>
           {!hidden('systemic_exam', 'findings') && (
-            <Field label="Systemic examination" error={errors.findings}>
-              <textarea rows={2} placeholder="CVS, RS, P/A, CNS" value={form.findings} onChange={(e) => set('findings')(e.target.value)} />
-            </Field>
+            <>
+              <h3>Systemic examination</h3>
+              <SystemicExam value={form.findings} onChange={set('findings')} />
+              {errors.findings && <span className="field-error block">{errors.findings}</span>}
+            </>
           )}
           {!hidden('systemic_exam', 'findings') && lastButton('findings')}
           </>

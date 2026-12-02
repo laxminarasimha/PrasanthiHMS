@@ -821,13 +821,14 @@ test.describe('the top search on the doctor’s screens', () => {
 
 test.describe('the doctor’s visit pad', () => {
   for (const width of [1280, 380]) {
-    test(`has the vitals in one row on a computer, and brings parts of the last visit over, at ${width}px`, async ({ page }) => {
+    test(`has its vitals, complaints, history and examination as small tables, and brings parts of the last visit over, at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
       await open(page, '/visits/12', 'Sample Venkata Ramana Murthy')
       await expect(page.getByText(/^Last visit, 02 Nov: 68 kg · BP 138\/86/)).toBeVisible()
-      const tops = await page.locator('.vitals.one-row input').evaluateAll((boxes) => boxes.map((box) => Math.round(box.getBoundingClientRect().top)))
+      // The vitals are two short rows of small boxes.
+      const tops = await page.locator('.vitals.two-rows input').evaluateAll((boxes) => boxes.map((box) => Math.round(box.getBoundingClientRect().top)))
       expect(tops).toHaveLength(8)
-      if (width >= 1280) expect(new Set(tops).size).toBe(1)
+      expect(new Set(tops).size).toBe(width >= 1280 ? 2 : 3)
       expect(await page.evaluate(() => [...document.querySelectorAll('.content *')].filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1 && !el.closest('.table-wrap, .rx-table, table, .pad-jump')).map((el) => `${el.tagName}.${el.className}`).slice(0, 5))).toEqual([])
       // One part is brought over by the link under its box; nothing else is touched.
       await page.locator('#pad-complaints').getByRole('button', { name: /From last visit/ }).click()
@@ -835,7 +836,21 @@ test.describe('the doctor’s visit pad', () => {
       await expect(page.getByLabel('Complaint 1', { exact: true })).toHaveValue('Giddiness on getting up, for one week')
       await expect(page.getByLabel('Complaint 2', { exact: true })).toHaveValue('')
       await page.getByLabel('Complaint 2', { exact: true }).fill('Headache')
-      await page.getByLabel('How long of complaint 2').fill('3 days')
+      await page.getByLabel('Duration of complaint 2').fill('3 days')
+      await page.getByLabel('Severity of complaint 2').fill('Moderate')
+      // No chips of suggestions under the complaints: what was written before is offered while typing.
+      await expect(page.locator('#pad-complaints .phrase-chips')).toHaveCount(0)
+      // Each complaint has its own line of history, with what to ask and the usual answers to press.
+      await page.getByLabel('About Headache').focus()
+      await expect(page.getByText(/^Ask: Where\? What kind\?/)).toBeVisible()
+      await page.getByRole('button', { name: 'throbbing', exact: true }).click()
+      await page.getByRole('button', { name: 'relieved by rest', exact: true }).click()
+      await expect(page.getByLabel('About Headache')).toHaveValue('throbbing, relieved by rest')
+      // The past history is small boxes, and the systemic examination a system a row, all normal in one press.
+      await page.getByLabel('Personal history').fill('Non-smoker')
+      await page.getByRole('button', { name: '✓ No abnormality in any' }).click()
+      await expect(page.getByLabel('Cardiovascular examination')).toHaveValue('NAD')
+      await page.getByLabel('Respiratory examination').fill('Bilateral wheeze')
       await expect(page.getByLabel('Complaint 3', { exact: true })).toHaveValue('')
       await expect(page.locator('#pad-complaints').getByRole('button', { name: /From last visit/ })).toHaveCount(0)
       // The medicines and the results the same: one empty row, and nothing to press to get it.
@@ -845,7 +860,6 @@ test.describe('the doctor’s visit pad', () => {
       await expect(page.getByLabel('Medicine 2', { exact: true })).toHaveValue('')
       await page.getByLabel('Medicine 1', { exact: true }).fill('')
       await page.getByLabel('Complaint 1', { exact: true }).focus()
-      await expect(page.getByLabel('History')).toHaveValue('')
       // On a phone the picture is of the vitals; on a computer, of the top of the pad.
       if (width < 700) await page.locator('#pad-vitals').scrollIntoViewIfNeeded()
       else await page.evaluate(() => window.scrollTo(0, 0))
@@ -870,10 +884,12 @@ test.describe('the doctor’s visit pad', () => {
       await summary.getByRole('button', { name: 'Close' }).click()
       // The rest in one press: only the empty parts are filled, the medicines too.
       await page.getByRole('button', { name: /Fill the empty parts from the last visit/ }).click()
-      await expect(page.getByLabel('History')).toHaveValue('Hypertension for six years')
       await expect(page.getByLabel('Diagnosis 1', { exact: true })).toHaveValue('Essential hypertension')
       await expect(page.getByLabel('Complaint 1', { exact: true })).toHaveValue('Giddiness on getting up, for one week')
-      await expect(page.getByLabel('How long of complaint 2')).toHaveValue('3 days')
+      await expect(page.getByLabel('Duration of complaint 2')).toHaveValue('3 days')
+      // Bringing the last visit over fills only what is empty: the history and findings written here stay as they are.
+      await expect(page.getByLabel('About Headache')).toHaveValue('throbbing, relieved by rest')
+      await expect(page.getByLabel('Respiratory examination')).toHaveValue('Bilateral wheeze')
     })
   }
 })
