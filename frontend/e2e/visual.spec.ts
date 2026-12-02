@@ -831,8 +831,20 @@ test.describe('the doctor’s visit pad', () => {
       expect(await page.evaluate(() => [...document.querySelectorAll('.content *')].filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1 && !el.closest('.table-wrap, .rx-table, table, .pad-jump')).map((el) => `${el.tagName}.${el.className}`).slice(0, 5))).toEqual([])
       // One part is brought over by the link under its box; nothing else is touched.
       await page.locator('#pad-complaints').getByRole('button', { name: /From last visit/ }).click()
-      await expect(page.getByLabel('Complaints')).toHaveValue('Giddiness on getting up, for one week')
+      // Complaints are rows: the one brought over, and an empty row under it ready for the next, with no button to add it.
+      await expect(page.getByLabel('Complaint 1', { exact: true })).toHaveValue('Giddiness on getting up, for one week')
+      await expect(page.getByLabel('Complaint 2', { exact: true })).toHaveValue('')
+      await page.getByLabel('Complaint 2', { exact: true }).fill('Headache')
+      await page.getByLabel('How long of complaint 2').fill('3 days')
+      await expect(page.getByLabel('Complaint 3', { exact: true })).toHaveValue('')
       await expect(page.locator('#pad-complaints').getByRole('button', { name: /From last visit/ })).toHaveCount(0)
+      // The medicines and the results the same: one empty row, and nothing to press to get it.
+      await expect(page.getByLabel('Medicine 1', { exact: true })).toHaveValue('')
+      await expect(page.getByRole('button', { name: /Add medicine|Add a result/ })).toHaveCount(0)
+      await page.getByLabel('Medicine 1', { exact: true }).fill('Paracetamol 650mg Tablet')
+      await expect(page.getByLabel('Medicine 2', { exact: true })).toHaveValue('')
+      await page.getByLabel('Medicine 1', { exact: true }).fill('')
+      await page.getByLabel('Complaint 1', { exact: true }).focus()
       await expect(page.getByLabel('History')).toHaveValue('')
       // On a phone the picture is of the vitals; on a computer, of the top of the pad.
       if (width < 700) await page.locator('#pad-vitals').scrollIntoViewIfNeeded()
@@ -844,6 +856,8 @@ test.describe('the doctor’s visit pad', () => {
         expect((await bar.boundingBox())!.height).toBeLessThan(56)
         expect((await page.locator('.pad-head').boundingBox())!.width).toBeGreaterThan(width - 20)
         expect((await page.locator('#pad-complaints').boundingBox())!.width).toBeGreaterThan(1100)
+        // Each part's name is down the left, beside what is written.
+        await expect(page.locator('#pad-complaints .pad-label')).toHaveText('Complaints')
       }
       await expect(page.locator('aside.panel')).toHaveCount(0)
       // The health summary, lab results and past visits are a window opened from the bar.
@@ -857,8 +871,9 @@ test.describe('the doctor’s visit pad', () => {
       // The rest in one press: only the empty parts are filled, the medicines too.
       await page.getByRole('button', { name: /Fill the empty parts from the last visit/ }).click()
       await expect(page.getByLabel('History')).toHaveValue('Hypertension for six years')
-      await expect(page.locator('#pad-diagnosis textarea')).toHaveValue('Essential hypertension')
-      await expect(page.getByLabel('Complaints')).toHaveValue('Giddiness on getting up, for one week')
+      await expect(page.getByLabel('Diagnosis 1', { exact: true })).toHaveValue('Essential hypertension')
+      await expect(page.getByLabel('Complaint 1', { exact: true })).toHaveValue('Giddiness on getting up, for one week')
+      await expect(page.getByLabel('How long of complaint 2')).toHaveValue('3 days')
     })
   }
 })

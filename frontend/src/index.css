@@ -2030,6 +2030,25 @@ td strong { font-weight: 650; }
 .pad-jump button.here { color: var(--brand-dark); border-bottom-color: var(--brand); background: var(--brand-soft); }
 /* All the parts on show: the bar takes a second line when they do not fit, instead of hiding the last ones off the edge. */
 @media screen and (min-width: 701px) { .pad-jump { flex-wrap: wrap; overflow-x: visible; } }
+/* A part written a line at a time, as rows: its number, the line, and (for a complaint) how long, with one empty row at the foot. */
+.pad-lines { display: grid; grid-gap: 6px; }
+.pad-line { display: grid; grid-template-columns: 26px minmax(0, 1fr); grid-gap: 6px; align-items: center; }
+.pad-lines.two .pad-line { grid-template-columns: 26px minmax(0, 1fr) minmax(110px, 190px); }
+.pad-line-no { color: var(--muted); font-size: 0.86rem; text-align: right; font-variant-numeric: tabular-nums; }
+.pad-line:last-child .pad-line-no { opacity: 0.45; }
+.pad-read .pad-line:last-child:not(:first-child) { display: none; }
+/* On a phone a complaint has the whole width, and how long goes under it. */
+@media screen and (max-width: 520px) { .pad-lines.two .pad-line { grid-template-columns: 22px minmax(0, 1fr); } .pad-lines.two .pad-line-more { grid-column: 2; } }
+/* On a computer each part of the pad is a row: its name down the left, what is written beside it. The name the part
+   had over it is kept for a screen reader only. */
+.pad-label { display: none; }
+@media screen and (min-width: 901px) {
+  .pad-section.labelled { display: grid; grid-template-columns: 148px minmax(0, 1fr); grid-gap: 0 18px; padding: 10px 0; border-top: 1px solid var(--border); }
+  .pad-label { display: block; padding-top: 9px; font-size: 0.9rem; font-weight: 600; color: var(--brand-dark); line-height: 1.3; }
+  .pad-section.labelled > .pad-body { min-width: 0; }
+  .pad-section.labelled > .pad-body > h3:first-child, .pad-section.labelled > .pad-body > .field:first-child > .field-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  .pad-section.labelled > .pad-body > .field:first-child, .pad-section.labelled > .pad-body > h3:first-child + * { margin-top: 0; }
+}
 /* A jump lands a part just under the pad's header, whose height the pad measures (--pad-head-h). */
 .pad-section { scroll-margin-top: calc(var(--bar-h) + var(--pad-head-h, 150px) + 8px); }
 .pad-section:empty { display: none; }

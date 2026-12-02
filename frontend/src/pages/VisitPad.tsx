@@ -17,6 +17,7 @@ import type { Consultation, DoctorLibrary, LabCatalogueTest, LabOrder, PhraseKin
 import { testLabel } from '../labName'
 import { LabOrderLink } from '../components/RecordLinks'
 import { ask } from '../questions'
+import { LineRows } from '../components/LineRows'
 import { Popup } from '../components/Popup'
 import { Icon } from '../components/Icon'
 
@@ -49,6 +50,12 @@ const CARRIED: { key: 'complaints' | 'history' | 'past_medication' | 'general_ex
 const PAD_LABELS: Record<string, string> = {
   quick_notes: 'Notes', vitals: 'Vitals', complaints: 'Complaints', history: 'History', past_medication: 'Past meds', general_exam: 'General',
   systemic_exam: 'Systemic', diagnosis: 'Diagnosis', assessment_plan: 'Plan', tests: 'Tests', results: 'Results', prescription: 'Prescription', advice: 'Advice', follow_up: 'Next visit',
+}
+
+/** Each part's name in full, down the left of the pad on a computer. */
+const PAD_NAMES: Record<string, string> = {
+  quick_notes: 'Quick notes', vitals: 'Vitals', complaints: 'Complaints', history: 'History', past_medication: 'Past medication', general_exam: 'General examination',
+  systemic_exam: 'Systemic examination', diagnosis: 'Diagnosis', assessment_plan: 'Assessment / plan', tests: 'Tests', results: 'Test results', prescription: 'Prescription', advice: 'Advice', follow_up: 'Next visit',
 }
 
 const PAD_ORDER = ['quick_notes', 'vitals', 'complaints', 'history', 'past_medication', 'general_exam', 'systemic_exam', 'diagnosis', 'assessment_plan', 'tests', 'results', 'prescription', 'advice', 'follow_up']
@@ -259,7 +266,9 @@ export function VisitPad() {
   const phrases = (kind: PhraseKind) => (library && !Array.isArray(library.phrases) ? (library.phrases[kind] ?? []) : [])
   /** A part of the pad the doctor has switched off, unless this visit already has something in it. */
   const hidden = (section: string, ...keys: string[]) => Boolean(library?.pad_hidden_sections.includes(section)) && keys.every((key) => !form[key])
-  const setInvestigation = (index: number, key: 'name' | 'result' | 'date', value: string) => setInvestigations((rows) => rows.map((row, i) => (i === index ? { ...row, [key]: value } : row)))
+  // Typing in the empty row at the foot of the results adds it to the list.
+  const setInvestigation = (index: number, key: 'name' | 'result' | 'date', value: string) =>
+    setInvestigations((rows) => (index >= rows.length ? [...rows, { name: '', result: '', date: '', [key]: value }] : rows.map((row, i) => (i === index ? { ...row, [key]: value } : row))))
   const filled = () => medicines.filter((m) => m.medicine.trim())
   const addMedicines = (rows: Medicine[]) => setMedicines([...filled(), ...rows.map((m) => ({ ...emptyMedicine(), ...m }))])
 
@@ -520,7 +529,7 @@ export function VisitPad() {
           <>
           {!hidden('quick_notes', 'quick_notes') && (
             <Field label="Quick notes (for you only; not printed)" error={errors.quick_notes}>
-              <textarea rows={2} placeholder="" value={form.quick_notes} onChange={(e) => set('quick_notes')(e.target.value)} />
+              <textarea rows={2} placeholder="For you only; not printed" value={form.quick_notes} onChange={(e) => set('quick_notes')(e.target.value)} />
             </Field>
           )}
           </>
@@ -570,9 +579,9 @@ export function VisitPad() {
     ),
     complaints: (
           <>
-          <Field label="Complaints" error={errors.complaints}>
-            <textarea rows={2} placeholder="What the patient reports, and for how long" value={form.complaints} onChange={(e) => set('complaints')(e.target.value)} />
-          </Field>
+          <h3>Complaints</h3>
+          <LineRows label="Complaint" placeholder="What the patient reports" second={{ label: 'How long', placeholder: 'For how long' }} value={form.complaints} onChange={set('complaints')} invalid={Boolean(errors.complaints)} />
+          {errors.complaints && <span className="field-error block">{errors.complaints}</span>}
           <PhraseChips phrases={phrases('complaint')} text={form.complaints} onPick={set('complaints')} />
           {lastButton('complaints')}
           </>
@@ -652,9 +661,9 @@ export function VisitPad() {
     ),
     diagnosis: (
           <>
-          <Field label="Diagnosis" error={errors.diagnosis}>
-            <textarea rows={2} placeholder="" value={form.diagnosis} onChange={(e) => set('diagnosis')(e.target.value)} />
-          </Field>
+          <h3>Diagnosis</h3>
+          <LineRows label="Diagnosis" placeholder="Diagnosis" value={form.diagnosis} onChange={set('diagnosis')} invalid={Boolean(errors.diagnosis)} />
+          {errors.diagnosis && <span className="field-error block">{errors.diagnosis}</span>}
           <PhraseChips phrases={phrases('diagnosis')} text={form.diagnosis} onPick={set('diagnosis')} />
           <IcdPicker value={codes} onChange={setCodes} disabled={!writing} />
           {writing && (fromLast('diagnosis') || lastCodes.length > 0) && (
@@ -735,14 +744,15 @@ export function VisitPad() {
           {!(library?.pad_hidden_sections.includes('results') && investigations.every((row) => !row.name.trim())) && (
           <>
           <h3>{labOrders.some((o) => o.items.some((item) => item.reported_at)) ? 'Results from outside' : 'Test results'}</h3>
-          <p className="muted small">Type in results from reports the patient has brought. Results from our own lab are in the table above as soon as the lab reports them, and in the panel beside the pad.</p>
-          {investigations.map((row, i) => (
+          <p className="muted small">Type in results from reports the patient has brought. Results from our own lab are in the table above as soon as the lab reports them, and under Health summary.</p>
+          {/* Always one empty row at the foot, so the next result is typed without pressing anything. */}
+          {(investigations.length === 0 || investigations[investigations.length - 1].name.trim() ? [...investigations, { name: '', result: '', date: '' }] : investigations).map((row, i) => (
             <div className="inv-row" key={i}>
               <input list="inv-tests" placeholder="Test" value={row.name} onChange={(e) => setInvestigation(i, 'name', e.target.value)} aria-label={`Test ${i + 1}`} aria-invalid={Boolean(errors[`investigations.${i}.name`])} />
               <input placeholder="Result" value={row.result} onChange={(e) => setInvestigation(i, 'result', e.target.value)} aria-label={`Result ${i + 1}`} />
               <input type="date" max={today()} value={row.date} onChange={(e) => setInvestigation(i, 'date', e.target.value)} aria-label={`Date of test ${i + 1}`} aria-invalid={Boolean(errors[`investigations.${i}.date`])} />
-              <button type="button" className="link danger" onClick={() => setInvestigations((rows) => rows.filter((_, r) => r !== i))}>
-                Remove
+              <button type="button" className="link danger" disabled={i >= investigations.length} onClick={() => setInvestigations((rows) => rows.filter((_, r) => r !== i))} aria-label={`Remove result ${i + 1}`} title="Remove">
+                ✕
               </button>
             </div>
           ))}
@@ -751,9 +761,6 @@ export function VisitPad() {
               <option key={t.id} value={t.name} />
             ))}
           </datalist>
-          <button type="button" className="link" onClick={() => setInvestigations((rows) => [...rows, { name: '', result: '', date: '' }])}>
-            + Add a result
-          </button>
           </>
           )}
           </>
@@ -988,11 +995,21 @@ export function VisitPad() {
               )}
             </div>
           )}
-          {padOrder.map((key) => (
-            <div key={key} id={`pad-${key}`} className="pad-section" data-pad={key}>
-              {sections[key]}
-            </div>
-          ))}
+          {/* Each part is a row: its name down the left, what is written beside it (as in HealthPlix; the owner,
+              2026-12-02). On a phone the name goes back over the part. A part this doctor has hidden has no name. */}
+          {padOrder.map((key) => {
+            const shown = jump.includes(key) || (key === 'results' && labOrders.some((o) => o.items.some((item) => item.reported_at)))
+            return (
+              <div key={key} id={`pad-${key}`} className={`pad-section${shown ? ' labelled' : ''}`} data-pad={key}>
+                {shown && (
+                  <div className="pad-label" aria-hidden="true">
+                    {PAD_NAMES[key] ?? PAD_LABELS[key]}
+                  </div>
+                )}
+                <div className="pad-body">{sections[key]}</div>
+              </div>
+            )
+          })}
         </fieldset>
 
         {writing ? (
