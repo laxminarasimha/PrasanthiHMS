@@ -22,7 +22,7 @@ import { LineRows } from '../components/LineRows'
 import { DiagnosisRows } from '../components/pad/DiagnosisRows'
 import { HistoryParts } from '../components/pad/HistoryParts'
 import { SystemicExam } from '../components/pad/SystemicExam'
-import { complaintNames } from '../padText'
+import { PAST, complaintNames, formatHeaded, parseHeaded } from '../padText'
 import { Popup } from '../components/Popup'
 import { Icon } from '../components/Icon'
 
@@ -126,6 +126,10 @@ export function VisitPad() {
   const [history, setHistory] = useState<Consultation[]>([])
   // The health summary, lab results and past visits: a window opened from the pad's bar, so the pad has the whole width.
   const [summaryOpen, setSummaryOpen] = useState(false)
+  // Counts the times that window was closed: the pad's past history is read again then, as it may have been changed there.
+  const [summaryClosed, setSummaryClosed] = useState(0)
+  // The past history as the patient's record has it, told by the history part; null where the record may not be read.
+  const pastOnRecord = useRef<Record<string, string> | null>(null)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
@@ -349,6 +353,13 @@ export function VisitPad() {
     payload.general_exam = Object.fromEntries(SIGNS.map((sign) => [sign.key, exam[sign.key] || null]))
     payload.medicines = filledMedicines(medicines)
     payload.diagnosis_codes = codes.map((c) => ({ code: c.code }))
+    // The past history is the patient's own record: the visit's text carries it as it stands now, so the prescription
+    // and this visit, read later, say what was known on the day.
+    if (pastOnRecord.current && !hidden('history', 'history')) {
+      const headings = [...complaintNames(form.complaints).filter((name) => !PAST.some((p) => p.toLowerCase() === name.toLowerCase())), ...PAST]
+      const { known, rest } = parseHeaded(form.history, headings)
+      payload.history = formatHeaded(headings, { ...known, ...pastOnRecord.current }, rest) || null
+    }
     payload.investigations = investigations.filter((row) => row.name.trim() || row.result.trim()).map((row) => ({ name: row.name.trim(), result: row.result.trim() || null, date: row.date || null }))
     if (complete) payload.complete = true
     if (how === 'waiting') payload.awaiting_reports = true
@@ -634,7 +645,7 @@ export function VisitPad() {
           {!hidden('history', 'history') && (
             <>
               <h3>History</h3>
-              <HistoryParts value={form.history} onChange={set('history')} complaints={complaintNames(form.complaints)} />
+              <HistoryParts value={form.history} onChange={set('history')} complaints={complaintNames(form.complaints)} patientId={visit.patient.id} canEdit={canEdit} refresh={summaryClosed} onPast={(past) => (pastOnRecord.current = past)} />
               {errors.history && <span className="field-error block">{errors.history}</span>}
             </>
           )}
@@ -1134,7 +1145,7 @@ export function VisitPad() {
       </section>
 
       {summaryOpen && (
-      <Popup size="wide" kind="health-summary" title="Health summary" sub={`${visit.patient.name} · ${visit.patient.uhid}`} onClose={() => setSummaryOpen(false)}>
+      <Popup size="wide" kind="health-summary" title="Health summary" sub={`${visit.patient.name} · ${visit.patient.uhid}`} onClose={() => (setSummaryOpen(false), setSummaryClosed((n) => n + 1))}>
         <HealthSummary
           patientId={visit.patient.id}
           canEdit={canEdit}

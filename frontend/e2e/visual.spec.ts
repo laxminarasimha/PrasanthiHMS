@@ -894,7 +894,16 @@ test.describe('the doctor’s visit pad', () => {
       await expect(page.locator('#pad-diagnosis .dx-code')).toHaveText(/G43\.9/)
       await expect(page.getByLabel('Add an ICD-10 diagnosis code')).toHaveCount(0)
       // The past history is small boxes, and the systemic examination a system a row, all normal in one press.
-      await page.getByLabel('Personal history').fill('Non-smoker')
+      // The past history is the patient's own record: an entry is kept there at once, and shows as a tag.
+      await page.route('**/api/patients/2/health', (route) =>
+        route.request().method() === 'POST'
+          ? route.fulfill({ json: { patient_id: 2, allergies: null, sections: [{ kind: 'habit', label: 'Habits', items: [{ id: 5, kind: 'habit', title: route.request().postDataJSON().title, detail: null, since: null, is_active: true, ended_on: null }] }] } })
+          : route.fallback(),
+      )
+      await page.getByLabel('Add to personal history').focus()
+      await page.getByRole('button', { name: 'Non-smoker', exact: true }).click()
+      await expect(page.locator('.past-item', { hasText: 'Non-smoker' })).toBeVisible()
+      await expect(page.getByText('Past history · kept on the patient’s record')).toBeVisible()
       await page.getByRole('button', { name: '✓ No abnormality in any' }).click()
       await expect(page.getByLabel('Cardiovascular examination')).toHaveValue('NAD')
       await page.getByLabel('Respiratory examination').fill('Bilateral wheeze')
