@@ -263,6 +263,11 @@ export function Lab() {
               )}
               <small className="muted">Every day’s orders for this patient only.</small>
             </div>
+            {forPatient && (
+              <a className="btn ghost" href={`/lab/patients/${forPatient.id}/results`} target="_blank" rel="noreferrer" title="This patient’s reported results side by side, a column for each day">
+                Results by date
+              </a>
+            )}
             <button type="button" className="btn ghost" onClick={() => leaveThen(() => { setPanel(null); setPatientId(null) })}>
               Show all patients
             </button>
