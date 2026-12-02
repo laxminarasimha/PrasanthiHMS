@@ -779,14 +779,15 @@ textarea:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3p
 fieldset .field { margin-top: 12px; }
 fieldset .grid .field, fieldset .vitals .field { margin-top: 0; }
 .vitals { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; }
-/* The visit pad's vitals: all in one row on a computer, each a small box under its short name. */
-.vitals.one-row { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 2.1fr) repeat(4, minmax(0, 1fr)) minmax(0, 0.9fr); gap: 8px; align-items: end; }
-.vitals.one-row .vital { min-width: 0; }
-.vitals.one-row .field-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.vitals.one-row .field-label small { font-weight: 400; color: var(--muted); }
-.vitals.one-row input { width: 100%; min-width: 0; padding-left: 8px; padding-right: 6px; -moz-appearance: textfield; appearance: textfield; }
-.vitals.one-row input::-webkit-outer-spin-button, .vitals.one-row input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-.vitals.one-row .bmi { display: block; text-align: center; }
+/* The visit pad's vitals: two short rows, each a small box under its short name. */
+.vitals.two-rows { grid-template-columns: repeat(5, minmax(0, 140px)); gap: 8px 10px; align-items: end; }
+.vitals.two-rows .bp { grid-column: span 2; }
+.vitals.two-rows .vital { min-width: 0; }
+.vitals.two-rows .field-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vitals.two-rows .field-label small { font-weight: 400; color: var(--muted); }
+.vitals.two-rows input { width: 100%; min-width: 0; padding-left: 8px; padding-right: 6px; -moz-appearance: textfield; appearance: textfield; }
+.vitals.two-rows input::-webkit-outer-spin-button, .vitals.two-rows input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.vitals.two-rows .bmi { display: block; text-align: center; }
 .bp-pair { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 4px; color: var(--muted); }
 .last-vitals { margin: 6px 0 0; }
 .field-error.block { display: block; }
@@ -794,7 +795,7 @@ fieldset .grid .field, fieldset .vitals .field { margin-top: 0; }
 /* Brings a part of the last visit into this one: a quiet link under the box it fills. */
 .from-last { display: inline-block; margin: 4px 0 0; padding: 4px 0; font-size: 0.86rem; }
 /* Narrower than a laptop, and on a phone: two rows of four, the BP pair taking two places. */
-@media (max-width: 1100px) { .vitals.one-row { grid-template-columns: repeat(4, minmax(0, 1fr)); } .vitals.one-row .bp { grid-column: span 2; } }
+@media screen and (max-width: 700px) { .vitals.two-rows { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .rx { display: flex; flex-direction: column; gap: 6px; overflow-x: auto; }
 .rx-row { display: grid; grid-template-columns: 24px minmax(180px, 2.2fr) 0.9fr 0.9fr 1fr 0.9fr 1.2fr auto; gap: 6px; align-items: start; min-width: 740px; }
 .rx-head { font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
@@ -2039,6 +2040,40 @@ td strong { font-weight: 650; }
 .pad-read .pad-line:last-child:not(:first-child) { display: none; }
 /* On a phone a complaint has the whole width, and how long goes under it. */
 @media screen and (max-width: 520px) { .pad-lines.two .pad-line { grid-template-columns: 22px minmax(0, 1fr); } .pad-lines.two .pad-line-more { grid-column: 2; } }
+/* A table in the pad (the complaints): headings over small boxes, one empty row at the foot. */
+.pad-table { display: grid; grid-gap: 5px; }
+.pad-table-head, .pad-table-row { display: grid; grid-template-columns: 26px minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1fr) 150px 22px; grid-gap: 6px; align-items: center; }
+.pad-table-head { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.pad-table-row input { width: 100%; min-width: 0; }
+.pad-table-row:last-child .pad-line-no { opacity: 0.45; }
+.pad-table-row .link:disabled, .inv-row .link:disabled { visibility: hidden; }
+.pad-read .pad-table-row:last-child:not(:nth-child(2)) { display: none; }
+/* The history: a line for each complaint with what to ask, then the past history as small boxes. */
+.history-parts h4, .systemic h4 { margin: 10px 0 6px; font-size: 0.74rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.history-parts h4:first-child { margin-top: 0; }
+.hpi-row { margin-bottom: 6px; }
+.hpi-row label, .system-row label { display: grid; grid-template-columns: minmax(90px, 170px) minmax(0, 1fr); grid-gap: 8px; align-items: center; }
+.hpi-name, .system-name { font-weight: 600; font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hpi-ask { display: block; margin: 4px 0 0; }
+.pad-sayings { margin: 5px 0 4px; }
+.pad-sayings .chip:hover, .system-add .chip:hover { border-color: var(--brand); color: var(--brand); }
+.past-boxes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-gap: 8px 10px; }
+.past-box label { display: grid; grid-gap: 3px; }
+.past-box input { width: 100%; min-width: 0; }
+/* The systemic examination, a system a row. */
+.system-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 22px; grid-gap: 8px; align-items: center; margin-bottom: 6px; }
+.system-row label { grid-template-columns: 64px minmax(0, 1fr); }
+.system-add .chip.all-nad { border-color: var(--ok); color: var(--ok); font-weight: 600; }
+.pad-read .system-add, .pad-read .pad-sayings { display: none; }
+@media screen and (max-width: 700px) {
+  .pad-table-head { display: none; }
+  .pad-table-row { grid-template-columns: 22px repeat(2, minmax(0, 1fr)) 22px; padding-bottom: 6px; border-bottom: 1px dashed var(--border); }
+  .pad-table-row > input:first-of-type { grid-column: 2 / span 2; }
+  .pad-table-row > input:nth-of-type(2), .pad-table-row > input:nth-of-type(4) { grid-column: 2; }
+  .pad-table-row > .link { grid-row: 1; grid-column: 4; }
+  .past-boxes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hpi-row label { grid-template-columns: minmax(0, 1fr); grid-gap: 3px; }
+}
 /* On a computer each part of the pad is a row: its name down the left, what is written beside it. The name the part
    had over it is kept for a screen reader only. */
 .pad-label { display: none; }
