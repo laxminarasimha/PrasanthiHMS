@@ -359,6 +359,7 @@ Route::middleware(['auth:sanctum', 'actor:staff', 'limits', 'activity', 'money']
     });
     Route::get('/appointments/{appointment}/consultation', [ConsultationController::class, 'show']);
     Route::put('/appointments/{appointment}/consultation', [ConsultationController::class, 'save']);
+    Route::get('/appointments/{appointment}/day-records', [ConsultationController::class, 'dayRecords']);
     Route::post('/appointments/{appointment}/consultation/amendments', [ConsultationController::class, 'amend']);
     Route::post('/patients/{patient}/prescription-check', [ConsultationController::class, 'checkPrescription']);
     Route::post('/doctor/rx-quantities', [ConsultationController::class, 'rxQuantities']);

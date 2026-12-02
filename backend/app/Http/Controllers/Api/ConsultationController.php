@@ -14,6 +14,7 @@ use App\Models\Patient;
 use App\Models\PrescriptionItem;
 use App\Models\RepProduct;
 use App\Models\User;
+use App\Support\DayRecords;
 use App\Support\PrescriptionSafety;
 use App\Support\RxQuantity;
 use Illuminate\Http\JsonResponse;
@@ -86,6 +87,17 @@ class ConsultationController extends Controller
         AuditLog::record('visit.opened', $appointment->patient_id, $appointment);
 
         return response()->json($this->present($appointment));
+    }
+
+    /**
+     * What the lab and the pharmacy did for this patient on the day of the visit and on the days before it, so a visit
+     * written on paper still shows its tests and its medicines.
+     */
+    public function dayRecords(Request $request, Appointment $appointment): JsonResponse
+    {
+        abort_unless($request->user()->seesClinical(), 403, 'You are not allowed to see clinical notes.');
+
+        return response()->json(DayRecords::forVisit($appointment));
     }
 
     public function save(Request $request, Appointment $appointment): JsonResponse
