@@ -1278,6 +1278,71 @@ test.describe('a lab order that is ready', () => {
   })
 })
 
+test.describe('the lab report on its A4 sheet', () => {
+  test('a report a few lines over one sheet is set in smaller letters in print; a much longer one runs on at its own size', async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 1200 })
+    await page.addInitScript(() => (window.print = () => undefined))
+    await page.route('**/api/lab/orders/43', (route) => route.fulfill({ json: reportedOrder }))
+    await page.route('**/api/lab/settings', (route) => route.fulfill({ json: labSettings }))
+    await page.route('**/api/users/*/s*', (route) => route.fulfill({ status: 404, json: {} }))
+    const fit = () => page.evaluate(() => document.documentElement.style.getPropertyValue('--lab-fit'))
+    // Three tests: a little more than a sheet.
+    await open(page, '/lab/orders/43/print?view=1&items=61,62,63', 'Sample Venkata Ramana Murthy')
+    await expect.poll(async () => Number(await fit())).toBeGreaterThanOrEqual(0.8)
+    expect(Number(await fit())).toBeLessThan(1)
+    // The paper is A4, whatever the printer's own default.
+    expect(await page.locator('.lab-report style').first().textContent()).toContain('size: A4')
+    // On the screen nothing is smaller; in print the letters are.
+    const size = () => page.locator('.lab-report td.result').first().evaluate((td) => parseFloat(getComputedStyle(td).fontSize))
+    const onScreen = await size()
+    await page.emulateMedia({ media: 'print' })
+    expect(await size()).toBeLessThan(onScreen)
+    await page.emulateMedia({ media: 'screen' })
+    // All four tests are a sheet and a half: left at their own size, on two sheets.
+    await open(page, '/lab/orders/43/print?view=1', 'Sample Venkata Ramana Murthy')
+    await expect(page.locator('.lab-report td.result').first()).toBeVisible()
+    await page.waitForTimeout(300)
+    expect(await fit()).toBe('')
+  })
+})
+
+test.describe('finding reports in the lab', () => {
+  test('lists the orders between two days, and only one department’s when one is chosen', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    const asked: string[] = []
+    await page.route(/\/api\/lab\/orders(\?.*)?$/, (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      asked.push(new URL(route.request().url()).search)
+      return route.fulfill({ json: [reportedOrder, { ...sugarOrder, ordered_at: '2026-11-20 07:50' }] })
+    })
+    await page.route('**/api/lab/settings', (route) => route.fulfill({ json: labSettings }))
+    await open(page, '/lab', 'Sample Venkata Ramana Murthy')
+    const bar = page.locator('.page-bar.lab-bar')
+    await bar.getByRole('button', { name: 'Find reports' }).click()
+    const range = bar.getByRole('group', { name: 'Reports between two days' })
+    await range.getByLabel('From').fill('2026-11-01')
+    await expect.poll(() => asked[asked.length - 1]).toContain('from=2026-11-01')
+    expect(asked[asked.length - 1]).toContain(`to=${TODAY}`)
+    await expect(page).toHaveURL(/from=2026-11-01/)
+    // Orders of more than one day: each row says its day.
+    await expect(page.getByRole('row', { name: /L000044/ })).toContainText('20 Nov 2026')
+    await expect(page.getByRole('row', { name: /L00004/ })).toHaveCount(2)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true)
+    await expect(bar.getByRole('button', { name: '+ New lab order' })).toBeInViewport({ ratio: 1 })
+    await expect(bar).toHaveScreenshot('lab-bar-find-reports-1280.png')
+
+    // One section of the lab: only the patients with a test of it.
+    await bar.getByLabel('Department').selectOption('Haematology')
+    await expect(page.getByRole('row', { name: /L00004/ })).toHaveCount(1)
+    await expect(page.getByRole('row', { name: /L000043/ })).toBeVisible()
+    await bar.getByLabel('Department').selectOption('')
+    // Back to one day.
+    await bar.getByRole('button', { name: 'One day' }).click()
+    await expect.poll(() => asked[asked.length - 1]).toContain('date=')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true)
+  })
+})
+
 test.describe('a small lab report with interpretation notes', () => {
   test('prints each test’s note on how to read it under its results, unless left out of this print or of every print', async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 1200 })

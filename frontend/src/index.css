@@ -542,13 +542,20 @@ html.window-open { overflow: hidden; padding-right: var(--scroll-bar, 0px); }
 .page-bar .queue-tally { margin-left: auto; text-align: right; font-size: 0.9rem; }
 .page-bar select.narrow { min-height: 34px; padding: 4px 8px; width: auto; }
 .lab-list .row-print { margin-right: 6px; }
+/* Two dates take more room than one: on a smaller screen the bar's tools then go on to a second row. */
+.page-bar.lab-bar.ranging { flex-wrap: wrap; }
+.lab-range { display: inline-flex; flex: none; flex-wrap: nowrap; align-items: center; gap: 6px; white-space: nowrap; }
+.lab-range input[type='date'] { min-height: 34px; padding: 4px 8px; width: auto; }
 /* The lab's bar: day, search, what the orders are waiting for, the count, and the new order at the right. */
 .page-bar.lab-bar .tabs { margin: 0; }
 .page-bar.lab-bar .workload { margin: 0; }
 .page-bar.lab-bar .page-tools .btn { padding: 7px 14px; }
 .page-bar.lab-bar { flex-wrap: nowrap; gap: 8px 12px; }
 .page-bar.lab-bar .bar-search { flex: 0 0 190px; }
+/* With Find reports and the department beside the day, the steps have short names in the bar so it stays one row from 1200px. */
 @media screen and (max-width: 1200px) { .page-bar.lab-bar { flex-wrap: wrap; } }
+.page-bar.lab-bar .bar-search { flex-basis: 178px; }
+.page-bar.lab-bar select.narrow { width: 150px; }
 .page-bar.lab-bar .tabs { flex: none; }
 .page-bar.lab-bar .tabs button { padding: 5px 10px; white-space: nowrap; }
 .page-bar.lab-bar .workload { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -1939,7 +1946,8 @@ tr.visit-day-row > td { padding-top: 0; }
     --series-1: #2a78d6;
     --series-2: #eb6834;
     color-scheme: light;
-    font-size: 15px;
+    /* A lab report a few lines too long for its A4 sheet is set in smaller letters (--lab-fit, from useOneSheet); 1 otherwise. */
+    font-size: calc(15px * var(--lab-fit, 1));
   }
 }
 

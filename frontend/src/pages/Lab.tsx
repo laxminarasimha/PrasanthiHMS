@@ -24,6 +24,14 @@ import { FreshnessNote } from '../components/FreshnessNote'
 /** `day` is the window with all of one patient's orders of a day; its key names the patient and the day. */
 type Panel = { kind: 'new' } | { kind: 'results'; orderId: number } | { kind: 'bill'; billId: number } | { kind: 'day'; key: string } | null
 
+/** Thirty days back: where "Find reports" starts from. */
+const monthAgo = () => {
+  const d = new Date()
+  d.setDate(d.getDate() - 30)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+/** The steps as the bar names them, short enough to share one row with the day, the search and the department. */
+const STEP_SHORT: Record<Step, string> = { collect: 'To collect', report: 'To enter', approve: 'To approve', ready: 'Ready' }
 const minutesBetween = (from: string, to: number) => Math.max(0, Math.round((to - new Date(from.replace(' ', 'T')).getTime()) / 60000))
 const span = (minutes: number) => (minutes < 60 ? `${minutes} min` : minutes < 1440 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${Math.floor(minutes / 1440)} d ${Math.floor((minutes % 1440) / 60)} h`)
 
@@ -64,7 +72,6 @@ export function Lab() {
   })
   const [notice, setNotice] = useState('')
   // "open" is asked once and then taken out of the address, so a refresh does not open the order again.
-  useKeptInAddress({ open: '', patient: patientId ? String(patientId) : '', day: date === today() ? '' : date, q: query, step })
   const [busy, setBusy] = useState(0)
   // The time the list was last fetched: waiting times are counted up to it.
   const [asOf, setAsOf] = useState(0)
@@ -72,20 +79,32 @@ export function Lab() {
   const phone = usePhone()
 
   const searching = !patientId && query.trim().length >= 2
+  // Find reports: every order between two days (the owner, 2026-12-03), narrowed by the search box when something is typed.
+  const [range, setRange] = useState<{ from: string; to: string } | null>(() => {
+    const [from, to] = [dayIn(params, 'from'), dayIn(params, 'to')]
+    return from && to && from <= to ? { from, to } : null
+  })
+  const between = !patientId && range && range.from <= range.to ? range : null
+  const [from, to] = [between?.from ?? '', between?.to ?? '']
+  // Orders of more than one day are on the list: each says its day, and none counts a waiting time.
+  useKeptInAddress({ open: '', patient: patientId ? String(patientId) : '', day: date === today() ? '' : date, q: query, step, from: between?.from ?? '', to: between?.to ?? '' })
+  const manyDays = searching || Boolean(between)
+  // Only the tests of one section of the lab (Haematology, Biochemistry…), for the person working that bench.
+  const [department, setDepartment] = useState('')
   // How current the list is, for the patient, search or day chosen: a failed load says so over the list.
-  const fresh = useFreshness(patientId ? `patient ${patientId}` : searching ? `search ${query.trim()}` : `day ${date}`)
+  const fresh = useFreshness(patientId ? `patient ${patientId}` : between ? `from ${between.from} to ${between.to} ${searching ? query.trim() : ''}` : searching ? `search ${query.trim()}` : `day ${date}`)
   const { track } = fresh
 
   const load = useCallback(() => {
     // Nothing is asked for a patient who could not be found: the lab's list is not shown in their place.
     if (patientMissing) return
     void track(
-      api.get<LabOrder[]>('/lab/orders', { params: patientId ? { patient_id: patientId, list: 1 } : searching ? { q: query.trim() } : { date }, ...shownOnScreen }).then((res) => {
+      api.get<LabOrder[]>('/lab/orders', { params: patientId ? { patient_id: patientId, list: 1 } : from ? { from, to, ...(searching ? { q: query.trim() } : {}) } : searching ? { q: query.trim() } : { date }, ...shownOnScreen }).then((res) => {
         setOrders(res.data)
         setAsOf(Date.now())
       }),
     )
-  }, [date, query, searching, patientId, patientMissing, track])
+  }, [date, query, searching, patientId, patientMissing, track, from, to])
 
   // At once when the screen opens; after a short pause when the day or the search changes.
   useLoadOnChange(load)
@@ -116,7 +135,9 @@ export function Lab() {
 
   // One patient, one row: everything ordered for a patient on a day is worked on together, as on the front desk.
   const byPatient = new Map<string, LabOrder[]>()
-  for (const order of orders ?? []) {
+  const inDepartment = (order: LabOrder) => !department || order.items.some((item) => (item.department ?? '').trim().toLowerCase() === department.toLowerCase())
+  const departments = [...new Set([...(settings?.departments ?? []), ...(orders ?? []).flatMap((o) => o.items.map((item) => (item.department ?? '').trim()))].filter(Boolean))]
+  for (const order of (orders ?? []).filter(inDepartment)) {
     const key = `${order.patient.id}-${order.ordered_at.slice(0, 10)}`
     byPatient.set(key, [...(byPatient.get(key) ?? []), order])
   }
@@ -152,7 +173,32 @@ export function Lab() {
   // The pieces of the page's own bar. On a computer they stand in the second bar under the top bar (the owner,
   // 2026-12-03: as on the front desk and the doctor's queue), and the card under it is all orders; on a phone they stay
   // at the head of the card.
-  const dayPicker = !patientId && <DayStepper value={date} onChange={setDate} disabled={searching} />
+  const dayPicker = !patientId && (
+    <>
+      {between ? (
+        <span className="lab-range" role="group" aria-label="Reports between two days">
+          <input type="date" value={between.from} max={between.to} onChange={(e) => e.target.value && setRange({ from: e.target.value, to: between.to })} aria-label="From" />
+          <span className="muted">to</span>
+          <input type="date" value={between.to} min={between.from} max={today()} onChange={(e) => e.target.value && setRange({ from: between.from, to: e.target.value })} aria-label="To" />
+        </span>
+      ) : (
+        <DayStepper value={date} onChange={setDate} disabled={searching} />
+      )}
+      <button type="button" className={`btn ghost small-btn${between ? ' on' : ''}`} aria-pressed={Boolean(between)} onClick={() => setRange(between ? null : { from: date < today() ? date : monthAgo(), to: today() })} title="Find reports between two days; type a patient or an order number to narrow them">
+        {between ? 'One day' : 'Find reports'}
+      </button>
+    </>
+  )
+  const departmentPicker = departments.length > 1 && (
+    <select className="narrow" value={department} onChange={(e) => setDepartment(e.target.value)} aria-label="Department" title="Only the patients with a test of this section of the lab">
+      <option value="">All departments</option>
+      {departments.map((d) => (
+        <option key={d} value={d}>
+          {d}
+        </option>
+      ))}
+    </select>
+  )
   const searchInput = !patientId && (
     <input ref={searchBox} className={phone ? 'search' : 'bar-search'} type="search" placeholder={phone ? 'Patient, mobile, ID or order no.' : 'Patient or order no.'} aria-label="Find a lab order" title="Patient, mobile, ID or order number: finds lab orders on every date. Press / to come back to this box." value={query} onChange={(e) => setQuery(e.target.value)} />
   )
@@ -162,8 +208,8 @@ export function Lab() {
         All <span>{rows.length}</span>
       </button>
       {steps.map((s) => (
-        <button key={s} className={step === s ? 'active' : ''} onClick={() => setStep(s)}>
-          {STEP_LABEL[s]} <span>{counts[s]}</span>
+        <button key={s} className={step === s ? 'active' : ''} onClick={() => setStep(s)} title={STEP_LABEL[s]} aria-label={`${STEP_LABEL[s]}: ${counts[s]}`}>
+          {phone ? STEP_LABEL[s] : STEP_SHORT[s]} <span>{counts[s]}</span>
         </button>
       ))}
     </div>
@@ -189,9 +235,10 @@ export function Lab() {
     <>
     <LabTabs />
     {!phone && !patientMissing && (
-      <div className="page-bar lab-bar no-print">
+      <div className={`page-bar lab-bar no-print${between ? ' ranging' : ''}`}>
         {dayPicker}
         {searchInput}
+        {departmentPicker}
         {stepTabs}
         {tally}
         <span className="page-tools">{newOrder}</span>
@@ -244,6 +291,7 @@ export function Lab() {
               <h1>Lab</h1>
               {dayPicker}
               {searchInput}
+              {departmentPicker}
               {patientId && <span className="grow" />}
               {newOrder}
             </div>
@@ -293,7 +341,7 @@ export function Lab() {
                         <span key={order.id} className="block">
                           <strong className="mono">{order.order_no}</strong>{' '}
                           <small className="muted">
-                            {searching ? `${longDate(order.ordered_at)} ` : ''}
+                            {manyDays ? `${longDate(order.ordered_at)} ` : ''}
                             {clock(order.ordered_at)}
                           </small>
                         </span>
@@ -325,7 +373,7 @@ export function Lab() {
                     </td>
                     <td>
                       <span className={`pill ${STEP_CLASS[next]}`}>{STEP_LABEL[next]}</span>
-                      {next !== 'ready' && !searching && date === today() && asOf > 0 && <small className="waiting block">Waiting {span(minutesBetween(pending.ordered_at, asOf))}</small>}
+                      {next !== 'ready' && !manyDays && date === today() && asOf > 0 && <small className="waiting block">Waiting {span(minutesBetween(pending.ordered_at, asOf))}</small>}
                       {next === 'ready' && done && <small className="muted block">Took {span(minutesBetween(o.ordered_at, new Date(done.replace(' ', 'T')).getTime()))}</small>}
                     </td>
                     <td className="num col-bill" onClick={(e) => e.stopPropagation()}>
@@ -363,7 +411,7 @@ export function Lab() {
               })}
               {orders && !fresh.hideRows && !(fresh.failed && fresh.updatedAt === null) && shown.length === 0 && (
                 <tr className="empty">
-                  <td colSpan={6}>{patientId ? 'No lab orders for this patient.' : searching ? 'No lab orders match this search.' : step && rows.length > 0 ? `Nothing is waiting under "${STEP_LABEL[step]}".` : 'No lab orders for this day.'}</td>
+                  <td colSpan={6}>{patientId ? 'No lab orders for this patient.' : between ? 'No lab orders between these days.' : searching ? 'No lab orders match this search.' : department && (orders?.length ?? 0) > 0 ? `No order here has a ${department} test.` : step && rows.length > 0 ? `Nothing is waiting under "${STEP_LABEL[step]}".` : 'No lab orders for this day.'}</td>
                 </tr>
               )}
             </tbody>

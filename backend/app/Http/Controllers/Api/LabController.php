@@ -24,6 +24,7 @@ use App\Support\LabTemplate;
 use App\Support\Referral;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
@@ -366,6 +367,9 @@ class LabController extends Controller
     {
         $filters = $request->validate([
             'date' => ['nullable', 'date'],
+            // Find reports: every order between two days, with or without a patient's name or number.
+            'from' => ['nullable', 'date', 'required_with:to'],
+            'to' => ['nullable', 'date', 'required_with:from', 'after_or_equal:from'],
             'q' => ['nullable', 'string', 'max:100'],
             'status' => ['nullable', Rule::in(['pending', 'partial', 'completed'])],
             'patient_id' => ['nullable', 'integer'],
@@ -374,10 +378,12 @@ class LabController extends Controller
         $patientId = $filters['patient_id'] ?? null;
         $history = $patientId && ! $request->boolean('list');
         $term = trim((string) ($filters['q'] ?? ''));
+        $between = ! $patientId && filled($filters['from'] ?? null) ? [Carbon::parse($filters['from'])->startOfDay(), Carbon::parse($filters['to'])->endOfDay()] : null;
 
         $orders = LabOrder::query()
             ->when($patientId, fn ($q) => $q->where('patient_id', $patientId))
-            ->when($term === '' && ! $patientId, fn ($q) => $q->whereDate('ordered_at', $filters['date'] ?? today()))
+            ->when($between, fn ($q) => $q->whereBetween('ordered_at', $between))
+            ->when($term === '' && ! $patientId && ! $between, fn ($q) => $q->whereDate('ordered_at', $filters['date'] ?? today()))
             ->when($term !== '', fn ($q) => $q->where(fn ($w) => $w
                 ->where('order_no', 'like', "{$term}%")
                 ->orWhereHas('patient', fn ($p) => $p->where('name', 'like', "%{$term}%")
@@ -388,7 +394,7 @@ class LabController extends Controller
             ->with($history ? ['items.results'] : self::ORDER_WITH)
             ->with(['bill' => fn ($bill) => $bill->select('id', 'bill_no', 'total', 'paid')->withIpdTransfers()])
             ->latest('ordered_at')->latest('id')
-            ->limit($history ? 15 : 200)
+            ->limit($history ? 15 : ($between ? 500 : 200))
             ->get();
         self::markInpatients($orders);
 

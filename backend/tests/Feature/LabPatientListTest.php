@@ -42,4 +42,27 @@ class LabPatientListTest extends TestCase
         $this->assertSame([$today, $earlier], array_column($history, 'id'));
         $this->assertArrayHasKey('results', $history[0]['items'][0]);
     }
+
+    public function test_reports_are_found_between_two_days_with_or_without_a_name(): void
+    {
+        Sanctum::actingAs(User::factory()->create(['role' => 'admin']));
+        $test = LabTest::create(['name' => 'CBP', 'price' => 300]);
+        $test->parameters()->create(['name' => 'Haemoglobin']);
+        $one = Patient::factory()->create(['name' => 'Sample Range One']);
+        $two = Patient::factory()->create(['name' => 'Sample Range Two']);
+        $order = fn (Patient $p, string $day) => \App\Models\LabOrder::whereKey($this->postJson('/api/lab/orders', ['patient_id' => $p->id, 'test_ids' => [$test->id]])->assertCreated()->json('id'))->update(['ordered_at' => "{$day} 09:00:00"]);
+        $order($one, '2026-11-05');
+        $order($two, '2026-11-12');
+        $order($one, '2026-11-25');
+
+        // Both ends of the range are counted, to the last minute of the last day.
+        $this->getJson('/api/lab/orders?from=2026-11-05&to=2026-11-12')->assertOk()->assertJsonCount(2);
+        $this->getJson('/api/lab/orders?from=2026-11-06&to=2026-11-30')->assertOk()->assertJsonCount(2);
+        // Narrowed by a name inside the range; a name alone still looks on every day.
+        $this->getJson('/api/lab/orders?from=2026-11-01&to=2026-11-20&q=Range One')->assertOk()->assertJsonCount(1)->assertJsonPath('0.patient.name', 'Sample Range One');
+        $this->getJson('/api/lab/orders?q=Range One')->assertOk()->assertJsonCount(2);
+        // Half a range, or one that ends before it starts, is refused.
+        $this->getJson('/api/lab/orders?from=2026-11-05')->assertStatus(422);
+        $this->getJson('/api/lab/orders?from=2026-11-12&to=2026-11-05')->assertStatus(422);
+    }
 }
