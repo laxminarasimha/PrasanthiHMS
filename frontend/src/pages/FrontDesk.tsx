@@ -52,6 +52,7 @@ type Panel =
   | null
 
 const STATUSES = Object.keys(STATUS_LABELS) as AppointmentStatus[]
+const STATUS_ICON = { all: 'list', booked: 'calendar', arrived: 'arrived', ongoing: 'doctor', reviewed: 'check', cancelled: 'cross' } as const
 
 /**
  * A bill on the day list: its printer, then its amount, green when settled and red when money is owed. The printer
@@ -345,6 +346,29 @@ export function FrontDesk() {
   // A phone folds the small tools away with the filters; a computer's screen has them, with the day, in the page's own bar.
   const phone = usePhone()
   const dayPicker = <DayStepper value={date} onChange={setDate} />
+  // The search and the statuses: in the page's own bar on a computer's screen, so the card is all patients (the owner's
+  // word, 2026-12-02); on a phone in the card, folded behind "Filters". In the bar a status is its sign and its count,
+  // its name in the tip and for a screen reader; on a phone, where there is no tip, it keeps its word.
+  const search = (
+    <input ref={filterBox} className={`search ${phone ? fold : 'bar-search'}`} type="search" placeholder="Name, mobile or ID" title="Narrows the day's list to a patient, by name, mobile or ID. Press / to come back to this box." aria-label="Find in the day's list by name, mobile or ID" value={query} onChange={(e) => setQuery(e.target.value)} />
+  )
+  const statusChip = (key: AppointmentStatus | '', label: string, count: number) => (
+    <button key={key || 'all'} className={`${key ? `st-${key}` : 'st-all'}${status === key ? ' active' : ''}`} onClick={() => setStatus(key)} title={`${label}: ${count}`} aria-label={`${label}: ${count}`} aria-pressed={status === key}>
+      {phone ? label : <Icon name={STATUS_ICON[key || 'all']} size={16} />} <span>{count}</span>
+    </button>
+  )
+  const statusChips = (
+    <div className={`tabs flush ${phone ? fold : 'status-icons'}`} role="group" aria-label="Status of the visit">
+      {statusChip('', 'All', total)}
+      {STATUSES.map((s) => statusChip(s, STATUS_LABELS[s], dayList?.counts[s] ?? 0))}
+    </div>
+  )
+  const duesChip = owing > 0 && (
+    <button className={`dues-toggle ${showDues ? 'on' : ''}`} onClick={() => setDuesOnly(!showDues)} aria-pressed={showDues} title={showDues ? 'Show everyone again' : 'Show only the people who still owe money'}>
+      {rupees(owed)} due · {owing}
+      {showDues ? ' · show all' : ''}
+    </button>
+  )
   const tools = (
     <>
       <button className="btn ghost small-btn" onClick={load} title="Refresh: read the day's list again" aria-label="Refresh">
@@ -371,6 +395,9 @@ export function FrontDesk() {
     {!phone && (
       <div className="page-bar no-print">
         {dayPicker}
+        {search}
+        {statusChips}
+        {duesChip}
         <span className="toolbar minor page-tools">{tools}</span>
       </div>
     )}
@@ -381,33 +408,21 @@ export function FrontDesk() {
         {/* On a phone only the day and the two ways to add stay in view; the search, the doctor, the chips and the small
             tools fold behind "Filters", so the day's patients start near the top of the screen. */}
         <h1 className="sr-only">Front Desk</h1>
+        {phone && (
         <div className={`desk-bar${beside ? ' desk-beside' : ''}`}>
           <div className="toolbar desk-head">
             {phone && dayPicker}
             <button type="button" className={`btn ghost phone-only${folded ? '' : ' on'}`} onClick={() => setFolded(!folded)} aria-expanded={!folded}>
               Filters{filtersOn > 0 && <span className="count">{filtersOn}</span>}
             </button>
-            <input ref={filterBox} className={`search ${fold}`} type="search" placeholder="Name, mobile or ID" title="Narrows the day's list to a patient, by name, mobile or ID. Press / to come back to this box." value={query} onChange={(e) => setQuery(e.target.value)} />
+            {phone && search}
           </div>
           <div className="desk-filters">
-            <div className={`tabs flush ${fold}`} role="group" aria-label="Status of the visit">
-              <button className={status === '' ? 'active' : ''} onClick={() => setStatus('')}>
-                All <span>{total}</span>
-              </button>
-              {STATUSES.map((s) => (
-                <button key={s} className={status === s ? 'active' : ''} onClick={() => setStatus(s)}>
-                  {STATUS_LABELS[s]} <span>{dayList?.counts[s] ?? 0}</span>
-                </button>
-              ))}
-            </div>
-            {owing > 0 && (
-              <button className={`dues-toggle ${showDues ? 'on' : ''}`} onClick={() => setDuesOnly(!showDues)} aria-pressed={showDues} title={showDues ? 'Show everyone again' : 'Show only the people who still owe money'}>
-                {rupees(owed)} due · {owing}
-                {showDues ? ' · show all' : ''}
-              </button>
-            )}
+            {phone && statusChips}
+            {phone && duesChip}
           </div>
         </div>
+        )}
         {phone && !beside && <div className={`toolbar minor ${fold}`}>{tools}</div>}
 
         {notice && <p className="notice">{notice}</p>}

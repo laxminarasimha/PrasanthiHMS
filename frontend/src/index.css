@@ -530,6 +530,20 @@ html.window-open { overflow: hidden; padding-right: var(--scroll-bar, 0px); }
    such as its day and its tools, each tool with a drawing and its name. Full width, like the top bar above it. */
 .page-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: -22px -22px 18px; padding: 7px 20px; background: var(--surface); border-bottom: 1px solid var(--border); box-shadow: 0 2px 6px var(--shadow-soft); }
 .page-bar .page-tools { margin: 0; gap: 4px; flex-wrap: wrap; }
+/* The front desk's search and statuses in the page's bar: a status is its sign and its count, coloured as its pill is. */
+.page-bar { justify-content: flex-start; }
+.page-bar .page-tools { margin-left: auto; }
+/* With the search and the statuses in it, the bar holds the tools' names only on a wide screen; narrower, their signs
+   (each still says its name in its tip), so the bar stays one row. */
+@media screen and (max-width: 1500px) { .page-bar .page-tools .tool-word { display: none; } .page-bar .page-tools .btn > .icon { margin-right: 0; } .page-bar .page-tools .btn { padding: 6px 9px; } }
+.page-bar .bar-search { flex: 0 1 240px; min-width: 150px; min-height: 34px; padding: 5px 10px; }
+.page-bar .status-icons { margin: 0; padding: 3px; gap: 2px; }
+.page-bar .status-icons button { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 3px 9px; }
+.page-bar .status-icons .st-booked:not(.active) .icon { color: var(--muted); }
+.page-bar .status-icons .st-arrived:not(.active) .icon { color: var(--warn); }
+.page-bar .status-icons .st-ongoing:not(.active) .icon { color: var(--info); }
+.page-bar .status-icons .st-reviewed:not(.active) .icon { color: var(--ok); }
+.page-bar .status-icons .st-cancelled:not(.active) .icon { color: var(--danger); }
 .page-bar .page-tools .btn > .icon { margin-right: 6px; }
 /* The day a list is for, with an arrow each side and Today (components/DayStepper.tsx). */
 .day-stepper { display: inline-flex; align-items: center; gap: 2px; flex: none; }

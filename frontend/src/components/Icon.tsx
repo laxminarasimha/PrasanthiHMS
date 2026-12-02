@@ -26,6 +26,10 @@ const DRAWN = {
   back: 'M15 6l-6 6 6 6',
   forward: 'M9 6l6 6-6 6',
   pin: 'M12 17v5M9 3h6l-1 7 3 3v2H7v-2l3-3z',
+  calendar: 'M8 2v4M16 2v4M3 9h18M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z',
+  arrived: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM16 11l2 2 4-4',
+  check: 'M5 12l5 5 9-10',
+  cross: 'M6 6l12 12M18 6L6 18',
   tasks: 'M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2',
 } as const
 
