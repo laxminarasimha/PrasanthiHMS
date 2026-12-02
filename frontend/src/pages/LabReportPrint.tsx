@@ -7,6 +7,7 @@ import { clock, longDate, fullName } from '../format'
 import type { LabOrder, LabOrderItem, LabSettings } from '../types'
 import { nth } from '../labName'
 import { labReportPlan, type LabPlan } from './labReportPlan'
+import { useAutoPrint } from '../printPaper'
 
 const stamp = (at: string) => `${longDate(at)}, ${clock(at)}`
 const earliest = (times: (string | null)[]) => (times.filter(Boolean) as string[]).sort()[0]
@@ -61,11 +62,18 @@ export function LabReportPrint() {
   const order = plan?.order ?? null
   const canPrint = Boolean(plan?.canPrint)
 
+  // Never by itself when the page was opened only to be looked at (?view=1).
+  useAutoPrint(canPrint, 800)
+  // The name the file gets when the report is saved as a PDF from the print window.
+  const pdfName = order && canPrint ? `Lab report - ${fullName(order.patient)} - ${longDate(order.ordered_at)}` : ''
   useEffect(() => {
-    if (!canPrint) return
-    const timer = setTimeout(() => window.print(), 800)
-    return () => clearTimeout(timer)
-  }, [canPrint])
+    if (!pdfName) return
+    const before = document.title
+    document.title = pdfName
+    return () => {
+      document.title = before
+    }
+  }, [pdfName])
 
   if (!plan || !order || !orders || !settings) return <p className="loading">Loading report…</p>
   if (plan.mixed) return <p className="loading">These orders belong to different patients, so they cannot be printed as one report.</p>
@@ -148,6 +156,9 @@ export function LabReportBody({ plan, settings, tabular }: { plan: LabPlan; sett
   /** Which version of its template a test was reported on, when the lab prints that. */
   const version = (item: LabOrderItem) => (settings.print_template_version && item.template_version ? `Template v${item.template_version}` : '')
 
+  // Abnormal results are bold; in red too unless the lab prints in black only (Lab → Preferences).
+  const valuesClass = `lab-values${settings.abnormal_in_red === false ? '' : ' in-red'}`
+
   /** Where a test was done, when that was an outside lab and the lab prints it. */
   const processedAt = (item: LabOrderItem) => (settings.print_outside_lab && item.outside_lab ? `Processed at ${item.outside_lab}` : '')
 
@@ -184,16 +195,20 @@ export function LabReportBody({ plan, settings, tabular }: { plan: LabPlan; sett
             </tr>
           ) : (
             <tr key={r.id}>
-              <td>
+              <td className="lab-what">
                 {r.parameter}
                 {settings.print_method && r.method && <small className="method">{r.method}</small>}
               </td>
               <td className={r.flag ? 'result abnormal' : 'result'}>
                 {r.value}
-                {r.flag && <span className="flag">{r.flag === 'high' ? 'H' : 'L'}</span>}
+                {r.flag && (
+                  <span className="flag" title={r.flag === 'high' ? 'Above the range' : 'Below the range'}>
+                    {r.flag === 'high' ? '▲ H' : '▼ L'}
+                  </span>
+                )}
               </td>
-              <td>{r.unit}</td>
-              <td>{r.reference_range}</td>
+              <td className="lab-unit">{r.unit}</td>
+              <td className="lab-ref">{r.reference_range}</td>
             </tr>
           ),
         )
@@ -214,7 +229,7 @@ export function LabReportBody({ plan, settings, tabular }: { plan: LabPlan; sett
         <th>Investigation</th>
         <th>Result</th>
         <th>Unit</th>
-        <th>Reference range</th>
+        <th>Reference interval</th>
       </tr>
     </thead>
   )
@@ -226,7 +241,7 @@ export function LabReportBody({ plan, settings, tabular }: { plan: LabPlan; sett
           key: 'all',
           items: printed,
           body: (
-            <table className="lab-values">
+            <table className={valuesClass}>
               {columns}
               {groups.map((g) => (
                 <FragmentRows key={g.department} title={heading(g)}>
@@ -245,7 +260,7 @@ export function LabReportBody({ plan, settings, tabular }: { plan: LabPlan; sett
             body: (
               <>
                 {heading(g) && <h3 className="lab-dept">{heading(g)}</h3>}
-                <table className="lab-values">
+                <table className={valuesClass}>
                   {columns}
                   {testBody(item)}
                 </table>
@@ -259,7 +274,7 @@ export function LabReportBody({ plan, settings, tabular }: { plan: LabPlan; sett
           body: (
             <>
               {heading(g) && <h3 className="lab-dept">{heading(g)}</h3>}
-              <table className="lab-values">
+              <table className={valuesClass}>
                 {columns}
                 {g.items.map(testBody)}
               </table>
@@ -281,7 +296,7 @@ export function LabReportBody({ plan, settings, tabular }: { plan: LabPlan; sett
       ))}
 
       {pending > 0 && <p className="lab-pending">{pending === 1 ? '1 test' : `${pending} tests`} {plan.count > 1 ? 'of these orders' : 'in this order'} {pending === 1 ? 'is' : 'are'} still pending and will follow.</p>}
-      {flagged && <p className="lab-legend">Results outside the reference range are in bold: H = above the range, L = below it.</p>}
+      {flagged && <p className="lab-legend">Results outside the reference interval are in bold{settings.abnormal_in_red === false ? '' : ' red'}: ▲ H = above it, ▼ L = below it.</p>}
       {settings.print_end_mark && <p className="lab-end">End of report</p>}
       {settings.report_note && <p className="lab-note">{settings.report_note}</p>}
 

@@ -1213,6 +1213,45 @@ test.describe('the lab’s list and its results window', () => {
   }
 })
 
+test.describe('the printed lab report', () => {
+  test('reads result first: results dark and bold, units and intervals small and grey, tests in bars under their department', async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 1200 })
+    await page.route('**/api/lab/orders/43', (route) => route.fulfill({ json: reportedOrder }))
+    await page.route('**/api/users/*/s*', (route) => route.fulfill({ status: 404, json: {} }))
+    let settings: Record<string, unknown> = labSettings
+    await page.route('**/api/lab/settings', (route) => route.fulfill({ json: settings }))
+    // Opened to be looked at: the print window does not open by itself.
+    let printed = 0
+    await page.exposeFunction('notePrint', () => (printed += 1))
+    await page.addInitScript(() => (window.print = () => void (window as unknown as { notePrint: () => void }).notePrint()))
+    await open(page, '/lab/orders/43/print?view=1', 'Sample Venkata Ramana Murthy')
+    const report = page.locator('.lab-report')
+    await expect(report.getByText('Haematology', { exact: true })).toBeVisible()
+    const row = report.getByRole('row', { name: /^Haemoglobin/ })
+    await expect(row.locator('td.result')).toContainText('10.9')
+    await expect(row.locator('td.result .flag')).toHaveText('▼ L')
+    // The result is heavier and larger than its unit and its interval, and red when the lab prints in red.
+    const look = async () => row.evaluate((tr) => { const of = (sel: string) => getComputedStyle(tr.querySelector(sel)!); return { weight: Number(of('td.result').fontWeight), size: parseFloat(of('td.result').fontSize), ref: parseFloat(of('td.lab-ref').fontSize), unit: parseFloat(of('td.lab-unit').fontSize), colour: of('td.result').color } })
+    const red = await look()
+    expect(red.weight).toBeGreaterThanOrEqual(700)
+    expect(red.size).toBeGreaterThan(red.ref + 2)
+    expect(red.unit).toBe(red.ref)
+    expect(red.colour).toBe('rgb(179, 20, 12)')
+    await expect(page).toHaveTitle(/^Lab report - .*Sample Venkata Ramana Murthy - /)
+    await expect(page).toHaveScreenshot('lab-report-print-900.png', { fullPage: true })
+    await page.waitForTimeout(1000)
+    expect(printed).toBe(0)
+
+    // Lab → Preferences, "Print abnormal results in red" off: bold black, for a black-and-white printer.
+    settings = { ...labSettings, abnormal_in_red: false }
+    await open(page, '/lab/orders/43/print?view=1', 'Sample Venkata Ramana Murthy')
+    const black = await look()
+    expect(black.colour).toBe('rgb(0, 0, 0)')
+    expect(black.weight).toBeGreaterThanOrEqual(700)
+    await expect(page.getByText('Results outside the reference interval are in bold: ▲ H = above it, ▼ L = below it.')).toBeVisible()
+  })
+})
+
 test.describe('the printed prescription', () => {
   for (const width of [1000, 380]) {
     test(`sets the visit out as a page to hand over: who, vitals, notes, diagnosis, medicines, what next, at ${width}px`, async ({ page }) => {

@@ -461,6 +461,8 @@ export type LabSettings = {
   print_method: boolean
   /** "End of report" after the last result. */
   print_end_mark: boolean
+  /** Results outside their range are printed in red as well as bold; off for a black-only printer (bold black). */
+  abnormal_in_red?: boolean
   /** Which version of its template each test was reported on, beside the test's name. */
   print_template_version: boolean
   /** "Processed at …" under a test that was done at an outside lab. */

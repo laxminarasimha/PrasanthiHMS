@@ -435,10 +435,10 @@ describe('the lab report print', () => {
     const page = await report()
     await printsAfter(800)
     expect(page.outer()).toBe('receipt prescription lab-report')
-    page.shows('Sample Laboratory', 'Laboratory report', 'Mr Sample Ravi Kumar', 'LB00011', '45y / Male', 'Dr Sample Rao', 'Haematology', 'Haemoglobin', 'Sample method', '11.2L', 'Differential count', 'Biochemistry', 'Glucose, fasting', '1 test in this order is still pending and will follow.', 'Results outside the reference range are in bold', 'End of report', 'Sample note at the foot', 'Sample Technician', 'Dr Sample Pathologist, MD', 'Approved by')
+    page.shows('Sample Laboratory', 'Laboratory report', 'Mr Sample Ravi Kumar', 'LB00011', '45y / Male', 'Dr Sample Rao', 'Haematology', 'Haemoglobin', 'Sample method', '11.2▼ L', 'Differential count', 'Biochemistry', 'Glucose, fasting', '1 test in this order is still pending and will follow.', 'Results outside the reference interval are in bold red', 'End of report', 'Sample note at the foot', 'Sample Technician', 'Dr Sample Pathologist, MD', 'Approved by')
     expect(page.root.textContent).not.toContain('Urine culture')
     expect(page.root.querySelector('.lab-signatures .right img')?.getAttribute('src')).toBe('blob:sample')
-    expect(page.print()).toBe('aa4d1700')
+    expect(page.print()).toBe('e645142a')
   })
 
   it('leaves room for the lab’s letterhead with ?letterhead=1', async () => {
@@ -450,7 +450,7 @@ describe('the lab report print', () => {
     expect(page.root.querySelector('h2.lab-title')?.textContent).toBe('Laboratory report')
     expect(page.root.querySelector('header')).toBeNull()
     expect(page.root.textContent).not.toContain('Sample footer line')
-    expect(page.print()).toBe('f7f78f40')
+    expect(page.print()).toBe('00e524fa')
   })
 
   it('puts everything in one table with ?tabular=1', async () => {
@@ -459,7 +459,7 @@ describe('the lab report print', () => {
     await printsAfter(800)
     expect(page.root.querySelectorAll('table.lab-values')).toHaveLength(1)
     expect([...page.root.querySelectorAll('tr.lab-dept-row')].map((tr) => tr.textContent)).toEqual(['Haematology', 'Biochemistry'])
-    expect(page.print()).toBe('bc652a13')
+    expect(page.print()).toBe('8875765a')
   })
 
   it('prints only the tests named with ?items=', async () => {
@@ -468,15 +468,15 @@ describe('the lab report print', () => {
     await printsAfter(800)
     page.shows('Glucose, fasting', '1 test in this order is still pending')
     expect(page.root.textContent).not.toContain('Haemoglobin')
-    expect(page.print()).toBe('2881b957')
+    expect(page.print()).toBe('03ed523a')
   })
 
   it('prints the same patient’s other orders as one report with ?with=', async () => {
     answers = lab({ '/lab/orders/12': order({ id: 12, order_no: 'LB00012', ordered_at: '2026-11-25 08:05', referred_by: 'Dr Sample Other', items: [lipids] }) })
     const page = await report('?with=12')
     await printsAfter(800)
-    page.shows('LB00011, LB00012', 'Dr Sample Rao, Dr Sample Other', 'Total cholesterol', '232H', 'Comment: Sample fasting sample', '1 test of these orders is still pending and will follow.')
-    expect(page.print()).toBe('4dbfde93')
+    page.shows('LB00011, LB00012', 'Dr Sample Rao, Dr Sample Other', 'Total cholesterol', '232▲ H', 'Comment: Sample fasting sample', '1 test of these orders is still pending and will follow.')
+    expect(page.print()).toBe('d1c7c313')
   })
 
   it('starts each department on a new page, saying again whose report it is', async () => {
@@ -485,7 +485,7 @@ describe('the lab report print', () => {
     await printsAfter(800)
     expect([...page.root.querySelectorAll('section')].map((s) => s.className)).toEqual(['', 'new-page'])
     expect(page.root.querySelectorAll('.lab-patient')).toHaveLength(2)
-    expect(page.print()).toBe('16f45cd4')
+    expect(page.print()).toBe('a01a7f88')
   })
 
   it('waits for the bill to be paid', async () => {
