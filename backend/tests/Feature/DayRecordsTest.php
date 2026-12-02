@@ -86,6 +86,16 @@ class DayRecordsTest extends TestCase
         $this->assertSame([['name' => 'Sample Capsule 20mg', 'quantity' => 10]], $paper['pharmacy'][0]['medicines']);
         $this->assertTrue($got['earlier'][1]['written']);
 
+        // The case history has each pharmacy bill beside the visits and the lab orders (inpatient and cancelled ones left out).
+        $events = collect($this->getJson("/api/patients/{$patient->id}/case-history")->assertOk()->json('events'))->where('kind', 'pharmacy')->values();
+        $this->assertSame(['2026-06-11 09:00', '2026-06-10 11:30', '2026-06-03 12:00', '2026-05-04 12:00'], $events->pluck('at')->all());
+        $this->assertSame([['name' => 'Sample Tablet 500mg', 'quantity' => 15]], $events[1]['pharmacy']['medicines']);
+
+        // The patient card is given the same, as far back as its visits, to lay beside each visit.
+        $card = $this->getJson("/api/patients/{$patient->id}/overview")->assertOk()->json('day_records');
+        $this->assertSame(['2026-05-04 12:00', '2026-06-03 12:00', '2026-06-10 11:30', '2026-06-11 09:00'], array_column($card['pharmacy'], 'at'));
+        $this->assertSame(['2026-06-03 09:00', '2026-06-10 09:10'], array_column($card['lab'], 'at'));
+
         // The billing desk is not shown clinical records.
         Sanctum::actingAs(User::factory()->create(['role' => 'frontdesk']));
         $this->getJson("/api/appointments/{$visit->id}/day-records")->assertForbidden();

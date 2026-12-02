@@ -99,7 +99,7 @@ const dayBills = {
     },
   ],
 }
-const overview = {
+export const overview = {
   patient: { ...people[0], date_of_birth: '1970-06-01', dob_estimated: true, mobile_alt: null, email: null, blood_group: 'B+', preferred_language: null, address: '12 Sample Street', city: 'Sample Town', pincode: '500001', care_of: null, allergies: 'Penicillin' },
   outstanding: 900, deposit_balance: 0, deposits: [],
   visits: [

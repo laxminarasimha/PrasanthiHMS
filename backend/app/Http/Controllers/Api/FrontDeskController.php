@@ -14,6 +14,7 @@ use App\Models\Patient;
 use App\Models\PatientDeposit;
 use App\Models\Payment;
 use App\Models\PharmacySale;
+use App\Support\DayRecords;
 use App\Support\EarlierDay;
 use App\Support\FollowUps;
 use App\Support\FreeFollowUp;
@@ -227,6 +228,9 @@ class FrontDeskController extends Controller
             'lab_orders' => LabOrder::where('patient_id', $patient->id)->with('items:id,lab_order_id,test_name,repeat_no,reported_at')->latest('ordered_at')->limit(30)->get(),
             'pharmacy_bills' => PharmacySale::where('patient_id', $patient->id)->whereNull('voided_at')->latest('sold_at')->limit(30)->get(),
             'admissions' => $admissions,
+            // The tests and the pharmacy medicines by day, to show beside the visit of that day (a visit written on
+            // paper has nothing else): as far back as the visits listed.
+            'day_records' => DayRecords::forPatient($patient->id, $visits->last()?->scheduled_at->copy()->startOfDay()),
             'attachments' => Attachment::where('patient_id', $patient->id)->whereNull('past_record_id')->with('uploader:id,name')->latest('document_date')->get(),
             'outstanding' => round($bills->sum('due'), 2),
             'deposit_balance' => PatientDeposit::balance($patient->id),

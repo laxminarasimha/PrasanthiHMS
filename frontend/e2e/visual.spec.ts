@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
-import { TODAY, lastVisit, openWithFakeServer, padLibrary, padVisit, user } from './fakeServer'
+import { TODAY, lastVisit, openWithFakeServer, overview, padLibrary, padVisit, user } from './fakeServer'
 
 /**
  * The screens as the hospital's staff see them, at the widths of the live tests (2026-11-30): 660px (a narrow laptop
@@ -1100,4 +1100,57 @@ test.describe('the doctor’s visit pad', () => {
       await expect(page.getByLabel('Respiratory examination')).toHaveValue('Bilateral wheeze')
     })
   }
+})
+
+test.describe('a visit written on paper, read later', () => {
+  const sale = { id: 9, bill_no: 'P00009', at: '2026-11-02 12:05', from_prescription: false, medicines: [{ name: 'Sample Telmisartan 40mg Tablet', quantity: 30 }, { name: 'Sample Vitamin D3 60K Capsule', quantity: 4 }] }
+
+  for (const width of [1280, 380]) {
+    test(`the patient card shows beside the visit the tests and the pharmacy medicines of its day, at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await page.route('**/api/patients/1/overview', (route) =>
+        route.fulfill({
+          json: {
+            ...overview,
+            pharmacy_bills: [{ id: 9, bill_no: 'P00009', sold_at: sale.at, total: 640, due: 0, ipd_transfer: 0 }],
+            day_records: {
+              lab: [{ id: 41, order_no: 'L000041', at: `${TODAY} 10:10`, from_pad: false, tests: [{ name: 'Complete Blood Picture', stage: 'reported', outside: false, abnormal: 0 }, { name: 'Fasting Blood Sugar', stage: 'booked', outside: false, abnormal: 0 }] }],
+              pharmacy: [sale],
+            },
+          },
+        }),
+      )
+      await open(page, '/patients/1', 'Sample Lakshmi Devi')
+      const visits = page.locator('section, .card').filter({ has: page.getByRole('heading', { name: /^Visits/ }) }).last()
+      await expect(visits.getByText('Complete Blood Picture, Fasting Blood Sugar')).toBeVisible()
+      await expect(visits.getByText('Sample Telmisartan 40mg Tablet × 30, Sample Vitamin D3 60K Capsule × 4')).toBeVisible()
+      expect(await page.evaluate(() => [...document.querySelectorAll('.visit-day-line')].filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1).length)).toBe(0)
+      await visits.scrollIntoViewIfNeeded()
+      await expect(visits).toHaveScreenshot(`patient-card-visit-day-${width}.png`)
+    })
+  }
+
+  test('the case history has the pharmacy bill of the day in its place among the visits and the lab orders', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.route('**/api/patients/1/case-history', (route) =>
+      route.fulfill({
+        json: {
+          patient: overview.patient, papers_waiting: 0,
+          events: [
+            { kind: 'pharmacy', key: 's9', at: sale.at, pharmacy: sale },
+            { kind: 'lab', key: 'l40', at: '2026-11-02 11:20', lab: { id: 40, order_no: 'L000040', status: 'completed', tests: [{ name: 'Serum Creatinine', reported: true, results: [{ parameter: 'Creatinine', value: '0.9', unit: 'mg/dL', flag: null }] }] } },
+          ],
+        },
+      }),
+    )
+    await page.route('**/api/patients/1/trends', (route) => route.fulfill({ json: { tests: [], vitals: [] } }))
+    await page.route('**/api/patients/1/health', (route) => route.fulfill({ json: { sections: [], can_edit: false } }))
+    await open(page, '/patients/1/history', 'Sample Lakshmi Devi')
+    await page.getByRole('button', { name: /^Case history/ }).click()
+    const bill = page.locator('.timeline .kind-pharmacy')
+    await expect(bill.getByText('Medicines bought at our pharmacy')).toBeVisible()
+    await expect(bill.getByText('Sample Telmisartan 40mg Tablet')).toBeVisible()
+    await expect(page.getByRole('button', { name: /^Pharmacy 1$/ })).toBeVisible()
+    await expect(page.locator('.timeline')).toHaveScreenshot('case-history-pharmacy.png')
+  })
 })
