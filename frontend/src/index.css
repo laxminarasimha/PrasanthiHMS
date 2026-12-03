@@ -562,6 +562,15 @@ html.window-open { overflow: hidden; padding-right: var(--scroll-bar, 0px); }
 .page-bar.in-bar .btn { padding: 6px 12px; }
 .page-bar.in-bar .tabs { margin: 0; }
 .page-bar.in-bar > .grow, .page-bar.in-bar > .spacer { flex: 1 1 0; }
+/* The lab's steps as signs in its bar, coloured as their pills are; the new order a small round-cornered square. */
+.page-bar .status-icons .lab-st-collect:not(.active) .icon { color: var(--warn); }
+.page-bar .status-icons .lab-st-report:not(.active) .icon { color: var(--info); }
+.page-bar .status-icons .lab-st-approve:not(.active) .icon { color: var(--brand); }
+.page-bar .status-icons .lab-st-ready:not(.active) .icon { color: var(--ok); }
+.page-bar .btn.bar-add { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; }
+.page-bar .btn.bar-add .icon { margin: 0; }
+.page-bar.lab-bar .btn.small-btn .icon { margin: 0; }
+.page-bar.lab-bar .btn.small-btn.on { background: var(--brand-soft); border-color: var(--brand); }
 /* The lab's bar never runs wider than the screen: what does not fit goes on to a second row. */
 .page-bar.lab-bar { flex-wrap: wrap; }
 /* The lab's bar: day, search, what the orders are waiting for, the count, and the new order at the right. */

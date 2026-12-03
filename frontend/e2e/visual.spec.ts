@@ -365,7 +365,7 @@ test.describe('the lab’s own order form', () => {
       await page.setViewportSize({ width, height: 800 })
       await open(page, '/lab', 'Sample Lakshmi Devi')
       await installStripShown(page, width)
-      await page.getByRole('button', { name: '+ New lab order' }).click()
+      await page.getByRole('button', { name: /New lab order$/ }).click()
       const form = page.locator('form.panel')
       await expect(form.getByRole('heading', { name: 'New lab order' })).toBeVisible()
       await form.getByRole('checkbox', { name: /^Sample Diabetes Check/ }).check()
@@ -1192,7 +1192,7 @@ test.describe('the lab’s list and its results window', () => {
       if (width > 768) {
         // Day, search, what the orders wait for and the new order are one row in the page's own bar.
         const bar = page.locator('.page-bar.lab-bar')
-        await expect(bar.getByRole('button', { name: '+ New lab order' })).toBeVisible()
+        await expect(bar.getByRole('button', { name: /New lab order$/ })).toBeVisible()
         await expect(bar.getByRole('group', { name: 'What the order is waiting for' })).toBeVisible()
         const tops = await bar.locator('> *').evaluateAll((parts) => parts.filter((part) => getComputedStyle(part).display !== 'none').map((part) => Math.round(part.getBoundingClientRect().top + part.getBoundingClientRect().height / 2)))
         expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(8)
@@ -1416,10 +1416,14 @@ test.describe('the page’s own bar under the top bar', () => {
     await page.route('**/api/lab/settings', (route) => route.fulfill({ json: { ...labSettings, approval_required: true, departments: ['Haematology', 'Biochemistry', 'Clinical Pathology', 'Serology and Immunology', 'Microbiology', 'Histopathology and Cytology'] } }))
     await open(page, '/lab', 'Sample Lakshmi Devi')
     const bar = page.locator('.page-bar.lab-bar')
-    await expect(bar.getByRole('button', { name: '+ New lab order' })).toBeInViewport({ ratio: 1 })
+    await expect(bar.getByRole('button', { name: /New lab order$/ })).toBeInViewport({ ratio: 1 })
     await bar.getByRole('button', { name: 'Find reports' }).click()
-    await expect(bar.getByRole('button', { name: '+ New lab order' })).toBeInViewport({ ratio: 1 })
+    await expect(bar.getByRole('button', { name: /New lab order$/ })).toBeInViewport({ ratio: 1 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true)
+    // With signs for its steps and its buttons the bar is one row, even with the two dates of Find reports open.
+    const tops = await bar.locator('> *').evaluateAll((all) => all.filter((el) => el.getBoundingClientRect().width > 0).map((el) => Math.round(el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2)))
+    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(10)
+    await expect(bar.getByRole('button', { name: 'Results to enter: 1' })).toBeVisible()
     await expect(bar).toHaveScreenshot('lab-bar-full-1256.png')
   })
 })
@@ -1551,7 +1555,7 @@ test.describe('finding reports in the lab', () => {
     await expect(page.getByRole('row', { name: /L000044/ })).toContainText('20 Nov 2026')
     await expect(page.getByRole('row', { name: /L00004/ })).toHaveCount(2)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true)
-    await expect(bar.getByRole('button', { name: '+ New lab order' })).toBeInViewport({ ratio: 1 })
+    await expect(bar.getByRole('button', { name: /New lab order$/ })).toBeInViewport({ ratio: 1 })
     await expect(bar).toHaveScreenshot('lab-bar-find-reports-1280.png')
 
     // One section of the lab: only the patients with a test of it.
