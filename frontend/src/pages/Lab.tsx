@@ -19,6 +19,7 @@ import { PatientLink } from '../components/PatientLink'
 import { useListCards } from '../listCards'
 import { useFreshness } from '../freshness'
 import { usePhone } from '../phone'
+import { Icon, type IconName } from '../components/Icon'
 import { FreshnessNote } from '../components/FreshnessNote'
 
 /** `day` is the window with all of one patient's orders of a day; its key names the patient and the day. */
@@ -30,8 +31,8 @@ const monthAgo = () => {
   d.setDate(d.getDate() - 30)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
-/** The steps as the bar names them, short enough to share one row with the day, the search and the department. */
-const STEP_SHORT: Record<Step, string> = { collect: 'To collect', report: 'To enter', approve: 'To approve', ready: 'Ready' }
+/** The sign of each step in the bar: the sample tube, the pen that types results, the tick of approval, the printer. */
+const STEP_ICON: Record<Step, IconName> = { collect: 'flask', report: 'edit', approve: 'check', ready: 'print' }
 const minutesBetween = (from: string, to: number) => Math.max(0, Math.round((to - new Date(from.replace(' ', 'T')).getTime()) / 60000))
 const span = (minutes: number) => (minutes < 60 ? `${minutes} min` : minutes < 1440 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${Math.floor(minutes / 1440)} d ${Math.floor((minutes % 1440) / 60)} h`)
 
@@ -184,8 +185,8 @@ export function Lab() {
       ) : (
         <DayStepper value={date} onChange={setDate} disabled={searching} />
       )}
-      <button type="button" className={`btn ghost small-btn${between ? ' on' : ''}`} aria-pressed={Boolean(between)} onClick={() => setRange(between ? null : { from: date < today() ? date : monthAgo(), to: today() })} title="Find reports between two days; type a patient or an order number to narrow them">
-        {between ? 'One day' : 'Find reports'}
+      <button type="button" className={`btn ghost small-btn${between ? ' on' : ''}`} aria-pressed={Boolean(between)} onClick={() => setRange(between ? null : { from: date < today() ? date : monthAgo(), to: today() })} title={between ? 'One day: back to the list of a single day' : 'Find reports between two days; type a patient or an order number to narrow them'} aria-label={between ? 'One day' : 'Find reports'}>
+        {phone ? (between ? 'One day' : 'Find reports') : <Icon name="calendar" size={16} />}
       </button>
     </>
   )
@@ -203,13 +204,15 @@ export function Lab() {
     <input ref={searchBox} className={phone ? 'search' : 'bar-search'} type="search" placeholder={phone ? 'Patient, mobile, ID or order no.' : 'Patient or order no.'} aria-label="Find a lab order" title="Patient, mobile, ID or order number: finds lab orders on every date. Press / to come back to this box." value={query} onChange={(e) => setQuery(e.target.value)} />
   )
   const stepTabs = (
-    <div className="tabs flush" role="group" aria-label="What the order is waiting for">
-      <button className={step === '' ? 'active' : ''} onClick={() => setStep('')}>
-        All <span>{rows.length}</span>
+    // In the bar a step is its sign and its count, as the front desk's statuses are (the owner, 2026-12-03: the bar was
+    // so long it took two rows); its name is the hint and what a screen reader says. On a phone the names stay.
+    <div className={`tabs flush${phone ? '' : ' status-icons'}`} role="group" aria-label="What the order is waiting for">
+      <button className={`st-all${step === '' ? ' active' : ''}`} onClick={() => setStep('')} title={`All: ${rows.length}`} aria-label={`All: ${rows.length}`} aria-pressed={step === ''}>
+        {phone ? 'All' : <Icon name="list" size={16} />} <span>{rows.length}</span>
       </button>
       {steps.map((s) => (
-        <button key={s} className={step === s ? 'active' : ''} onClick={() => setStep(s)} title={STEP_LABEL[s]} aria-label={`${STEP_LABEL[s]}: ${counts[s]}`}>
-          {phone ? STEP_LABEL[s] : STEP_SHORT[s]} <span>{counts[s]}</span>
+        <button key={s} className={`lab-st-${s}${step === s ? ' active' : ''}`} onClick={() => setStep(s)} title={`${STEP_LABEL[s]}: ${counts[s]}`} aria-label={`${STEP_LABEL[s]}: ${counts[s]}`} aria-pressed={step === s}>
+          {phone ? STEP_LABEL[s] : <Icon name={STEP_ICON[s]} size={16} />} <span>{counts[s]}</span>
         </button>
       ))}
     </div>
@@ -221,13 +224,15 @@ export function Lab() {
   )
   const newOrder = (
     <button
-      className="btn primary"
+      className={phone ? 'btn primary' : 'btn primary bar-add'}
+      title="New lab order"
+      aria-label="New lab order"
       onClick={() => {
         setNotice('')
         setPanel({ kind: 'new' })
       }}
     >
-      + New lab order
+      {phone ? '+ New lab order' : <Icon name="plus" size={18} />}
     </button>
   )
 
