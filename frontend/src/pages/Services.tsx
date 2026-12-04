@@ -1,5 +1,6 @@
 import { Popup } from '../components/Popup'
 import { PageBar } from '../components/PageBar'
+import { BarTool } from '../components/BarTool'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { SetupTabs } from '../components/SetupTabs'
 import { api, fieldErrors, type FieldErrors } from '../api'
@@ -83,9 +84,7 @@ export function Services() {
         <PageBar>
           <h1>Services</h1>
           <span className="muted grow">What the hospital charges for. Prices are copied onto each bill when it is made.</span>
-          <button className="btn primary" onClick={() => open('new')}>
-            + New service
-          </button>
+          <BarTool icon="plus" label="New service" primary onClick={() => open('new')} />
         </PageBar>
 
         <div className="tabs">

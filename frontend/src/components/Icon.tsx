@@ -30,6 +30,10 @@ const DRAWN = {
   arrived: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM16 11l2 2 4-4',
   check: 'M5 12l5 5 9-10',
   cross: 'M6 6l12 12M18 6L6 18',
+  download: 'M12 3v12M7 10l5 5 5-5M4 21h16',
+  rows: 'M4 6h16M4 12h16M4 18h16',
+  cards: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+  pill: 'M10.5 20.5a5 5 0 0 1-7-7l10-10a5 5 0 0 1 7 7zM8.5 8.5l7 7',
   tasks: 'M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2',
 } as const
 

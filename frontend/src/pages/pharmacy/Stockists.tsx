@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { PageBar } from '../../components/PageBar'
+import { BarTool } from '../../components/BarTool'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, fieldErrors } from '../../api'
 import { useAuth } from '../../auth'
@@ -331,13 +332,9 @@ export function PharmacyStockist() {
             </button>
           )}
           {canPay && s && (
-            <Link className="btn ghost" to={`/pharmacy/purchases?add=${s.id}`}>
-              + Add invoice
-            </Link>
+            <BarTool icon="plus" label="Add invoice" to={`/pharmacy/purchases?add=${s.id}`} />
           )}
-          <button className="btn ghost" onClick={exportCsv} disabled={rows.length === 0}>
-            Export
-          </button>
+          <BarTool icon="download" label="Export" onClick={exportCsv} disabled={rows.length === 0} />
         </PageBar>
 
         {notice && <p className="notice">{notice}</p>}

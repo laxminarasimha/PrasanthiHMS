@@ -1,5 +1,6 @@
 import { Popup } from '../components/Popup'
 import { PageBar } from '../components/PageBar'
+import { BarTool } from '../components/BarTool'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { SelectField, TextField } from '../components/Field'
@@ -40,9 +41,7 @@ export function WorkforceLeave() {
           </div>
           <span className="grow" />
           {can('wf:leave:export') && (
-            <button className="btn ghost" onClick={() => void saveFile('/workforce/leave/export', {}, 'leave.csv')}>
-              Export
-            </button>
+            <BarTool icon="download" label="Export" onClick={() => void saveFile('/workforce/leave/export', {}, 'leave.csv')} />
           )}
         </PageBar>
         {view === 'requests' ? <Requests /> : <BalanceSheet />}

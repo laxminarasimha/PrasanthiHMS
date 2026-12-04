@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { PageBar } from '../components/PageBar'
+import { BarTool } from '../components/BarTool'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { useAuth } from '../auth'
 import { DoctorTabs } from '../components/DoctorTabs'
@@ -177,14 +178,10 @@ export function MedicalReps() {
             {tab === 'reps' && <input className="search" type="search" placeholder="Find by name, mobile, company or division" value={query} onChange={(e) => setQuery(e.target.value)} />}
             <span className="grow" />
             {canLog && tab === 'visits' && (
-              <button className="btn primary" onClick={() => setPanel({ kind: 'log' })}>
-                + Log a visit
-              </button>
+              <BarTool icon="edit" label="Log a visit" primary onClick={() => setPanel({ kind: 'log' })} />
             )}
             {canLog && (tab === 'reps' || tab === 'companies') && (
-              <button className="btn primary" onClick={() => setPanel({ kind: 'rep', rep: null })}>
-                + New representative
-              </button>
+              <BarTool icon="newPatient" label="New representative" primary onClick={() => setPanel({ kind: 'rep', rep: null })} />
             )}
           </PageBar>
 

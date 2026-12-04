@@ -1,5 +1,6 @@
 import { MEDICINE_CATEGORIES } from './medicineChoices'
 import { PageBar } from '../../components/PageBar'
+import { BarTool } from '../../components/BarTool'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { useLoadOnChange } from '../../loading'
 import { api, fieldErrors, type FieldErrors } from '../../api'
@@ -156,9 +157,7 @@ export function PharmacyMedicines() {
                 </select>
               ))}
               {canEdit && (
-                <button className="btn primary" onClick={() => openMedicine(null)}>
-                  + New medicine
-                </button>
+                <BarTool icon="plus" label="New medicine" primary onClick={() => openMedicine(null)} />
               )}
             </PageBar>
             {notice && <p className="notice">{notice}</p>}
@@ -224,17 +223,12 @@ export function PharmacyMedicines() {
               <span className="muted grow">
                 We owe in all: <strong className={`loads ${stockists.some((s) => (s.balance ?? 0) > 0) ? 'due' : ''}`}>{rupees(stockists.reduce((sum, s) => sum + Math.max(0, s.balance ?? 0), 0))}</strong>
               </span>
-              <button
-                className="btn ghost"
+              <BarTool icon="download" label="Export"
                 disabled={stockists.length === 0}
                 onClick={() => downloadCsv(`stockists-${today()}.csv`, ['Name', 'Phone', 'Email', 'GSTIN', 'Address', 'Invoices', 'Billed', 'Paid', 'Returned', 'We owe'], stockists.map((s) => [s.name, s.phone, s.email, s.gstin, s.address, s.invoices ?? 0, s.billed ?? 0, s.paid ?? 0, s.returned ?? 0, s.balance ?? 0]))}
-              >
-                Export
-              </button>
+              />
               {canEdit && (
-                <button className="btn ghost" onClick={() => openStockist(null)}>
-                  + New stockist
-                </button>
+                <BarTool icon="plus" label="New stockist" onClick={() => openStockist(null)} />
               )}
             </PageBar>
             <div className="table-wrap">
@@ -286,9 +280,7 @@ export function PharmacyMedicines() {
             <PageBar>
               <h1 className="grow">Manufacturers</h1>
               {canEdit && (
-                <button className="btn ghost" onClick={() => openManufacturer(null)}>
-                  + New manufacturer
-                </button>
+                <BarTool icon="plus" label="New manufacturer" onClick={() => openManufacturer(null)} />
               )}
             </PageBar>
             <div className="chips">

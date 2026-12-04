@@ -1,5 +1,6 @@
 import { Popup } from '../components/Popup'
 import { PageBar } from '../components/PageBar'
+import { BarTool } from '../components/BarTool'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { SelectField, TextField } from '../components/Field'
@@ -55,20 +56,15 @@ export function WorkforceAdvances() {
             </div>
             <span className="grow" />
             {totals?.can.export && (
-              <button className="btn ghost" onClick={() => void withPassword(() => saveFile('/workforce/advances/export', {}, 'advances-and-loans.csv')).catch(() => undefined)}>
-                Export
-              </button>
+              <BarTool icon="download" label="Export" onClick={() => void withPassword(() => saveFile('/workforce/advances/export', {}, 'advances-and-loans.csv')).catch(() => undefined)} />
             )}
             {totals?.can.create && (
-              <button
-                className="btn primary"
+              <BarTool icon="plus" label="New request" primary
                 onClick={() => {
                   setOpen('')
                   setAdding(true)
                 }}
-              >
-                + New request
-              </button>
+              />
             )}
           </PageBar>
           {notice && <p className="notice">{notice}</p>}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { PageBar } from '../components/PageBar'
+import { BarTool } from '../components/BarTool'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { api } from '../api'
@@ -148,9 +149,7 @@ export function Reports() {
           This month
         </button>
         <span className="grow" />
-        <button className="btn ghost no-print" onClick={() => window.print()}>
-          Print
-        </button>
+        <BarTool icon="print" label="Print" className="no-print" onClick={() => window.print()} />
       </PageBar>
 
       {from > to && <p className="form-error">The "from" date is after the "to" date.</p>}

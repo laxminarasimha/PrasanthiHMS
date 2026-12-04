@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { PageBar } from '../../components/PageBar'
+import { BarTool } from '../../components/BarTool'
 import { PlaceProgress } from '../../components/PlaceProgress'
 import { api, fieldErrors } from '../../api'
 import { PharmacyTabs } from '../../components/PharmacyTabs'
@@ -123,9 +124,7 @@ export function PharmacyShelves() {
       <section className="card no-print shelves">
         <PageBar>
           <h1 className="grow">Racks and boxes</h1>
-          <button type="button" className="btn ghost" onClick={() => window.print()} disabled={racks.length === 0} title="A sheet for each rack, listing what belongs in each box">
-            {show.kind === 'rack' ? `Print rack ${show.rack}` : 'Print all racks'}
-          </button>
+          <BarTool icon="print" label={show.kind === 'rack' ? `Print rack ${show.rack}` : 'Print all racks'} onClick={() => window.print()} disabled={racks.length === 0} title="A sheet for each rack, listing what belongs in each box" />
           {changed.length > 0 && (
             <button type="button" className="btn ghost" onClick={startAgain} disabled={saving} title="Forget what was typed and not saved">
               Undo typing

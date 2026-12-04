@@ -1,5 +1,6 @@
 import { FrontDeskTabs } from '../components/FrontDeskTabs'
 import { PageBar } from '../components/PageBar'
+import { BarTool } from '../components/BarTool'
 import { DoctorTabs } from '../components/DoctorTabs'
 import { useAuth } from '../auth'
 import { patientsSection } from '../nav'
@@ -114,13 +115,11 @@ export function Patients() {
           />
           {searching && <span className="searching muted">Searching…</span>}
           {user?.can_export && (
-            <button className="btn ghost" disabled={exporting} onClick={exportAll} title="Every patient with their contact details, as a spreadsheet file">
+            <BarTool icon="download" label="Export all" disabled={exporting} onClick={exportAll} title="Every patient with their contact details, as a spreadsheet file">
               {exporting ? 'Preparing…' : 'Export all'}
-            </button>
+            </BarTool>
           )}
-          <button className="btn primary" onClick={() => open('new')}>
-            + New patient
-          </button>
+          <BarTool icon="plus" label="New patient" primary onClick={() => open('new')} />
         </PageBar>
 
         {notice && <p className="notice">{notice}</p>}

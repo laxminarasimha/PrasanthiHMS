@@ -1,6 +1,6 @@
 import { useContext, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { BarSlot } from '../barSlot'
+import { BarSlot, InBar } from '../barSlot'
 
 // The heading rows on the screen now, in the order they were first drawn (down the page). Only the first is the
 // page's bar: a page made of several parts, each with a heading row of its own (IPD setup: beds, services, chart
@@ -34,5 +34,10 @@ export function PageBar({ children }: { children: ReactNode }) {
     }
   }, [mine])
   if (!slot || (first !== 0 && first !== mine)) return <div className="toolbar">{children}</div>
-  return createPortal(<div className="page-bar toolbar in-bar no-print">{children}</div>, slot)
+  return createPortal(
+    <div className="page-bar toolbar in-bar no-print">
+      <InBar.Provider value={true}>{children}</InBar.Provider>
+    </div>,
+    slot,
+  )
 }

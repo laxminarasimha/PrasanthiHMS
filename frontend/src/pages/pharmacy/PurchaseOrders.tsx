@@ -1,5 +1,6 @@
 import { MedicineChoose } from '../../components/MedicineChoose'
 import { PageBar } from '../../components/PageBar'
+import { BarTool } from '../../components/BarTool'
 import { NewMedicine } from '../../components/NewMedicine'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -207,9 +208,7 @@ export function PharmacyPurchaseOrders() {
             <PageBar>
               <h1 className="grow">Purchase orders</h1>
               {canEdit && (
-                <button className="btn primary" onClick={start}>
-                  + Create order
-                </button>
+                <BarTool icon="plus" label="Create order" primary onClick={start} />
               )}
             </PageBar>
             {notice && <p className="notice">{notice}</p>}

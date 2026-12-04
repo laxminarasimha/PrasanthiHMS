@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { PageBar } from '../components/PageBar'
+import { BarTool } from '../components/BarTool'
 import { standardNote } from '../labInterpretations'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { useAuth } from '../auth'
@@ -199,12 +200,8 @@ export function LabTests() {
           )}
           {canEdit && !ordering && !sorting && (
             <>
-              <button className="btn ghost" onClick={() => open('new', 'text')}>
-                + New written report
-              </button>
-              <button className="btn primary" onClick={() => open('new')}>
-                + New test
-              </button>
+              <BarTool icon="paper" label="New written report" onClick={() => open('new', 'text')} />
+              <BarTool icon="plus" label="New test" primary onClick={() => open('new')} />
             </>
           )}
         </PageBar>

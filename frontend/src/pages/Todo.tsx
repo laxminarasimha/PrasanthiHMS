@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useContext, useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { api, fieldErrors } from '../api'
 import { useAuth } from '../auth'
@@ -8,6 +8,9 @@ import { todoChanged } from '../todoCount'
 import { ask } from '../questions'
 import { Popup } from '../components/Popup'
 import { PageBar } from '../components/PageBar'
+import { BarTool } from '../components/BarTool'
+import { Icon, type IconName } from '../components/Icon'
+import { BarSlot } from '../barSlot'
 
 type Person = { id: number; name: string }
 type Task = {
@@ -45,6 +48,8 @@ const REPEAT_WORD = { none: '', daily: 'every day', weekly: 'every week', monthl
 const LOOK_KEY = 'hms_todo_look'
 /** How many cards of a section are shown before "Show all". Rows are short, so all of them are shown. */
 const CARDS_FIRST = 8
+/** In the bar on a computer each part of the list is a sign with its count; its name is in the hint. */
+const PART_SIGN: Record<string, IconName> = { doctor: 'doctor', front_desk: 'screen', lab: 'flask', pharmacy: 'pill', ipd: 'bed', office: 'paper' }
 const blank = { title: '', notes: '', due_on: '', important: false, repeats: 'none' as Task['repeats'] }
 
 /** Whole days from one day to another, both as YYYY-MM-DD. */
@@ -85,6 +90,7 @@ export function Todo() {
   // Which part of the list is shown: everything, the person's own tasks, or one section of the waiting work.
   const [part, setPart] = useState('')
   // The waiting work as short rows (the usual, for a long list) or as cards; remembered on this computer.
+  const signs = useContext(BarSlot) !== null
   const [look, setLook] = useState<'rows' | 'cards'>(() => {
     try {
       return localStorage.getItem(LOOK_KEY) === 'cards' ? 'cards' : 'rows'
@@ -289,41 +295,40 @@ export function Todo() {
         )}
         {view === 'mine' && (
           <>
-            <div className="tabs flush todo-parts" role="group" aria-label="Part of the list">
-              <button type="button" className={shownPart === '' ? 'active' : ''} onClick={() => setPart('')}>
-                All <span>{data.tasks.length + records}</span>
+            <div className={`tabs flush todo-parts${signs ? ' status-icons' : ''}`} role="group" aria-label="Part of the list">
+              <button type="button" className={shownPart === '' ? 'active' : ''} onClick={() => setPart('')} aria-label={signs ? `All ${data.tasks.length + records}` : undefined} title={signs ? 'All' : undefined}>
+                {signs ? <Icon name="list" size={16} /> : 'All'} <span>{data.tasks.length + records}</span>
               </button>
               {data.tasks.length > 0 && (
-                <button type="button" className={shownPart === 'tasks' ? 'active' : ''} onClick={() => setPart('tasks')}>
-                  My tasks{' '}
+                <button type="button" className={shownPart === 'tasks' ? 'active' : ''} onClick={() => setPart('tasks')} aria-label={signs ? `My tasks ${data.tasks.length}` : undefined} title={signs ? 'My tasks' : undefined}>
+                  {signs ? <Icon name="tasks" size={16} /> : 'My tasks'}{' '}
                   <span className={late.length + todays.length > 0 ? 'hot' : ''} title={late.length + todays.length > 0 ? `${late.length + todays.length} due today or late` : undefined}>
                     {data.tasks.length}
                   </span>
                 </button>
               )}
-              {data.waiting.map((section) => (
-                <button key={section.key} type="button" className={shownPart === section.key ? 'active' : ''} onClick={() => setPart(section.key)}>
-                  {section.label} <span className={section.items.some((item) => item.urgent) ? 'hot' : ''}>{section.items.reduce((sum, item) => sum + cardsIn(item), 0)}</span>
-                </button>
-              ))}
+              {data.waiting.map((section) => {
+                const count = section.items.reduce((sum, item) => sum + cardsIn(item), 0)
+                return (
+                  <button key={section.key} type="button" className={shownPart === section.key ? 'active' : ''} onClick={() => setPart(section.key)} aria-label={signs ? `${section.label} ${count}` : undefined} title={signs ? section.label : undefined}>
+                    {signs ? <Icon name={PART_SIGN[section.key] ?? 'paper'} size={16} /> : section.label} <span className={section.items.some((item) => item.urgent) ? 'hot' : ''}>{count}</span>
+                  </button>
+                )
+              })}
             </div>
-            <div className="tabs flush todo-look" role="group" aria-label="Show the waiting work as">
-              <button type="button" className={look === 'rows' ? 'active' : ''} aria-pressed={look === 'rows'} onClick={() => chooseLook('rows')}>
-                List
+            <div className={`tabs flush todo-look${signs ? ' status-icons' : ''}`} role="group" aria-label="Show the waiting work as">
+              <button type="button" className={look === 'rows' ? 'active' : ''} aria-pressed={look === 'rows'} onClick={() => chooseLook('rows')} aria-label={signs ? 'List' : undefined} title={signs ? 'List: one line each' : undefined}>
+                {signs ? <Icon name="rows" size={16} /> : 'List'}
               </button>
-              <button type="button" className={look === 'cards' ? 'active' : ''} aria-pressed={look === 'cards'} onClick={() => chooseLook('cards')}>
-                Cards
+              <button type="button" className={look === 'cards' ? 'active' : ''} aria-pressed={look === 'cards'} onClick={() => chooseLook('cards')} aria-label={signs ? 'Cards' : undefined} title={signs ? 'Cards' : undefined}>
+                {signs ? <Icon name="cards" size={16} /> : 'Cards'}
               </button>
             </div>
           </>
         )}
         <span className="grow" />
-        <button type="button" className="btn ghost small-btn" onClick={() => void load()} aria-label="Refresh" title="Refresh: look at the records again now (the list also looks again by itself every two minutes)">
-          ↻
-        </button>
-        <button type="button" className="btn primary" onClick={write}>
-          + Add task
-        </button>
+        <BarTool icon="refresh" label="Refresh" title="look at the records again now (the list also looks again by itself every two minutes)" onClick={() => void load()} />
+        <BarTool icon="plus" label="Add task" primary onClick={write} />
       </PageBar>
       {failed && <p className="form-error">{failed}</p>}
 

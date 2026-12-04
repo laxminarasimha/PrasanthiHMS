@@ -131,7 +131,7 @@ export const todoScreen = {
   ],
   done: [],
   waiting: [
-    { key: 'desk', label: 'Front desk', items: [
+    { key: 'front_desk', label: 'Front desk', items: [
       { key: 'unbilled', label: 'Visits not billed', help: 'Seen today with no bill.', to: '/front-desk', urgent: false, count: 3, rows: waitingRows(3, (i) => `Sample Patient ${i}`, 'Dr Sample Rao · 10:15 AM', '/front-desk?q=2026110001') },
       { key: 'dues', label: 'Bills with money due', help: '', to: '/front-desk/bills', urgent: false, count: 2, rows: waitingRows(2, (i) => `B00002${i} · Sample Walk In`, '₹300 due', '/front-desk/bills?open=22') },
     ] },
