@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { PageBar } from '../../components/PageBar'
+import { BarTool } from '../../components/BarTool'
 import { Link, useParams } from 'react-router-dom'
 import { api, fieldErrors } from '../../api'
 import { PharmacyTabs } from '../../components/PharmacyTabs'
@@ -138,9 +139,7 @@ export function StockCountPage() {
             </span>
           </div>
           <span className={`pill ${COUNT_STATUS_CLASS[count.status]}`}>{COUNT_STATUS[count.status]}</span>
-          <button className="btn no-print" onClick={() => window.print()} title="A sheet to take to the shelf">
-            Print sheet
-          </button>
+          <BarTool icon="print" label="Print sheet" className="no-print" onClick={() => window.print()} title="A sheet to take to the shelf" />
         </PageBar>
 
         <div className="tiles small audit-tiles">

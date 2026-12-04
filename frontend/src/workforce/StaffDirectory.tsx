@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { PageBar } from '../components/PageBar'
+import { BarTool } from '../components/BarTool'
 import { useSearchParams } from 'react-router-dom'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { useAuth } from '../auth'
@@ -225,14 +226,10 @@ export function StaffDirectory() {
               ))}
             </select>
             {can('wf:staff:export') && (
-              <button className="btn ghost" onClick={() => void saveFile('/workforce/employees/export', {}, 'staff.csv')}>
-                Export
-              </button>
+              <BarTool icon="download" label="Export" onClick={() => void saveFile('/workforce/employees/export', {}, 'staff.csv')} />
             )}
             {can('wf:staff:create') && (
-              <button className="btn primary" onClick={() => open('new')}>
-                + Add staff
-              </button>
+              <BarTool icon="plus" label="Add staff" primary onClick={() => open('new')} />
             )}
           </PageBar>
           <div className="tabs flush" role="group" aria-label="Which staff to show">

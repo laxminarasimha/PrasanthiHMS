@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { PageBar } from '../components/PageBar'
+import { BarTool } from '../components/BarTool'
 import { Link } from 'react-router-dom'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { SelectField, TextField } from '../components/Field'
@@ -61,9 +62,7 @@ function RunList({ onOpen }: { onOpen: (id: number) => void }) {
         <h1>Payroll</h1>
         <span className="grow" />
         {data?.can.create && !starting && (
-          <button className="btn primary" onClick={() => setStarting(true)}>
-            + Start a payroll
-          </button>
+          <BarTool icon="plus" label="Start a payroll" primary onClick={() => setStarting(true)} />
         )}
       </PageBar>
       {failed && <div className="form-error">{failed}</div>}
@@ -223,9 +222,7 @@ function RunPage({ id, onBack, onOpen }: { id: number; onBack: () => void; onOpe
             </button>
           )}
           {actions.includes('export') && (
-            <button className="btn ghost" disabled={busy} onClick={() => void withPassword(() => saveFile(`/workforce/payroll/runs/${id}/export`, {}, `payroll-${run.period}.csv`)).catch(() => undefined)}>
-              Export the register
-            </button>
+            <BarTool icon="download" label="Export the register" disabled={busy} onClick={() => void withPassword(() => saveFile(`/workforce/payroll/runs/${id}/export`, {}, `payroll-${run.period}.csv`)).catch(() => undefined)} />
           )}
           {actions.includes('reverse') && (
             <button className="btn ghost danger" disabled={busy} onClick={() => setAsking('reverse')}>

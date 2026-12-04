@@ -1411,6 +1411,26 @@ test.describe('the page’s own bar under the top bar', () => {
     })
   }
 
+  test('a page’s add, export and print buttons are small signs in the bar, each with its name, and words on a phone', async ({ page }) => {
+    await page.setViewportSize({ width: 1256, height: 800 })
+    for (const [path, name] of [['/patients', 'New patient'], ['/ipd', 'Admit patient'], ['/services', 'New service'], ['/lab/packages', 'New package'], ['/pharmacy/purchases', 'Add invoice'], ['/pharmacy/purchase-orders', 'Create order'], ['/pharmacy/stock-returns', 'Return stock'], ['/todo', 'Add task']] as const) {
+      await page.goto(path)
+      const add = page.locator('.page-bar').getByRole('button', { name, exact: true })
+      await expect(add).toBeVisible()
+      await expect(add).toHaveAttribute('title', name)
+      const box = (await add.boundingBox())!
+      expect([Math.round(box.width), Math.round(box.height)], path).toEqual([36, 36])
+      // No button of the bar still spells its plus out.
+      expect(await page.locator('.page-bar .btn').evaluateAll((all) => all.filter((el) => (el.textContent ?? '').trim().startsWith('+')).length), path).toBe(0)
+    }
+    await page.goto('/patients')
+    await expect(page.locator('.page-bar').getByRole('button', { name: 'Export all' })).toBeVisible()
+    await expect(page.locator('.page-bar')).toHaveScreenshot('bar-signs-patients-1256.png')
+    await page.setViewportSize({ width: 380, height: 800 })
+    await page.goto('/patients')
+    await expect(page.getByRole('button', { name: '+ New patient' })).toBeVisible()
+  })
+
   test('the lab’s bar keeps its new order on the screen with every step and a long list of departments', async ({ page }) => {
     await page.setViewportSize({ width: 1256, height: 800 })
     await page.route('**/api/lab/settings', (route) => route.fulfill({ json: { ...labSettings, approval_required: true, departments: ['Haematology', 'Biochemistry', 'Clinical Pathology', 'Serology and Immunology', 'Microbiology', 'Histopathology and Cytology'] } }))

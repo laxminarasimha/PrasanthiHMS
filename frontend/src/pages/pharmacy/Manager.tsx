@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { PageBar } from '../../components/PageBar'
+import { BarTool } from '../../components/BarTool'
 import { PlaceProgress } from '../../components/PlaceProgress'
 import { Link } from 'react-router-dom'
 import { api, fieldErrors } from '../../api'
@@ -151,9 +152,7 @@ export function PharmacyManager() {
           <h1>Pharmacy manager</h1>
           {data && <span className="muted">{longDate(data.today)}</span>}
           <span className="grow" />
-          <button className="btn ghost no-print" onClick={() => window.print()}>
-            Print
-          </button>
+          <BarTool icon="print" label="Print" className="no-print" onClick={() => window.print()} />
         </PageBar>
         {!data && <p className="loading">Loading…</p>}
 

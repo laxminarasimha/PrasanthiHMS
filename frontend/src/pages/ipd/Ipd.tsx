@@ -1,5 +1,6 @@
 import { Popup } from '../../components/Popup'
 import { PageBar } from '../../components/PageBar'
+import { BarTool } from '../../components/BarTool'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLoadOnChange } from '../../loading'
 import { useListCards } from '../../listCards'
@@ -285,9 +286,7 @@ export function Ipd() {
         <PageBar>
           <h1>IPD cases</h1>
           <input ref={searchBox} className="search" type="search" placeholder="Patient, mobile, ID or IPD no." title="Press / to come back to this box." value={query} onChange={(e) => setQuery(e.target.value)} />
-          <button className="btn primary" onClick={() => startAdmitting()}>
-            + Admit patient
-          </button>
+          <BarTool icon="plus" label="Admit patient" primary onClick={() => startAdmitting()} />
         </PageBar>
         <div className="toolbar minor">
           <Link className="btn" to="/ipd/reports">

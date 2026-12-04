@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { PageBar } from '../../components/PageBar'
+import { BarTool } from '../../components/BarTool'
 import { api, fieldErrors } from '../../api'
 import { useAuth } from '../../auth'
 import { PharmacyTabs } from '../../components/PharmacyTabs'
@@ -134,9 +135,7 @@ export function PharmacyStockReturns() {
             <PageBar>
               <h1 className="grow">Stock returns</h1>
               {user?.can_run_pharmacy && (
-                <button className="btn primary" onClick={start}>
-                  + Return stock
-                </button>
+                <BarTool icon="plus" label="Return stock" primary onClick={start} />
               )}
             </PageBar>
             {notice && <p className="notice">{notice}</p>}

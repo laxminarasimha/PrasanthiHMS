@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { PageBar } from '../../components/PageBar'
+import { BarTool } from '../../components/BarTool'
 import { Link } from 'react-router-dom'
 import { api, fieldErrors, type FieldErrors } from '../../api'
 import { useAuth } from '../../auth'
@@ -91,9 +92,7 @@ export function IpdSetup() {
               </span>{' '}
               occupied
             </span>
-            <button className="btn primary" onClick={() => openBed(null)}>
-              + Add bed
-            </button>
+            <BarTool icon="plus" label="Add bed" primary onClick={() => openBed(null)} />
           </PageBar>
           {notice && <p className="notice">{notice}</p>}
           <div className="table-wrap">
@@ -139,9 +138,7 @@ export function IpdSetup() {
         <section className="card">
           <PageBar>
             <h1 className="grow">IPD services</h1>
-            <button className="btn ghost" onClick={() => openService(null)}>
-              + Add service
-            </button>
+            <BarTool icon="plus" label="Add service" onClick={() => openService(null)} />
           </PageBar>
           <div className="table-wrap">
             <table>

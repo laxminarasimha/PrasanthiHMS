@@ -1,5 +1,6 @@
 import { FrontDeskTabs } from '../components/FrontDeskTabs'
 import { PageBar } from '../components/PageBar'
+import { BarTool } from '../components/BarTool'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { api, fieldErrors, type FieldErrors } from '../api'
@@ -178,13 +179,9 @@ export function Expenses() {
           {show !== 'summary' && show !== 'setup' && <input className="search" type="search" placeholder="Find by who was paid, bill, details or number" value={query} onChange={(e) => setQuery(e.target.value)} />}
           <span className="grow" />
           {data?.can.export && (
-            <button className="btn ghost" onClick={() => void saveFile('/expenses/export', { from, to }, `expenses-${from}-to-${to}.csv`).catch(() => setFailed('The export could not be made.'))}>
-              Export
-            </button>
+            <BarTool icon="download" label="Export" onClick={() => void saveFile('/expenses/export', { from, to }, `expenses-${from}-to-${to}.csv`).catch(() => setFailed('The export could not be made.'))} />
           )}
-          <button className="btn primary" onClick={() => open(blank(data?.today ?? today()))}>
-            + Add expense
-          </button>
+          <BarTool icon="plus" label="Add expense" primary onClick={() => open(blank(data?.today ?? today()))} />
         </PageBar>
         <div className="tabs flush wf-expense-tabs" role="group" aria-label="What to show">
           {tab('all', 'Paid and entered')}

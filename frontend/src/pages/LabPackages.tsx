@@ -1,5 +1,6 @@
 import { Popup } from '../components/Popup'
 import { PageBar } from '../components/PageBar'
+import { BarTool } from '../components/BarTool'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, fieldErrors, type FieldErrors } from '../api'
 import { useAuth } from '../auth'
@@ -72,9 +73,7 @@ export function LabPackages() {
             <h1>Packages</h1>
             <span className="grow" />
             {canEdit && (
-              <button className="btn primary" onClick={() => open('new')}>
-                + New package
-              </button>
+              <BarTool icon="plus" label="New package" primary onClick={() => open('new')} />
             )}
           </PageBar>
           {notice && <p className="notice">{notice}</p>}
