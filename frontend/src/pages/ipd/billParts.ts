@@ -75,10 +75,40 @@ export const OTHER_KIND = { key: 'other', label: 'Other charges' }
 export const BED_KIND = { key: 'bed', label: 'Bed charges' }
 
 /** The parts that can be ticked, in the order they print: the final bill on its one page first, the long bill last. */
-export const BILL_PARTS = ['summary', 'services', 'pharmacy', 'whole'] as const
+export const BILL_PARTS = ['summary', 'services', 'pharmacy', 'whole', 'added'] as const
 export type BillPart = (typeof BILL_PARTS)[number]
 
 export const round2 = (n: number) => Math.round(n * 100) / 100
+
+/**
+ * What has been added to the stay since a bill was last given on paper (the owner, 2026-12-04, as on the front desk's
+ * bills: "individual bill for only the things which we haven't given print"). `fresh` are the charges no print has
+ * carried yet; `given` those already on a paper; `last` when a paper was last given. Until a first bill has been
+ * printed nothing counts as added: everything is still to be given, and that is the bill itself.
+ */
+export function addedSince(charges: AdmissionCharge[]): { fresh: AdmissionCharge[]; given: AdmissionCharge[]; last: string | null; total: number } {
+  const given = charges.filter((c) => c.printed_at)
+  const fresh = given.length === 0 ? [] : charges.filter((c) => !c.printed_at)
+  const last = given.reduce<string | null>((latest, c) => (latest === null || c.printed_at! > latest ? c.printed_at! : latest), null)
+  return { fresh, given, last, total: round2(fresh.reduce((sum, c) => sum + c.amount, 0)) }
+}
+
+/**
+ * The charges a print of these parts puts on paper: every charge for the final bill and the long list, otherwise the
+ * charges of the kinds, pharmacy bills and added lines that are ticked.
+ */
+export function chargesOnPaper(choice: BillChoice, charges: AdmissionCharge[], pharmacy: PharmacyBill[], kinds: ServiceKind[]): number[] {
+  const has = (part: BillPart) => choice.parts.indexOf(part) !== -1
+  if (has('summary') || has('whole')) return charges.map((c) => c.id)
+  const ids: number[] = []
+  const put = (c: AdmissionCharge) => {
+    if (ids.indexOf(c.id) === -1) ids.push(c.id)
+  }
+  if (has('services')) for (const kind of kinds) if (choice.kinds.indexOf(kind.key) !== -1) kind.lines.forEach(put)
+  if (has('pharmacy')) for (const bill of pharmacy) if (choice.sales.indexOf(bill.id) !== -1) bill.lines.forEach(put)
+  if (has('added')) addedSince(charges).fresh.forEach(put)
+  return ids
+}
 const sum = (lines: Pick<AdmissionCharge, 'amount'>[]) => round2(lines.reduce((total, line) => total + line.amount, 0))
 
 /** A line that stands for a pharmacy bill, or for medicines taken back from one: these print as the pharmacy bill. */

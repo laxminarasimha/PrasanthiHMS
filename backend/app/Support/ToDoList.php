@@ -442,6 +442,10 @@ class ToDoList
                 $admitted->filter(fn (Admission $a) => $a->bill_approved_at !== null)->map(fn (Admission $a) => $stay($a, self::rupees(max(0, $a->due)).' due', 'bill'))),
             self::item('gone_unpaid', 'Discharged with a balance unpaid', 'From the last '.self::DAYS.' days. Collect the balance, or give a discount on the IPD bill.', '/ipd',
                 $gone->filter(fn (Admission $a) => $a->due > 0)->map(fn (Admission $a) => $stay($a, self::rupees($a->due).' due · went home '.$a->discharged_at->format('j M'), 'bill')), true),
+            // The last step of a stay (the owner, 2026-12-04: "the patient gets discharged, then finalise all the bills
+            // and finally the case is closed"): the patient has left and the bill is still open to changes.
+            self::item('gone_open', 'Discharged, bills not finalised', 'From the last '.self::DAYS.' days. Check the bill, then finalise it on the case to close it.', '/ipd',
+                $gone->filter(fn (Admission $a) => $a->status !== 'admitted' && $a->bill_approved_at === null)->map(fn (Admission $a) => $stay($a, 'Went home '.$a->discharged_at->format('j M').' · bill '.self::rupees($a->net), 'bill')), true),
             self::item('long_stay', 'Admitted for more than 7 days', 'Long stays to review, and their bills to keep up with.', '/ipd',
                 $admitted->filter(fn (Admission $a) => $a->admitted_at->lt(today()->subDays(7)))->map(fn (Admission $a) => $stay($a, 'Since '.$a->admitted_at->format('j M').' · '.($a->doctor?->name ?? 'No doctor')))),
         ];

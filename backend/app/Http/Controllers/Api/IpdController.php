@@ -1135,6 +1135,23 @@ class IpdController extends Controller
         return response()->json($this->present($admission), 201);
     }
 
+    /**
+     * Notes that these charges have been given to the patient on paper, so that a later print can be of only what was
+     * added since. Sent by the bills page when it prints. A charge keeps the time of its first print, and when it was
+     * last changed is left alone. Only this case's charges are marked.
+     */
+    public function chargesPrinted(Request $request, Admission $admission): JsonResponse
+    {
+        $data = $request->validate([
+            'charge_ids' => ['required', 'array', 'min:1', 'max:1000'],
+            'charge_ids.*' => ['integer', 'distinct'],
+        ]);
+        $marked = DB::table('admission_charges')->where('admission_id', $admission->id)->whereIn('id', $data['charge_ids'])
+            ->whereNull('printed_at')->whereNull('deleted_at')->update(['printed_at' => now()]);
+
+        return response()->json(['marked' => $marked]);
+    }
+
     /** Cancels a numbered bill: its charges become unbilled again and its number is not reused. */
     public function cancelBill(Request $request, Admission $admission, AdmissionBill $bill): JsonResponse
     {

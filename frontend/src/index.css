@@ -1169,6 +1169,11 @@ tr.added-line td { background: var(--ok-soft); }
 }
 /* Bed history on an IPD case, and the plain-language rules under a setup switch. */
 .bed-history li { align-items: flex-start; gap: 12px; }
+/* The steps that close an inpatient case, under Discharged: a tick for each step done, a ring for one still to do. */
+.close-steps { list-style: none; margin: 8px 0 12px; padding: 0; display: grid; gap: 10px; }
+.close-steps li { position: relative; padding-left: 30px; line-height: 1.35; }
+.close-steps li::before { content: ''; position: absolute; left: 0; top: 1px; width: 18px; height: 18px; box-sizing: border-box; border: 2px solid var(--muted, #8a8f98); border-radius: 50%; }
+.close-steps li.done::before { content: '✓'; border-color: var(--ok); background: var(--ok); color: var(--surface, #fff); font-size: 12px; font-weight: 700; line-height: 14px; text-align: center; }
 .plain-rules { margin: 8px 0 0; padding-left: 18px; }
 .plain-rules li { margin: 4px 0; }
 .check.two-line { align-items: flex-start; gap: 10px; cursor: pointer; }

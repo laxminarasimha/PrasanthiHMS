@@ -9,6 +9,8 @@ import { ask } from '../../questions'
 import { useSendOnce } from '../../sendOnce'
 import type { Admission } from '../../types'
 import {
+  addedSince,
+  chargesOnPaper,
   choiceParams,
   count,
   fitScale,
@@ -48,6 +50,10 @@ type Sheet = { key: string; title: string; suffix?: string; body: ReactNode }
  * before. Any of them, one or several, each on a page of its own; the choice stays in the address. The final bill's
  * lines can be moved up and down for the print, and the order kept for every bill by someone who can change Setup
  * (see LineMove). It only reads the case, and never opens the print window by itself: the Print button does.
+ *
+ * When it does print, it tells the server which charges went on paper, so that the next paper can be of only what was
+ * added since (the owner, 2026-12-04: as on the front desk's bills, now for inpatients): "Only what was added since
+ * the last print" is one more bill to tick, with the added charges, what they come to and the stay's money under them.
  */
 export function IpdBillsPrint() {
   const { id } = useParams()
@@ -67,6 +73,28 @@ export function IpdBillsPrint() {
   }, [params])
   const finalBill = useRef<HTMLElement>(null)
   useOnePage(finalBill, paper, [a, params.toString()])
+  // The case as it is shown, for the moment the page prints: the charges on the bills ticked then are noted as given
+  // on paper. Once for each set of charges, and a refusal changes nothing here.
+  const shown = useRef<CaseWithBills | null>(null)
+  useEffect(() => {
+    shown.current = a
+  }, [a])
+  const noted = useRef('')
+  useEffect(() => {
+    const note = () => {
+      const now = shown.current
+      if (!now) return
+      const all = now.charges ?? []
+      const bills = pharmacyBills(all, now.pharmacy_bills)
+      const sorts = serviceKinds(all)
+      const ids = chargesOnPaper(readChoice(address.current, bills, sorts), all, bills, sorts)
+      if (ids.length === 0 || noted.current === ids.join(',')) return
+      noted.current = ids.join(',')
+      api.post(`/ipd/admissions/${now.id}/charges/printed`, { charge_ids: ids }).catch(() => undefined)
+    }
+    window.addEventListener('beforeprint', note)
+    return () => window.removeEventListener('beforeprint', note)
+  }, [])
 
   useEffect(() => {
     let live = true
@@ -93,6 +121,7 @@ export function IpdBillsPrint() {
   const choice = readChoice(params, pharmacy, kinds)
   const choose = (next: BillChoice) => setParams(choiceParams(next, pharmacy, kinds), { replace: true })
   const has = (part: BillPart) => choice.parts.indexOf(part) !== -1
+  const added = addedSince(charges)
   const issuedDay = issuedOn(choice.issued, a.admitted_at, today())
   const issued = issuedDay.day
   // Today is said by leaving the day out of the address.
@@ -165,6 +194,12 @@ export function IpdBillsPrint() {
       title: wholeBillTitle(a),
       body: <FinalBillBody a={a} issued={issued} lines={lines} order={order} />,
     })
+  if (has('added') && added.fresh.length > 0)
+    sheets.push({
+      key: 'added',
+      title: 'Bill for added services',
+      body: <AddedBody a={a} paper={paper} added={added} />,
+    })
   if (has('services')) {
     const chosen = kindsShown.filter((k) => choice.kinds.indexOf(k.key) !== -1)
     if (choice.apart)
@@ -212,6 +247,19 @@ export function IpdBillsPrint() {
           onChange={(on) => choose(tickPart(choice, 'summary', on, pharmacy, kinds))}
           label={`${a.status === 'admitted' ? 'Interim' : 'Final'} bill on one page`}
           note="One line for each charge (rate × days where it applies), the pharmacy as one total, then the discount, payments and what is due. Always one page."
+        />
+        <PartTick
+          checked={has('added') && added.fresh.length > 0}
+          disabled={added.fresh.length === 0}
+          onChange={(on) => choose(tickPart(choice, 'added', on, pharmacy, kinds))}
+          label="Only what was added since the last print"
+          note={
+            added.given.length === 0
+              ? 'No bill of this stay has been printed yet. After one is, what is added later can be printed here on its own.'
+              : added.fresh.length === 0
+                ? `Nothing has been added since the bill printed on ${longDate(added.last!)}, ${clock(added.last!)}.`
+                : `${count(added.fresh.length, 'charge')}, ${rupees(added.total)}: added after the bill printed on ${longDate(added.last!)}, ${clock(added.last!)}. Only these, then the stay’s total, payments and what is due.`
+          }
         />
         <PartTick
           checked={has('services')}
@@ -340,6 +388,56 @@ function PartTick({
       </label>
       {children}
     </div>
+  )
+}
+
+/**
+ * The charges added since a bill was last given on paper: only these, each with its date, what they come to, and
+ * under them the whole stay's money, so the paper also says what is due now.
+ */
+function AddedBody({ a, paper, added }: { a: Admission; paper: Paper; added: ReturnType<typeof addedSince> }) {
+  return (
+    <>
+      <StayMeta
+        a={a}
+        paper={paper}
+        right={
+          added.last && (
+            <>
+              Added since the bill of
+              <br />
+              {longDate(added.last)}, {clock(added.last)}
+              <br />
+            </>
+          )
+        }
+      />
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Charge</th>
+            <th className="num">Qty</th>
+            <th className="num">Rate</th>
+            <th className="num">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          {added.fresh.map((c) => (
+            <ChargeRow key={c.id} c={c} medicines={paper.ipdMedicines} />
+          ))}
+        </tbody>
+      </table>
+      <dl className="totals">
+        <dt className="strong">Added services</dt>
+        <dd className="strong">{rupees(added.total)}</dd>
+      </dl>
+      <p className="receipt-payments">
+        <strong>{a.status === 'admitted' ? 'Whole stay so far' : 'Whole stay'}</strong>
+      </p>
+      <StayMoney a={a} />
+      <Signature a={a} />
+    </>
   )
 }
 

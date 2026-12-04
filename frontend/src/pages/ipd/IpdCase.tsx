@@ -12,6 +12,7 @@ import { mayDateBack } from '../../earlierDay'
 import { SelectField, TextField } from '../../components/Field'
 import { Popup } from '../../components/Popup'
 import { ADMISSION_STATUS, PAYMENT_MODES, bedName, clock, longDate, modeLabel, nowLocal, rupees, today } from '../../format'
+import { addedSince } from './billParts'
 import type { Admission, Bed, IpdBillTemplate, IpdService, OutstandingBill } from '../../types'
 import { FormsPanel } from '../../components/FormsPanel'
 import { AttachmentsPanel } from '../../components/FrontDeskPanels'
@@ -117,6 +118,19 @@ export function IpdCase() {
     api.get<OutstandingBill[]>(`/ipd/admissions/${next.id}/outstanding`).then((res) => setOutstanding(res.data))
   }
 
+  // Coming back to this tab (from the bills page, where a print notes what went on paper) the case's charges are read
+  // again for those marks alone: nothing typed here is touched.
+  useEffect(() => {
+    const look = () => {
+      api.get<Admission>(`/ipd/admissions/${id}`).then(
+        (res) => setAdmission((a) => (a && a.id === res.data.id && a.charges ? { ...a, charges: a.charges.map((c) => ({ ...c, printed_at: res.data.charges?.find((n) => n.id === c.id)?.printed_at ?? c.printed_at })) } : a)),
+        () => undefined,
+      )
+    }
+    window.addEventListener('focus', look)
+    return () => window.removeEventListener('focus', look)
+  }, [id])
+
   useEffect(() => {
     // An answer for a case no longer in the address (a notice opened another patient meanwhile) is dropped.
     let live = true
@@ -139,6 +153,12 @@ export function IpdCase() {
   const billNo = Object.fromEntries((admission.bills ?? []).map((b) => [b.id, b.bill_no]))
   const unbilled = (admission.charges ?? []).filter((c) => !c.admission_bill_id)
   const unbilledUpTo = unbilled.filter((c) => !billUpTo || c.charged_on <= billUpTo)
+  // What has been added since a bill was last given on paper, for the bill of only those (see addedSince).
+  const added = addedSince(admission.charges ?? [])
+  // The last step of a stay: the patient has left, and the bills are final (approved, so nothing more can be put on
+  // them). Until then the case is discharged with its bills still open.
+  const caseClosed = !open && billLocked
+  const otherDue = outstanding.reduce((sum, o) => sum + o.due, 0)
   const canEdit = Boolean(user?.can_ipd)
   // The discount being typed, in rupees, and whether it is more than the stay's charges (it cannot be applied then).
   const discountNow = discountRupees(discount, admission.total)
@@ -232,6 +252,22 @@ export function IpdCase() {
           </div>
           <div className="case-head-actions">
             <span className={`pill ${open ? 'status-ongoing' : admission.status === 'discharged' ? 'ok' : 'off'}`}>{ADMISSION_STATUS[admission.status]}</span>
+            {!open && (
+              <span className={`pill ${caseClosed ? 'ok' : 'warn'}`} title={caseClosed ? 'The bills are final and the case is closed.' : 'The patient has left, and the bills can still be changed. Finalise them under Discharged to close the case.'}>
+                {caseClosed ? 'Case closed' : 'Bills open'}
+              </span>
+            )}
+            {added.fresh.length > 0 && (
+              <a
+                className="btn ghost"
+                href={`/ipd/${admission.id}/print?show=added`}
+                target="_blank"
+                rel="noreferrer"
+                title={`A bill of only what was added since the last print: ${added.fresh.map((c) => c.description).join(', ')}`}
+              >
+                Print added only ({added.fresh.length})
+              </a>
+            )}
             <a className="btn ghost" href={`/ipd/${admission.id}/print`} target="_blank" rel="noreferrer" title="The final bill on one page, the break-up of services, each pharmacy bill or every charge in one list, to choose and print">
               Print bills
             </a>
@@ -971,6 +1007,68 @@ export function IpdCase() {
                 )}
               </p>
               {canEdit && billLocked && <p className="muted small">The bill is approved, so the discharge time is fixed. Withdraw the approval to correct it.</p>}
+              <h3 className="gap-top">Closing the case</h3>
+              <ol className="close-steps">
+                <li className="done">
+                  <strong>Patient has left</strong>
+                  <small className="muted block">The bed is free.</small>
+                </li>
+                <li className={outstanding.length === 0 ? 'done' : ''}>
+                  <strong>Other bills of the stay</strong>
+                  <small className="muted block">
+                    {outstanding.length === 0 ? (
+                      'No front desk, lab or pharmacy bill of the stay is unpaid.'
+                    ) : (
+                      <>
+                        {outstanding.length} unpaid, {rupees(otherDue)}. Collect at the counter, or{' '}
+                        <button type="button" className="link" onClick={() => choose('bill')}>
+                          add to the IPD bill
+                        </button>
+                        .
+                      </>
+                    )}
+                  </small>
+                </li>
+                <li className={billLocked ? 'done' : ''}>
+                  <strong>Bills finalised</strong>
+                  <small className="muted block">
+                    {billLocked
+                      ? `By ${admission.bill_approver?.name ?? 'a doctor'} on ${longDate(admission.bill_approved_at!)}. Nothing more can be added or changed.`
+                      : `Net bill ${rupees(admission.net)}. Once final, no charge, discount, lab or pharmacy bill can be added or changed.`}
+                  </small>
+                </li>
+                <li className={caseClosed && admission.due <= 0 ? 'done' : ''}>
+                  <strong>{caseClosed ? 'Case closed' : 'Case closes when the bills are final'}</strong>
+                  <small className="muted block">
+                    {admission.due > 0 ? `${rupees(admission.due)} is still due. It can be collected on the Bill tab, also after the case is closed.` : admission.due < 0 ? `${rupees(-admission.due)} of advance is to be refunded.` : 'Fully paid.'}
+                  </small>
+                </li>
+              </ol>
+              {!billLocked &&
+                (user?.can_approve_ipd ? (
+                  <div className="panel-foot">
+                    <button
+                      type="button"
+                      className="btn primary"
+                      disabled={busy}
+                      onClick={async () => {
+                        const sure = await ask({
+                          title: `Finalise the bills and close ${admission.patient.name}’s case?`,
+                          sub: `${admission.ipd_no} · net bill ${rupees(admission.net)} · paid ${rupees(admission.paid)} · ${admission.due > 0 ? `${rupees(admission.due)} due` : 'nothing due'}`,
+                          body: `Charges and the discount are locked, and no lab or pharmacy bill can be put on this bill any more. Payments can still be taken.${outstanding.length > 0 ? ` ${outstanding.length} other unpaid bill${outstanding.length === 1 ? '' : 's'} of the stay (${rupees(otherDue)}) ${outstanding.length === 1 ? 'is' : 'are'} not on the IPD bill and will stay as ${outstanding.length === 1 ? 'it is' : 'they are'}.` : ''}`,
+                          yes: 'Finalise and close',
+                          no: 'Go back',
+                        })
+                        if (sure) void run(() => api.post(`${url}/approve-bill`, { approved: true }), 'Bills finalised. The case is closed.')
+                      }}
+                    >
+                      Finalise the bills and close the case
+                    </button>
+                  </div>
+                ) : (
+                  <p className="muted small">The bills are finalised by a doctor or the owner (those who approve IPD bills).</p>
+                ))}
+              {billLocked && user?.can_approve_ipd && <p className="muted small">To change the bill after this, withdraw the approval on the Bill tab; the case is then open for its bills again.</p>}
               {leftAt && (
                 <Popup
                   title="Correct the discharge time"
