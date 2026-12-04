@@ -1262,9 +1262,14 @@ test.describe('a lab order that is ready', () => {
     await open(page, '/lab', 'Sample Venkata Ramana Murthy')
     const row = page.getByRole('row', { name: /L000043/ })
     await expect(row.getByRole('link', { name: 'Print the report of Sample Venkata Ramana Murthy' })).toHaveAttribute('href', '/lab/orders/43/print')
+    // Each ready test has a small print sign of its own: the report of that test alone.
+    const one = row.getByRole('link', { name: 'Print Fasting Blood Sugar alone' })
+    await expect(one).toHaveAttribute('href', new RegExp(`^/lab/orders/43/print\\?items=${reportedOrder.items.find((i) => i.test_name === 'Fasting Blood Sugar')!.id}$`))
+    await expect(row.locator('.test-print')).toHaveCount(reportedOrder.items.length)
     await expect(row).toHaveScreenshot('lab-ready-row-1280.png')
     await row.getByRole('button', { name: 'View / print' }).click()
     const results = page.getByRole('dialog')
+    await expect(results.locator('.lab-test header .test-print')).toHaveCount(reportedOrder.items.length)
     // The blood picture has five values outside their ranges; the liver test one.
     await expect(results.locator('.lab-out-count').first()).toHaveText(/5 outside the range/)
     await results.getByRole('button', { name: 'Close' }).click()
@@ -1275,6 +1280,7 @@ test.describe('a lab order that is ready', () => {
     await open(page, '/lab', 'Sample Venkata Ramana Murthy')
     await expect(page.getByRole('row', { name: /L000043/ }).getByRole('button', { name: 'View / print' })).toBeVisible()
     await expect(page.getByRole('link', { name: /^Print the report/ })).toHaveCount(0)
+    await expect(page.locator('.test-print')).toHaveCount(0)
   })
 })
 

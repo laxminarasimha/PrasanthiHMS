@@ -7,6 +7,7 @@ import type { LabOrder, LabOrderFile, LabOrderItem, LabSettings } from '../types
 import { flagFor } from './labFlag'
 import { PatientLink } from './PatientLink'
 import { testLabel } from '../labName'
+import { LabTestPrint } from './LabTestPrint'
 import { ask } from '../questions'
 import { saved } from '../layers'
 import { criticalFor } from '../criticalValues'
@@ -311,6 +312,9 @@ export function LabResults({ orderId, onClose, onChange }: Props) {
                 />
               )}
               <strong>{testLabel(item)}</strong>
+              {printable.includes(item) && !unpaid && (
+                <LabTestPrint orderId={order.id} item={item} query={{ ...(letterhead ? { letterhead: '1' } : {}), ...(tabular ? { tabular: '1' } : {}), ...(item.interpretation && !notes ? { notes: '0' } : {}) }} />
+              )}
               {item.sample_type && <small className="muted"> · {item.sample_type}</small>}
               {item.package_name && <small className="muted"> · {item.package_name}</small>}
               {item.outside_lab && <small className="outside-lab"> · Done at {item.outside_lab}</small>}

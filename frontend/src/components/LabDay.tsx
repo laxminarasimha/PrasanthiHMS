@@ -9,6 +9,7 @@ import { useBillingPreferences } from './useBillingPreferences'
 import { EarlierDate } from './EarlierDate'
 import { earlier } from '../earlierDay'
 import { testLabel } from '../labName'
+import { LabTestPrint } from './LabTestPrint'
 import { IpdLink } from './RecordLinks'
 import { Popup } from './Popup'
 
@@ -189,7 +190,10 @@ export function LabDay({ orders, settings, canRun, onClose, onChange, onOpenResu
                       <i className={`stage-dot ${STAGE_CLASS[i.stage]}`} aria-hidden="true" /> {testLabel(i)}
                       {i.outside_lab && !i.reported_at && <small className="outside-lab"> · {i.sent_at ? 'at' : 'for'} {i.outside_lab}</small>}
                     </td>
-                    <td className="num muted">{STAGE_LABEL[i.stage]}</td>
+                    <td className="num muted">
+                      {STAGE_LABEL[i.stage]}
+                      {isReady(i) && !held && <LabTestPrint orderId={o.id} item={i} query={{ ...(letterhead ? { letterhead: '1' } : {}), ...(tabular ? { tabular: '1' } : {}) }} />}
+                    </td>
                   </tr>
                 ))}
               </tbody>

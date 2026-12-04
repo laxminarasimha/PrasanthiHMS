@@ -12,6 +12,7 @@ import { LabTabs } from '../components/LabTabs'
 import { clock, longDate, rupees, settlement, STAGE_CLASS, STAGE_LABEL, today } from '../format'
 import { earliestStep, STEP_CLASS, STEP_LABEL, stepOf, STEPS, type Step } from './labSteps'
 import type { LabCatalogueTest, LabOrder, LabPackage, LabSettings, Patient, Service } from '../types'
+import { LabTestPrint } from '../components/LabTestPrint'
 import { testLabel } from '../labName'
 import { useSearchParams } from 'react-router-dom'
 import { dayIn, useKeptInAddress } from '../rangeInAddress'
@@ -378,6 +379,10 @@ export function Lab() {
                           {testLabel(i)}
                           {i.outside_lab && !i.reported_at && <small className="outside-lab"> · {i.sent_at ? 'at' : 'for'} {i.outside_lab}</small>}
                           <span className="sr-only"> ({STAGE_LABEL[i.stage]})</span>
+                          {/* One test's report by itself, once its result is ready; held back with the row's own Print. */}
+                          {(settings?.approval_required ? i.approved_at : i.reported_at) && !(settings && !settings.allow_print_without_payment && due > 0) && (
+                            <LabTestPrint orderId={(list.find((order) => order.items.some((x) => x.id === i.id)) ?? list[0]).id} item={i} />
+                          )}
                         </span>
                       ))}
                     </td>
