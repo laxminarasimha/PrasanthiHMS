@@ -372,4 +372,42 @@ class FrontDeskChargesTest extends TestCase
         $this->assertSame([350.0, 350.0], Bill::whereIn('id', $lab)->get()->map(fn (Bill $b) => (float) $b->paid)->all());
         $this->assertSame(0.0, (float) Bill::find($services)->paid);
     }
+
+    public function test_lines_given_on_paper_are_noted_so_a_later_print_can_be_of_only_what_was_added(): void
+    {
+        $this->travelTo(now()->startOfDay()->addHours(9));
+        $patient = Patient::factory()->create();
+        $other = Patient::factory()->create();
+        $ecg = Service::create(['name' => 'ECG', 'type' => 'other', 'price' => 300, 'is_active' => true]);
+        $dressing = Service::create(['name' => 'Dressing', 'type' => 'other', 'price' => 150, 'is_active' => true]);
+
+        Sanctum::actingAs(User::factory()->create(['role' => 'frontdesk']));
+        // The morning's bill, and someone else's.
+        $this->postJson('/api/front-desk/charges', ['patient_id' => $patient->id, 'services' => [['service_id' => $ecg->id]]])->assertCreated();
+        $this->postJson('/api/front-desk/charges', ['patient_id' => $other->id, 'services' => [['service_id' => $ecg->id]]])->assertCreated();
+        $morning = $this->getJson("/api/front-desk/day-bills?patient_id={$patient->id}")->assertOk()->assertJsonPath('bills.0.items.0.printed_at', null)->json('bills.0.items.0');
+        $this->assertNotNull($morning['added_at']);
+        $theirs = Bill::where('patient_id', $other->id)->first()->items()->first();
+
+        // Printing it notes the line; another patient's line sent with it is left alone.
+        $changed = Bill::where('patient_id', $patient->id)->first()->items()->first()->updated_at;
+        $this->postJson('/api/front-desk/bill-items/printed', ['patient_id' => $patient->id, 'item_ids' => [$morning['id'], $theirs->id]])->assertOk()->assertJsonPath('marked', 1);
+        $this->assertNull($theirs->fresh()->printed_at);
+        $this->assertEquals($changed, Bill::where('patient_id', $patient->id)->first()->items()->first()->updated_at);
+
+        // In the evening a service is added: it alone is still to be given on paper.
+        $this->travel(6)->hours();
+        $this->postJson('/api/front-desk/charges', ['patient_id' => $patient->id, 'services' => [['service_id' => $dressing->id]]])->assertCreated();
+        $lines = collect($this->getJson("/api/front-desk/day-bills?patient_id={$patient->id}")->assertOk()->json('bills'))->flatMap(fn ($b) => $b['items']);
+        $this->assertSame(['Dressing'], $lines->whereNull('printed_at')->pluck('description')->all());
+        $first = $lines->firstWhere('description', 'ECG')['printed_at'];
+
+        // A second print of everything keeps the time of the first print.
+        $this->travel(1)->hours();
+        $this->postJson('/api/front-desk/bill-items/printed', ['patient_id' => $patient->id, 'item_ids' => $lines->pluck('id')->all()])->assertOk()->assertJsonPath('marked', 1);
+        $this->assertSame($first, collect($this->getJson("/api/front-desk/day-bills?patient_id={$patient->id}")->json('bills'))->flatMap(fn ($b) => $b['items'])->firstWhere('description', 'ECG')['printed_at']);
+
+        Sanctum::actingAs(User::factory()->create(['role' => 'pharmacist']));
+        $this->postJson('/api/front-desk/bill-items/printed', ['patient_id' => $patient->id, 'item_ids' => [$morning['id']]])->assertForbidden();
+    }
 }

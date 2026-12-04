@@ -166,7 +166,7 @@ const stock = Array.from({ length: 24 }, (_, i) => {
 })
 
 // One patient's day and past, as the patient's window reads them (the same for whoever is opened).
-const dayBills = {
+export const dayBills = {
   date: TODAY, patient: people[0], total: 1400, paid: 500, due: 900, deposit_balance: 200,
   bills: [
     { id: 31, bill_no: 'B000031', kind: 'appointment', order_no: null, lab_order_id: null, created_at: `${TODAY} 09:55`, appointment_id: 11, doctor: 'Dr Sample Rao', subtotal: 500, discount: 0, tax: 0, total: 500, paid: 500, due: 0, moved_to_ipd: 0, cancelled_at: null, cancel_reason: null, items: [{ id: 1, description: 'Consultation', quantity: 1, unit_price: 500, discount: 0, amount: 500 }], payments: [{ type: 'payment', mode: 'cash', amount: 500 }], tests: [] },

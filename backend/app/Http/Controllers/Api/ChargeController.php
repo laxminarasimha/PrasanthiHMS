@@ -13,6 +13,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -125,7 +126,7 @@ class ChargeController extends Controller
                 'cancelled_at' => $b->cancelled_at?->format('Y-m-d H:i'), 'cancel_reason' => $b->cancel_reason,
                 // Why a discount on this bill was given and who allowed it: asked once per bill, so the desk is not asked again.
                 'discount_reason' => $b->discount_reason, 'discount_allowed_by' => $b->discount_allowed_by,
-                'items' => $b->items->map(fn ($i) => ['id' => $i->id, 'description' => $i->description, 'quantity' => (float) $i->quantity, 'unit_price' => (float) $i->unit_price, 'discount' => (float) $i->discount, 'gst_percent' => (float) $i->gst_percent, 'amount' => round((float) $i->amount + (float) $i->tax, 2)])->all(),
+                'items' => $b->items->map(fn ($i) => ['id' => $i->id, 'description' => $i->description, 'quantity' => (float) $i->quantity, 'unit_price' => (float) $i->unit_price, 'discount' => (float) $i->discount, 'gst_percent' => (float) $i->gst_percent, 'amount' => round((float) $i->amount + (float) $i->tax, 2), 'added_at' => $i->created_at?->format('Y-m-d H:i'), 'printed_at' => $i->printed_at ? Carbon::parse($i->printed_at)->format('Y-m-d H:i') : null])->all(),
                 'payments' => $b->payments->map(fn (Payment $p) => ['type' => $p->type, 'mode' => $p->mode, 'amount' => (float) $p->amount])->all(),
                 // A lab bill's tests and how far the lab has got with each, for the desk to tell the patient.
                 'lab_order_id' => $b->labOrder?->id,
@@ -135,6 +136,25 @@ class ChargeController extends Controller
             // The advance the patient has left with the hospital, to take more or use on these bills.
             'deposit_balance' => PatientDeposit::balance((int) $data['patient_id']),
         ]);
+    }
+
+    /**
+     * Notes that these bill lines have been given to the patient on paper, so that a later print can be of only what
+     * was added since. Sent by the print pages when they print. A line keeps the time of its first print.
+     */
+    public function printed(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'patient_id' => ['required', 'exists:patients,id'],
+            'item_ids' => ['required', 'array', 'min:1', 'max:300'],
+            'item_ids.*' => ['integer', 'distinct'],
+        ]);
+        // Only this patient's lines, and without touching when the line was last changed.
+        $marked = DB::table('bill_items')->whereIn('id', $data['item_ids'])->whereNull('printed_at')
+            ->whereIn('bill_id', Bill::where('patient_id', $data['patient_id'])->select('id'))
+            ->update(['printed_at' => now()]);
+
+        return response()->json(['marked' => $marked]);
     }
 
     /** Every payment and refund on the patient's front desk and lab bills, newest first: what has been received from them, and when. */
