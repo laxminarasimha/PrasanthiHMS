@@ -589,6 +589,8 @@ Route::middleware(['auth:sanctum', 'actor:staff', 'limits', 'activity', 'money']
             Route::post('/admissions/{admission}/discharge-time', 'correctDischarge');
             Route::post('/admissions/{admission}/transfer', 'transfer');
             Route::post('/admissions/{admission}/bills', 'makeBill');
+            // The bills page says which charges it printed, so the next paper can be of only what was added since.
+            Route::post('/admissions/{admission}/charges/printed', 'chargesPrinted');
             Route::delete('/admissions/{admission}/bills/{bill}', 'cancelBill');
             // The admission pages: the details they ask for, the two papers, the MLC mark, and printed and signed.
             Route::put('/admissions/{admission}/particulars', 'particulars');

@@ -849,6 +849,8 @@ export type AdmissionCharge = {
   source_id?: number | null
   /** The numbered bill this charge is printed on, if any. */
   admission_bill_id?: number | null
+  /** When this charge was first given to the patient on paper; null until a bill with it has been printed. */
+  printed_at?: string | null
   /** For a pharmacy bill on the IPD bill: the medicines that were on it. */
   medicines?: { name: string; batch: string | null; quantity: number; returned: number; rate: number; amount: number }[]
   /** The tests behind a lab line. */

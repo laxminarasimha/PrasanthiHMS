@@ -94,4 +94,57 @@ class IpdNumberedBillsTest extends TestCase
         Sanctum::actingAs(User::factory()->create(['role' => 'lab_tech']));
         $this->postJson("{$this->url}/bills")->assertForbidden();
     }
+
+    public function test_charges_given_on_paper_are_noted_so_a_later_bill_can_be_of_only_what_was_added(): void
+    {
+        $this->travelTo(now()->startOfDay()->addHours(9));
+        $bed = $this->charge('Bed charges day 1', 800);
+        $visit = $this->charge('Doctor visit', 500);
+        $this->getJson($this->url)->assertOk()->assertJsonPath('charges.0.printed_at', null);
+
+        // Another patient's charge sent with them is left alone.
+        $other = \App\Models\Admission::create(['patient_id' => Patient::factory()->create()->id, 'doctor_id' => $this->doctor->id, 'admitted_at' => now()->subDay(), 'status' => 'admitted', 'reason' => 'Observation']);
+        $theirs = $other->charges()->create(['description' => 'Dressing', 'charged_on' => today(), 'quantity' => 1, 'unit_price' => 100, 'amount' => 100]);
+        $changed = \App\Models\AdmissionCharge::find($bed)->updated_at;
+
+        // The morning's bill is printed: both charges are noted, without touching when they were last changed.
+        $this->postJson("{$this->url}/charges/printed", ['charge_ids' => [$bed, $visit, $theirs->id]])->assertOk()->assertJsonPath('marked', 2);
+        $this->assertNull($theirs->fresh()->printed_at);
+        $this->assertEquals($changed, \App\Models\AdmissionCharge::find($bed)->updated_at);
+
+        // In the evening a test is added: it alone is still to be given on paper.
+        $this->travel(6)->hours();
+        $this->charge('ECG', 300);
+        $charges = collect($this->getJson($this->url)->assertOk()->json('charges'));
+        $this->assertSame(['ECG'], $charges->whereNull('printed_at')->pluck('description')->all());
+        $first = $charges->firstWhere('id', $bed)['printed_at'];
+
+        // A second print of everything keeps the time of the first print, and the case's money is as it was.
+        $this->travel(1)->hours();
+        $this->postJson("{$this->url}/charges/printed", ['charge_ids' => $charges->pluck('id')->all()])->assertOk()->assertJsonPath('marked', 1);
+        $case = $this->getJson($this->url)->assertOk()->json();
+        $this->assertSame($first, collect($case['charges'])->firstWhere('id', $bed)['printed_at']);
+        $this->assertEquals(1600, $case['total']);
+
+        Sanctum::actingAs(User::factory()->create(['role' => 'pharmacist']));
+        $this->postJson("{$this->url}/charges/printed", ['charge_ids' => [$bed]])->assertForbidden();
+    }
+
+    public function test_a_discharged_case_whose_bills_are_not_final_is_on_the_to_do_list_until_they_are_finalised(): void
+    {
+        $this->charge('Doctor visit', 500);
+        $id = (int) basename($this->url);
+        $this->postJson("{$this->url}/discharge", ['status' => 'discharged', 'discharged_at' => now()->format('Y-m-d H:i')])->assertOk();
+
+        $nurse = User::factory()->create(['role' => 'nurse']);
+        $open = fn () => collect(\App\Support\ToDoList::for($nurse))->flatMap(fn ($s) => $s['items'])->firstWhere('key', 'gone_open');
+        $this->assertSame(["/ipd/{$id}?tab=bill"], array_column($open()['rows'], 'to'));
+
+        // Finalising the bills (approval, by those who may) closes the case: nothing can be added, and the line goes.
+        Sanctum::actingAs($this->doctor);
+        $this->postJson("{$this->url}/approve-bill", ['approved' => true])->assertOk();
+        $this->assertNull($open());
+        Sanctum::actingAs($nurse);
+        $this->postJson("{$this->url}/charges", ['description' => 'Late charge', 'charged_on' => today()->toDateString(), 'quantity' => 1, 'unit_price' => 100])->assertStatus(422);
+    }
 }

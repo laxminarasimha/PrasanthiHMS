@@ -445,6 +445,14 @@ export function Ipd() {
                     <td className={`num due-cell ${c.due > 0 ? 'due' : ''}`} data-label="Due">{c.due < 0 ? `${rupees(-c.due)} advance` : rupees(c.due)}</td>
                     <td className="status">
                       <span className={`pill ${c.status === 'admitted' ? 'status-ongoing' : c.status === 'discharged' ? 'ok' : 'off'}`}>{ADMISSION_STATUS[c.status]}</span>
+                      {c.status !== 'admitted' && !c.bill_approved_at && (
+                        <>
+                          {' '}
+                          <span className="pill warn" title="The patient has left and the bills are not finalised yet. Open the case to finalise them and close it.">
+                            Bills open
+                          </span>
+                        </>
+                      )}
                       {c.is_mlc && (
                         <>
                           {' '}

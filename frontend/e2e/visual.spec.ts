@@ -1355,6 +1355,65 @@ test.describe('a bill of only what was added since the last print', () => {
   })
 })
 
+test.describe('an inpatient who has left: the bill of what was added, and closing the case', () => {
+  // A made-up stay: the bill was printed on the second morning, then an ECG and a dressing were added; the patient went
+  // home the next day and the bills are not final yet.
+  const charge = (id: number, description: string, category: string, amount: number, printed_at: string | null, charged_on = '2026-11-28') => ({
+    id, description, category, charged_on, quantity: 1, unit_price: amount, discount: 0, amount, remarks: null, printed_at, creator: { id: 1, name: 'Sample Desk' },
+  })
+  const stay = {
+    id: 7, ipd_no: 'IP00007', status: 'discharged', admitted_at: '2026-11-27 18:00', discharged_at: '2026-11-29 11:00', reason: 'Fever for evaluation',
+    attendant_name: 'Sample Ramesh', attendant_phone: '9000000001', discharge_summary: null, bill_approved_at: null, bill_approver: null, is_mlc: false,
+    total: 3100, discount: 0, net: 3100, paid: 2500, due: 600, bed_charges_auto: false, auto_bed_charge: false, is_day_care: false,
+    patient: { id: 1, uhid: 'PH000001', name: 'Sample Lakshmi Devi', title: 'Mrs', gender: 'female', age: 54, age_label: '54y', mobile: '9000000000', address: 'Sample street', city: 'Sampleville', blood_group: null, allergies: null },
+    doctor: { id: 3, name: 'Dr Sample Rao', signature_text: null }, bed: null, payer: null,
+    charges: [
+      charge(1, 'Bed charges, General Ward', 'Bed', 1600, '2026-11-28 09:10:00'),
+      charge(2, 'Doctor visit', 'Consultation', 1000, '2026-11-28 09:10:00'),
+      charge(3, 'ECG', 'Investigation', 300, null, '2026-11-28'),
+      charge(4, 'Dressing', 'Procedure', 200, null, '2026-11-29'),
+    ],
+    bills: [], bed_stays: [], deleted_charges: [], papers: null, advised: null,
+    payments: [{ id: 1, type: 'advance', amount: 2500, mode: 'cash', reference: null, remarks: null, paid_on: '2026-11-27', created_at: '2026-11-27 18:10', receiver: { id: 1, name: 'Sample Desk' } }],
+  }
+  const serve = async (page: Page, unpaid: unknown[] = []) => {
+    await page.route('**/api/ipd/admissions/7/outstanding', (route) => route.fulfill({ json: unpaid }))
+    await page.route(/\/api\/ipd\/admissions\/7(\?.*)?$/, (route) => route.fulfill({ json: stay }))
+  }
+
+  test('the case shows the steps left, and offers a bill of only what was added', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await serve(page, [{ type: 'bill', id: 4, label: 'Front desk bill B00004', category: 'OPD', date: '2026-11-28', due: 150 }])
+    await open(page, '/ipd/7?tab=bill', 'Closing the case')
+    await expect(page.getByRole('link', { name: 'Print added only (2)' })).toHaveAttribute('href', '/ipd/7/print?show=added')
+    await expect(page.locator('.case-head-actions').getByText('Bills open')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Finalise the bills and close the case' })).toBeVisible()
+    await expect(page.locator('.case-head-actions')).toHaveScreenshot('ipd-case-head-bills-open-1280.png')
+    await expect(page.locator('.close-steps')).toHaveScreenshot('ipd-close-steps-1280.png')
+  })
+
+  test('the bill of what was added prints those charges alone, with where the stay stands', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.addInitScript(() => { window.print = () => window.dispatchEvent(new Event('beforeprint')) })
+    await serve(page)
+    const noted: unknown[] = []
+    await page.route('**/api/ipd/admissions/7/charges/printed', (route) => {
+      noted.push(route.request().postDataJSON())
+      return route.fulfill({ json: { marked: 2 } })
+    })
+    await open(page, '/ipd/7/print?show=added', 'Bill for added services')
+    const sheet = page.locator('section[data-sheet]')
+    await expect(sheet).toHaveCount(1)
+    await expect(sheet.getByText('ECG')).toBeVisible()
+    await expect(sheet.getByText('Doctor visit')).toHaveCount(0)
+    await expect(sheet).toHaveScreenshot('ipd-bill-added-only-1280.png')
+    // Looking notes nothing; pressing Print notes the two charges as given.
+    expect(noted).toEqual([])
+    await page.getByRole('button', { name: 'Print', exact: true }).click()
+    await expect.poll(() => noted).toEqual([{ charge_ids: [3, 4] }])
+  })
+})
+
 test.describe('the To do screen', () => {
   for (const width of [1256, 380]) {
     test(`has its parts and its list or cards choice in the bar, and shows one part at a time when asked, at ${width}px`, async ({ page }) => {

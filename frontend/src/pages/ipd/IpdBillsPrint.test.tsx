@@ -490,6 +490,45 @@ describe('the inpatient bills print', () => {
     expect(body(sheets(long)[0]).length).toBeGreaterThan(4)
   })
 
+  it('prints a bill of only what was added since the last print, and tells the server what went on paper when it prints', async () => {
+    // Nothing printed yet: there is nothing "added", and the tick says why.
+    const first = await open('/ipd/5/print?show=added')
+    expect(titles(first)).toEqual([])
+    expect(tick(first, 'Only what was added').disabled).toBe(true)
+    expect(first.textContent).toContain('No bill of this stay has been printed yet')
+    // Printing the final bill notes every charge, once.
+    const whole = await open('/ipd/5/print')
+    const every = admission().charges!.map((c) => c.id)
+    fireEvent(window, new Event('beforeprint'))
+    fireEvent(window, new Event('beforeprint'))
+    expect(post.mock.calls).toEqual([['/ipd/admissions/5/charges/printed', { charge_ids: every }]])
+    expect(titles(whole)).toEqual(['Inpatient interim bill'])
+    cleanup()
+    post.mockClear()
+
+    // The morning's bill was printed; two charges came after it.
+    const stay = admission()
+    const plain = stay.charges!.filter((c) => !c.source_type)
+    const late = plain.slice(-2)
+    const charges = stay.charges!.map((c) => (late.indexOf(c) === -1 ? { ...c, printed_at: '2026-11-25 09:15:00' } : c))
+    answers['/ipd/admissions/5?pharmacy_bills=1'] = { ...stay, charges, pharmacy_bills: facts(), bill_order: [] }
+    const root = await open('/ipd/5/print?show=added')
+    expect(titles(root)).toEqual(['Bill for added services'])
+    expect(tick(root, 'Only what was added').checked).toBe(true)
+    expect(root.textContent).toContain('added after the bill printed on 25 Nov 2026, 9:15 AM')
+    const sheet = sheets(root)[0]
+    expect(rows(sheet.querySelector('table')).map((r) => r[1])).toEqual(late.map((c) => c.description))
+    expect(sheet.querySelector('dl.totals')?.textContent).toContain('Added services')
+    expect(money(sheet).some((line) => line.indexOf('Balance due') === 0 || line.indexOf('Due') === 0 || line.indexOf('Advance') === 0)).toBe(true)
+    fireEvent(window, new Event('beforeprint'))
+    expect(post.mock.calls).toEqual([['/ipd/admissions/5/charges/printed', { charge_ids: late.map((c) => c.id) }]])
+
+    // With the final bill ticked as well, both print, the final bill first, and every charge is noted.
+    await click(tick(root, 'Interim bill on one page'))
+    expect(titles(root)).toEqual(['Inpatient interim bill', 'Bill for added services'])
+    expect(address).toBe('/ipd/5/print?show=summary%2Cadded')
+  })
+
   it('prints the final bill, the break-up, each pharmacy bill and the long list ticked, each on a page of its own, in that order', async () => {
     const root = await open('/ipd/5/print?show=whole,summary,services,pharmacy')
     expect(titles(root)).toEqual(['Inpatient interim bill', 'Break-up of services', 'Pharmacy bill', 'Pharmacy bill', 'Inpatient interim bill: every charge'])

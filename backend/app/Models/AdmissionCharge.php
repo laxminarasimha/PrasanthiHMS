@@ -15,7 +15,7 @@ class AdmissionCharge extends Model
      */
     protected function casts(): array
     {
-        return ['charged_on' => 'date:Y-m-d', 'quantity' => 'float', 'unit_price' => 'float', 'discount' => 'float', 'amount' => 'float'];
+        return ['charged_on' => 'date:Y-m-d', 'quantity' => 'float', 'unit_price' => 'float', 'discount' => 'float', 'amount' => 'float', 'printed_at' => 'datetime:Y-m-d H:i:s'];
     }
 
     public function bill(): \Illuminate\Database\Eloquent\Relations\BelongsTo
