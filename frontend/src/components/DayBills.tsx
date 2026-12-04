@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { api, fieldErrors } from '../api'
 import { useAuth } from '../auth'
 import { PAYMENT_MODES, longDate, modeLabel, rupees, settlement, stampTime, today } from '../format'
@@ -169,13 +169,15 @@ type SummaryProps = {
   patient: { id: number; name: string }
   /** Called after money is taken or the advance is used, so both halves and the list behind are read again. */
   onChange: () => void
+  /** Reads the day again and nothing more: used on coming back from a print, which notes its lines as given. */
+  onLook?: () => void
 }
 
 /**
  * The day's bills in sum, beside their lines: each bill's amount, what they come to, what is paid and what is due,
  * one payment for all that is due (or the patient's advance put against it), and one sheet with all of them.
  */
-export function DaySummary({ day, patient, onChange }: SummaryProps) {
+export function DaySummary({ day, patient, onChange, onLook }: SummaryProps) {
   const prefs = useBillingPreferences()
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -195,6 +197,17 @@ export function DaySummary({ day, patient, onChange }: SummaryProps) {
   const fromAdvance = Math.min(day.deposit_balance, day.due)
   // All that was taken off these bills: off the whole bill, and off single lines.
   const discounts = sum((b) => b.discount + b.items.reduce((s, i) => s + i.discount, 0))
+
+  // What has been given to the patient on paper already, and what was added after that.
+  const lines = live.flatMap((b) => b.items)
+  const fresh = lines.filter((line) => !line.printed_at)
+  const given = lines.some((line) => line.printed_at)
+  // A print opens in another tab and notes its lines there: on coming back to this window, read the day again.
+  useEffect(() => {
+    if (!onLook) return
+    window.addEventListener('focus', onLook)
+    return () => window.removeEventListener('focus', onLook)
+  }, [onLook])
 
   const done = (words: string) => {
     setNotice(words)
@@ -243,9 +256,17 @@ export function DaySummary({ day, patient, onChange }: SummaryProps) {
       <div className="day-part-head">
         <h3>Summary · {longDate(day.date)}</h3>
         {live.length > 0 && (
-          <a className="btn" href={`/front-desk/patients/${patient.id}/bills/${day.date}/print`} target="_blank" rel="noreferrer" title="One sheet with all of this day's bills for this patient">
-            <Icon name="print" /> {live.length === 1 ? 'Print' : `Print all ${live.length}`}
-          </a>
+          <span className="day-prints">
+            {/* Some lines were given on paper earlier and others were added since: a sheet of the added ones alone. */}
+            {fresh.length > 0 && given && (
+              <a className="btn" href={`/front-desk/patients/${patient.id}/bills/${day.date}/print?items=${fresh.map((line) => line.id).join(',')}`} target="_blank" rel="noreferrer" title={`A separate bill of only what was added after the last print: ${fresh.map((line) => line.description).join(', ')}`}>
+                <Icon name="print" /> Print added only ({fresh.length})
+              </a>
+            )}
+            <a className="btn" href={`/front-desk/patients/${patient.id}/bills/${day.date}/print`} target="_blank" rel="noreferrer" title="One sheet with all of this day's bills for this patient">
+              <Icon name="print" /> {fresh.length > 0 && given ? 'Print all together' : live.length === 1 ? 'Print' : `Print all ${live.length}`}
+            </a>
+          </span>
         )}
       </div>
 

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
-import { TODAY, labSettings, lastVisit, openWithFakeServer, ordersByDate, overview, padLibrary, padVisit, reportedOrder, sugarOrder, user, writtenVisit } from './fakeServer'
+import { TODAY, dayBills, labSettings, lastVisit, openWithFakeServer, ordersByDate, overview, padLibrary, padVisit, reportedOrder, sugarOrder, user, writtenVisit } from './fakeServer'
 
 /**
  * The screens as the hospital's staff see them, at the widths of the live tests (2026-11-30): 660px (a narrow laptop
@@ -1303,6 +1303,55 @@ test.describe('the lab report on its A4 sheet', () => {
     await expect(page.locator('.lab-report td.result').first()).toBeVisible()
     await page.waitForTimeout(300)
     expect(await fit()).toBe('')
+  })
+})
+
+test.describe('a bill of only what was added since the last print', () => {
+  // The morning's consultation and two tests were given on paper; the thyroid profile was added in the evening.
+  const evening = { ...dayBills, bills: dayBills.bills.map((b) => ({ ...b, items: b.items.map((item) => ({ ...item, added_at: `${TODAY} 09:55`, printed_at: item.id === 4 ? null : `${TODAY} 10:15` })) })) }
+
+  test('is offered in the patient’s window beside the print of everything, and prints those lines alone', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.route('**/api/front-desk/day-bills*', (route) => route.fulfill({ json: evening }))
+    await open(page, '/front-desk', 'Sample Lakshmi Devi')
+    await page.getByRole('button', { name: 'Sample Lakshmi Devi', exact: true }).click()
+    const box = page.getByRole('dialog', { name: 'Sample Lakshmi Devi' })
+    const added = box.getByRole('link', { name: 'Print added only (1)' })
+    await expect(added).toHaveAttribute('href', `/front-desk/patients/1/bills/${TODAY}/print?items=4`)
+    await expect(added).toHaveAttribute('title', /Thyroid Profile/)
+    await expect(box.getByRole('link', { name: 'Print all together' })).toHaveAttribute('href', `/front-desk/patients/1/bills/${TODAY}/print`)
+    await expect(box.locator('.day-part-head')).toHaveScreenshot('day-print-added-only-1280.png')
+
+    // The sheet: the added line alone, what it comes to, and where the whole day stands.
+    await open(page, `/front-desk/patients/1/bills/${TODAY}/print?items=4&view=1`, 'Bill for added services')
+    await expect(page.getByText('Thyroid Profile (T3, T4, TSH)')).toBeVisible()
+    await expect(page.getByText('Complete Blood Picture')).toHaveCount(0)
+    await expect(page.getByText('Consultation')).toHaveCount(0)
+    await expect(page.locator('.receipt')).toHaveScreenshot('bill-added-only-1280.png')
+  })
+
+  test('printing a sheet notes its lines as given; only looking at it does not', async ({ page }) => {
+    await page.addInitScript(() => { window.print = () => undefined })
+    await page.route('**/api/front-desk/day-bills*', (route) => route.fulfill({ json: evening }))
+    const noted: unknown[] = []
+    await page.route('**/api/front-desk/bill-items/printed', (route) => {
+      noted.push(route.request().postDataJSON())
+      return route.fulfill({ json: { marked: 1 } })
+    })
+    await open(page, `/front-desk/patients/1/bills/${TODAY}/print?items=4&view=1`, 'Bill for added services')
+    await page.waitForTimeout(500)
+    expect(noted).toEqual([])
+    await open(page, `/front-desk/patients/1/bills/${TODAY}/print?items=4`, 'Bill for added services')
+    await expect.poll(() => noted).toEqual([{ patient_id: 1, item_ids: [4] }])
+  })
+
+  test('is not offered when nothing was printed yet, or when everything was', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await open(page, '/front-desk', 'Sample Lakshmi Devi')
+    await page.getByRole('button', { name: 'Sample Lakshmi Devi', exact: true }).click()
+    const box = page.getByRole('dialog', { name: 'Sample Lakshmi Devi' })
+    await expect(box.getByRole('link', { name: 'Print all 2' })).toBeVisible()
+    await expect(box.getByRole('link', { name: /Print added only/ })).toHaveCount(0)
   })
 })
 

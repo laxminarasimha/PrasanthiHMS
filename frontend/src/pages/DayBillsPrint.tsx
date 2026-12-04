@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api'
 import { HospitalGstin, PaperBar, PaperFooter, PaperHeader } from '../components/PrintPaper'
 import { longDate, modeLabel, rupees, stampTime } from '../format'
-import { paperClass, useAutoPrint, usePrintPaper } from '../printPaper'
+import { paperClass, useAutoPrint, useGivenOnPaper, usePrintPaper } from '../printPaper'
 import type { BillKind } from '../types'
 
 type DayBill = {
@@ -18,7 +18,7 @@ type DayBill = {
   paid: number
   due: number
   cancelled_at: string | null
-  items: { id: number; description: string; quantity: number; unit_price: number; amount: number }[]
+  items: { id: number; description: string; quantity: number; unit_price: number; amount: number; added_at?: string | null }[]
   payments: { type: 'payment' | 'refund'; mode: string; amount: number }[]
 }
 type Day = { date: string; patient: { id: number; uhid: string; title: string | null; name: string; gender: string; age_label: string; mobile: string }; bills: DayBill[]; total: number; paid: number; due: number }
@@ -28,6 +28,10 @@ const KIND: Record<BillKind, string> = { appointment: 'Consultation and services
 /**
  * Everything billed to one patient on one day, on one sheet: each bill with its lines, then what it all comes to.
  * For the patient who was billed several times in a visit and wants a single paper to take away.
+ *
+ * With `?items=4,5` it is a sheet of those lines alone: what was added after the morning's bill was printed (the owner,
+ * 2026-12-04: "individual bill for only the things which we haven't given print"). It still says where the whole day
+ * stands, so the patient sees what is owed in all.
  */
 export function DayBillsPrint() {
   const { id, date } = useParams()
@@ -38,11 +42,16 @@ export function DayBillsPrint() {
     api.get<Day>('/front-desk/day-bills', { params: { patient_id: id, date } }).then((res) => setDay(res.data))
   }, [id, date])
   // A cancelled bill is a record of a mistake, not something to hand to the patient.
-  const bills = day?.bills.filter((b) => !b.cancelled_at) ?? []
-  useAutoPrint(Boolean(day) && bills.length > 0 && paper.ready)
+  const only = (useSearchParams()[0].get('items') ?? '').split(',').map(Number).filter((n) => n > 0)
+  const added = only.length > 0
+  const bills = (day?.bills.filter((b) => !b.cancelled_at) ?? []).map((b) => (added ? { ...b, items: b.items.filter((item) => only.includes(item.id)) } : b)).filter((b) => b.items.length > 0 || !added)
+  const ready = Boolean(day) && bills.length > 0 && paper.ready
+  useAutoPrint(ready)
+  useGivenOnPaper(ready, day?.patient.id, bills.flatMap((b) => b.items.map((item) => item.id)))
 
   if (!day) return <p className="loading">Loading the bills…</p>
-  if (bills.length === 0) return <p className="loading">Nothing was billed to this patient on {longDate(day.date)}.</p>
+  if (bills.length === 0) return <p className="loading">{added ? 'These lines are no longer on the bills of' : 'Nothing was billed to this patient on'} {longDate(day.date)}.</p>
+  const addedTotal = bills.reduce((sum, b) => sum + b.items.reduce((s, item) => s + item.amount, 0), 0)
 
   // How the money came in over all the bills, by mode, with refunds taken off.
   const byMode = new Map<string, number>()
@@ -54,7 +63,7 @@ export function DayBillsPrint() {
     <div className={`receipt ${paperClass(paper)}`}>
       <PaperBar paper={paper} />
       <PaperHeader paper={paper}>
-        <h2>Bills for the day</h2>
+        <h2>{added ? 'Bill for added services' : 'Bills for the day'}</h2>
       </PaperHeader>
 
       <div className="receipt-meta">
@@ -68,7 +77,7 @@ export function DayBillsPrint() {
         <div className="right">
           Date: <strong>{longDate(day.date)}</strong>
           <br />
-          {bills.length} {bills.length === 1 ? 'bill' : 'bills'}: {bills.map((b) => b.bill_no).join(', ')}
+          {added ? 'On' : bills.length} {bills.length === 1 ? 'bill' : 'bills'}{added ? '' : ':'} {bills.map((b) => b.bill_no).join(', ')}
           <HospitalGstin paper={paper} />
         </div>
       </div>
@@ -88,7 +97,7 @@ export function DayBillsPrint() {
               <tr className="bill-group">
                 <td colSpan={4} className="col-name">
                   <strong>{KIND[b.kind]}</strong> · {b.bill_no}
-                  {b.order_no ? ` · ${b.order_no}` : ''} · {stampTime(b.created_at)}
+                  {b.order_no ? ` · ${b.order_no}` : ''} · {added ? 'added ' : ''}{stampTime((added && b.items[0]?.added_at) || b.created_at)}
                   {b.doctor ? ` · ${b.doctor}` : ''}
                 </td>
               </tr>
@@ -102,11 +111,11 @@ export function DayBillsPrint() {
               ))}
               <tr className="bill-group-foot">
                 <td colSpan={3} className="num">
-                  {b.discount > 0 ? `Discount ${rupees(b.discount)} · ` : ''}
-                  {b.bill_no} total
+                  {!added && b.discount > 0 ? `Discount ${rupees(b.discount)} · ` : ''}
+                  {added ? `Added on ${b.bill_no}` : `${b.bill_no} total`}
                 </td>
                 <td className="num">
-                  <strong>{rupees(b.total)}</strong>
+                  <strong>{rupees(added ? b.items.reduce((sum, item) => sum + item.amount, 0) : b.total)}</strong>
                 </td>
               </tr>
             </Fragment>
@@ -115,8 +124,14 @@ export function DayBillsPrint() {
       </table>
 
       <dl className="totals">
-        <dt className="strong">Total for the day</dt>
-        <dd className="strong">{rupees(day.total)}</dd>
+        {added && (
+          <>
+            <dt className="strong">Added services</dt>
+            <dd className="strong">{rupees(addedTotal)}</dd>
+          </>
+        )}
+        <dt className={added ? '' : 'strong'}>Total for the day</dt>
+        <dd className={added ? '' : 'strong'}>{rupees(day.total)}</dd>
         <dt>Paid</dt>
         <dd>{rupees(day.paid)}</dd>
         <dt className="strong">Balance due</dt>

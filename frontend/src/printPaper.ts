@@ -201,3 +201,18 @@ export function useAutoPrint(ready: boolean, delay = 300) {
     return () => clearTimeout(timer)
   }, [ready, delay])
 }
+
+/**
+ * Tells the server that these bill lines have now been given to the patient on paper, once, when the page prints.
+ * A later print can then be of only the lines added since (the front desk's morning bill, then the evening's tests).
+ * Not when the page is only being looked at (`?view=1`), and a refusal changes nothing on the page.
+ */
+export function useGivenOnPaper(ready: boolean, patientId: number | undefined, itemIds: number[]) {
+  const done = useRef(false)
+  const ids = itemIds.join(',')
+  useEffect(() => {
+    if (!ready || done.current || onlyLooking() || !patientId || ids === '') return
+    done.current = true
+    api.post('/front-desk/bill-items/printed', { patient_id: patientId, item_ids: ids.split(',').map(Number) }).catch(() => undefined)
+  }, [ready, patientId, ids])
+}

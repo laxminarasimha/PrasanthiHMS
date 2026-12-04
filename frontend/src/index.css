@@ -433,6 +433,7 @@ html.window-open { overflow: hidden; padding-right: var(--scroll-bar, 0px); }
 .day-part { min-width: 0; padding: 10px 12px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
 .day-part-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; margin-bottom: 8px; }
 .day-part-head h3 { margin: 0; font-size: 1rem; }
+.day-prints { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .day-part-head .btn { padding: 4px 10px; min-height: 30px; font-size: 0.86rem; }
 .day-part .tiles.small { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
 .day-part .tiles.small .tile { padding: 6px 10px; }

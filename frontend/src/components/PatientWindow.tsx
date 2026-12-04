@@ -192,6 +192,7 @@ export function PatientWindow({ patient, date, appointmentId, doctor, doctorId, 
                 saved(document.querySelector('.patient-window'))
                 changed()
               }}
+              onLook={loadDay}
             />
           )}
         </div>

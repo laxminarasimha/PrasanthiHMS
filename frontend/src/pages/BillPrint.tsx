@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { api } from '../api'
 import { HospitalGstin, PaperBar, PaperFooter, PaperHeader } from '../components/PrintPaper'
-import { paperClass, useAutoPrint, usePrintPaper } from '../printPaper'
+import { paperClass, useAutoPrint, useGivenOnPaper, usePrintPaper } from '../printPaper'
 import { modeLabel, rupees, fullName, stampDate } from '../format'
 import type { Bill } from '../types'
 import { BillSummary } from '../components/BillSummary'
@@ -17,6 +17,7 @@ export function BillPrint() {
     api.get<Bill>(`/bills/${id}`).then((res) => setBill(res.data))
   }, [id])
   useAutoPrint(Boolean(bill) && paper.ready)
+  useGivenOnPaper(Boolean(bill) && !bill?.cancelled_at && paper.ready, bill?.patient.id, bill?.items.map((item) => item.id) ?? [])
 
   if (!bill) return <p className="loading">Loading bill…</p>
 
