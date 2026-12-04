@@ -147,6 +147,17 @@ export function DayLines({ day, patientName, onOpenBill, onChange }: { day: Day;
                   </td>
                   <td className="num">{rupees(i.amount)}</td>
                   <td className="line-act">
+                    {/* A bill of this service alone, for a patient who needs each one on its own paper. */}
+                    <a
+                      className="icon-btn"
+                      href={`/front-desk/patients/${day.patient.id}/bills/${day.date}/print?items=${i.id}&one=1`}
+                      target="_blank"
+                      rel="noreferrer"
+                      title={`Print a bill of ${i.description} alone`}
+                      aria-label={`Print ${i.description} alone`}
+                    >
+                      <Icon name="print" size={15} />
+                    </a>
                     {/* The only line of a bill is not removed: the bill itself is cancelled. */}
                     {b.items.length > 1 && b.moved_to_ipd <= 0 && user?.can_front_desk && (
                       <button type="button" className="icon-btn danger" disabled={busy} onClick={() => void removeLine(b, i)} title={`Remove ${i.description} from this bill`} aria-label={`Remove ${i.description} from bill ${b.bill_no}`}>

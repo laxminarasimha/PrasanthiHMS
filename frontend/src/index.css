@@ -634,7 +634,7 @@ html.window-open { overflow: hidden; padding-right: var(--scroll-bar, 0px); }
 .day-lines-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .day-lines-acts { display: inline-flex; align-items: center; gap: 10px; margin-left: auto; }
 .day-lines tbody.cancelled { opacity: 0.65; }
-.day-lines td.line-act { width: 34px; padding: 2px 4px; text-align: right; }
+.day-lines td.line-act { width: 62px; padding: 2px 4px; text-align: right; white-space: nowrap; }
 .icon-btn.danger { color: var(--danger); }
 .icon-btn.danger:hover, .icon-btn.danger:focus-visible { background: var(--danger-soft); border-color: var(--danger-line); }
 .day-lines .icon-btn { width: 28px; height: 28px; }

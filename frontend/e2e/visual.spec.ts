@@ -1351,6 +1351,22 @@ test.describe('a bill of only what was added since the last print', () => {
     await expect.poll(() => noted).toEqual([{ patient_id: 1, item_ids: [4] }])
   })
 
+  test('each service line has a print sign for a bill of that service alone', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await open(page, '/front-desk', 'Sample Lakshmi Devi')
+    await page.getByRole('button', { name: 'Sample Lakshmi Devi', exact: true }).click()
+    const box = page.getByRole('dialog', { name: 'Sample Lakshmi Devi' })
+    const sign = box.getByRole('link', { name: 'Print Thyroid Profile (T3, T4, TSH) alone' })
+    await expect(sign).toHaveAttribute('href', `/front-desk/patients/1/bills/${TODAY}/print?items=4&one=1`)
+    await expect(box.locator('.day-lines')).toHaveScreenshot('day-lines-print-signs-1280.png')
+
+    await open(page, `/front-desk/patients/1/bills/${TODAY}/print?items=4&one=1&view=1`, 'Thyroid Profile (T3, T4, TSH)')
+    await expect(page.getByRole('heading', { name: 'Bill', exact: true })).toBeVisible()
+    await expect(page.getByText('Complete Blood Picture')).toHaveCount(0)
+    await expect(page.getByText('Balance due')).toHaveCount(0)
+    await expect(page.locator('.receipt')).toHaveScreenshot('bill-one-service-1280.png')
+  })
+
   test('is not offered when nothing was printed yet, or when everything was', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await open(page, '/front-desk', 'Sample Lakshmi Devi')
